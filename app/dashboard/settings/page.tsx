@@ -1,0 +1,70 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { supabase, useAuth } from "@/lib/auth";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+
+export default function SettingsPage() {
+  const { toast } = useToast();
+  const { role } = useAuth();
+  const [defaultLang, setDefaultLang] = useState("fa");
+  const [webhookUrl, setWebhookUrl] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      const { data } = await supabase.from("app_settings").select("key, value").eq("key", "default_language").maybeSingle();
+      if (data?.value) setDefaultLang(String(data.value));
+      setWebhookUrl(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/telegram-webhook`);
+    })();
+  }, []);
+
+  const save = async () => {
+    await supabase.from("app_settings").upsert({ key: "default_language", value: defaultLang }, { onConflict: "key" });
+    toast({ title: "Saved" });
+  };
+
+  return (
+    <div>
+      <h1 className="text-2xl font-bold mb-1">General Configuration</h1>
+      <p className="text-sm text-purple-400 mb-6">Platform-wide defaults. Only the main admin can change these.</p>
+
+      <Card className="bg-[#1a1033] border-purple-900/50 max-w-xl">
+        <CardHeader><CardTitle className="text-sm">Defaults</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label>Default language</Label>
+            <Select value={defaultLang} onValueChange={setDefaultLang} disabled={role !== "main_admin"}>
+              <SelectTrigger className="bg-[#241546] border-purple-800 w-48"><SelectValue /></SelectTrigger>
+              <SelectContent className="bg-[#241546] border-purple-800">
+                <SelectItem value="fa">فارسی (Persian, default)</SelectItem>
+                <SelectItem value="en">English</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label>Telegram webhook URL (set in BotFather)</Label>
+            <Input readOnly value={webhookUrl} className="bg-[#241546] border-purple-800 text-xs" />
+          </div>
+          {role === "main_admin" && (
+            <Button className="bg-purple-600 hover:bg-purple-700" onClick={save}>Save</Button>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="bg-[#1a1033] border-purple-900/50 max-w-xl mt-4">
+        <CardHeader><CardTitle className="text-sm">Telegram bot token</CardTitle></CardHeader>
+        <CardContent className="text-sm text-purple-200 space-y-2">
+          <p>
+            The bot token is stored as a secret on the server (TELEGRAM_BOT_TOKEN) and is never exposed
+            to the dashboard or this browser.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

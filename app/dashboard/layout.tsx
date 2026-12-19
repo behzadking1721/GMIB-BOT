@@ -1,0 +1,87 @@
+"use client";
+
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useAuth } from "@/lib/auth";
+import { Button } from "@/components/ui/button";
+import {
+  LayoutDashboard, Users, LineChart, Newspaper, CalendarClock,
+  Globe, HeartPulse, ScrollText, Heart, Settings, LogOut, BarChart3,
+} from "lucide-react";
+
+const NAV = [
+  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+  { href: "/dashboard/chats", label: "Groups & Channels", icon: Users },
+  { href: "/dashboard/markets", label: "Market Settings", icon: LineChart },
+  { href: "/dashboard/sources", label: "News Sources", icon: Newspaper },
+  { href: "/dashboard/schedules", label: "Schedules", icon: CalendarClock },
+  { href: "/dashboard/health", label: "Source Health", icon: HeartPulse },
+  { href: "/dashboard/logs", label: "System Logs", icon: ScrollText },
+  { href: "/dashboard/donations", label: "Donations", icon: Heart },
+  { href: "/dashboard/settings", label: "Configuration", icon: Settings },
+];
+
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const { session, loading, role, signOut } = useAuth();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!loading && !session) router.replace("/login");
+  }, [loading, session, router]);
+
+  if (loading || !session) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#0f0a1f] text-purple-200">
+        Loading...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0f0a1f] text-purple-50 flex">
+      <aside className="hidden md:flex flex-col w-64 shrink-0 border-r border-purple-900/50 bg-[#150d2b]">
+        <div className="flex items-center gap-2 px-6 py-5 border-b border-purple-900/50">
+          <div className="w-9 h-9 rounded-lg bg-purple-600 flex items-center justify-center">
+            <BarChart3 className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="font-bold">GMIB</div>
+            <div className="text-xs text-purple-400">Market Intelligence</div>
+          </div>
+        </div>
+        <nav className="flex-1 px-3 py-4 space-y-1">
+          {NAV.map((n) => (
+            <Link
+              key={n.href}
+              href={n.href}
+              className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-purple-200 hover:bg-purple-800/40 hover:text-white transition-colors"
+            >
+              <n.icon className="w-4 h-4" />
+              {n.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="px-3 py-4 border-t border-purple-900/50">
+          <div className="text-xs text-purple-400 mb-2 truncate">{session.user?.email}</div>
+          <div className="text-xs text-purple-300 mb-3">
+            Role: {role === "main_admin" ? "Main Admin" : "Group Admin"}
+          </div>
+          <Button variant="outline" size="sm" className="w-full border-purple-700 text-purple-200 hover:bg-purple-800/40" onClick={() => signOut()}>
+            <LogOut className="w-4 h-4 mr-2" /> Sign out
+          </Button>
+        </div>
+      </aside>
+      <div className="flex-1 min-w-0">
+        <header className="md:hidden flex items-center gap-2 px-4 py-3 border-b border-purple-900/50 bg-[#150d2b] overflow-x-auto">
+          {NAV.map((n) => (
+            <Link key={n.href} href={n.href} className="p-2 rounded-lg hover:bg-purple-800/40 shrink-0">
+              <n.icon className="w-4 h-4" />
+            </Link>
+          ))}
+        </header>
+        <main className="p-4 md:p-8 max-w-6xl">{children}</main>
+      </div>
+    </div>
+  );
+}

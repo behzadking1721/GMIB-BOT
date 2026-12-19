@@ -1,0 +1,17 @@
+{
+  "projectId": "73795029",
+  "functions": {
+    "news-collector": {
+      "hasChanged": false,
+      "hash": "d925188d8438068d59b2229d9da0eaaee86297afab028a76c12a4228d9e9511e"
+    },
+    "telegram-webhook": {
+      "hasChanged": false,
+      "hash": "06aee27b0a9c3a9f49589f96bc9f14a30641e78475d7ab860e0558ae93a1e5f1"
+    },
+    "worker-tick": {
+      "hasChanged": false,
+      "hash": "0f15c26a51e14542ef125fdc33e3f7342cac651fe1a5609c8de0e96f7871f86c"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+project_id = "gmib"
+
+[functions.telegram-webhook]
+verify_jwt = false
+
+[functions.worker-tick]
+verify_jwt = true
+
+[functions.news-collector]
+verify_jwt = true
+
