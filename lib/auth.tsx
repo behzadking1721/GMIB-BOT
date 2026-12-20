@@ -41,14 +41,14 @@ interface AuthCtx {
   loading: boolean;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (email: string, password: string) => Promise<{ error: string | null }>;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<{ error: string | null }>;
 }
 
 const Ctx = createContext<AuthCtx>({
   session: null, user: null, role: null, loading: true,
   signIn: async () => ({ error: "Authentication provider is not ready." }),
   signUp: async () => ({ error: "Authentication provider is not ready." }),
-  signOut: async () => {},
+  signOut: async () => ({ error: null }),
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -108,7 +108,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    return { error: error ? error.message : null };
   };
 
   return (

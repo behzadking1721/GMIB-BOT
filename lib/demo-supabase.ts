@@ -188,8 +188,11 @@ function persistDatabase(): boolean {
 }
 
 export function resetDemoDatabase(): boolean {
+  const previousDatabase = database;
   database = makeSeedData();
-  return persistDatabase();
+  if (persistDatabase()) return true;
+  database = previousDatabase;
+  return false;
 }
 
 function readSession(): any {
@@ -219,7 +222,6 @@ function writeSession(session: any): boolean {
     sessionCache = session;
     return true;
   } catch {
-    sessionCache = null;
     return false;
   }
 }
@@ -374,6 +376,9 @@ class DemoQuery implements PromiseLike<DemoResult> {
 
   private async execute(): Promise<DemoResult> {
     const tables = getDatabase();
+    const snapshot = this.operation === "select"
+      ? null
+      : JSON.parse(JSON.stringify(tables)) as TableData;
     const rows = tables[this.table] ?? (tables[this.table] = []);
     let affected: Row[] = [];
     let persistenceError: string | null = null;
@@ -409,6 +414,11 @@ class DemoQuery implements PromiseLike<DemoResult> {
       affected = rows.filter((row) => this.matches(row));
       tables[this.table] = rows.filter((row) => !this.matches(row));
       if (!persistDatabase()) persistenceError = "Changes are in memory but could not be saved to browser storage. Check browser storage availability and try again.";
+    }
+
+    if (persistenceError) {
+      if (snapshot) database = snapshot;
+      return { data: null, error: { message: persistenceError }, count: null };
     }
 
     const count = this.includeCount ? affected.length : null;
@@ -488,7 +498,11 @@ function createDemoClient(): any {
       };
     },
     async signOut() {
-      writeSession(null);
+      if (!writeSession(null)) {
+        return {
+          error: { message: "Demo sign-out could not be saved to browser storage. Your session is still active; check browser storage availability and try again." },
+        };
+      }
       for (const listener of Array.from(authListeners)) listener("SIGNED_OUT", null);
       return { error: null };
     },

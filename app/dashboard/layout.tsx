@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth, isDemoMode } from "@/lib/auth";
@@ -25,6 +25,7 @@ const NAV = [
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { session, loading, role, signOut } = useAuth();
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -68,9 +69,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="text-xs text-purple-300 mb-3">
             Role: {role === "main_admin" ? "Main Admin" : "Group Admin"}
           </div>
-          <Button variant="outline" size="sm" className="w-full border-purple-700 text-purple-200 hover:bg-purple-800/40" onClick={() => signOut()}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full border-purple-700 text-purple-200 hover:bg-purple-800/40"
+            onClick={async () => {
+              setSignOutError(null);
+              const result = await signOut();
+              if (result.error) setSignOutError(result.error);
+            }}
+          >
             <LogOut className="w-4 h-4 mr-2" /> Sign out
           </Button>
+          {signOutError && (
+            <p role="alert" className="mt-2 text-xs text-red-300">{signOutError}</p>
+          )}
         </div>
       </aside>
 
