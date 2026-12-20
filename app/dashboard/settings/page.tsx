@@ -17,15 +17,32 @@ export default function SettingsPage() {
 
   useEffect(() => {
     (async () => {
-      const { data } = await supabase.from("app_settings").select("key, value").eq("key", "default_language").maybeSingle();
+      const { data, error } = await supabase.from("app_settings").select("key, value").eq("key", "default_language").maybeSingle();
+      if (error) {
+        toast({ title: "Could not load settings", description: error.message, variant: "destructive" });
+        return;
+      }
       if (data?.value) setDefaultLang(String(data.value));
       setWebhookUrl(isDemoMode ? "Disabled in isolated demo mode" : `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/telegram-webhook`);
     })();
   }, []);
 
+  const [saving, setSaving] = useState(false);
+
   const save = async () => {
-    await supabase.from("app_settings").upsert({ key: "default_language", value: defaultLang }, { onConflict: "key" });
-    toast({ title: "Saved" });
+    setSaving(true);
+    try {
+      const { error } = await supabase.from("app_settings").upsert(
+        { key: "default_language", value: defaultLang },
+        { onConflict: "key" }
+      );
+      if (error) throw new Error(error.message);
+      toast({ title: "Saved", description: "Default language was saved successfully." });
+    } catch (error) {
+      toast({ title: "Save failed", description: error instanceof Error ? error.message : "Unknown settings error", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -51,7 +68,7 @@ export default function SettingsPage() {
             <Input readOnly value={webhookUrl} className="bg-[#241546] border-purple-800 text-xs" />
           </div>
           {role === "main_admin" && (
-            <Button className="bg-purple-600 hover:bg-purple-700" onClick={save}>Save</Button>
+            <Button className="bg-purple-600 hover:bg-purple-700" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button>
           )}
         </CardContent>
       </Card>
