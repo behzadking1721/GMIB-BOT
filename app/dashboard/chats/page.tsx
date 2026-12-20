@@ -29,6 +29,8 @@ export default function ChatsPage() {
   const { toast } = useToast();
   const [chats, setChats] = useState<Chat[]>([]);
   const [loading, setLoading] = useState(true);
+  const [previewingChatId, setPreviewingChatId] = useState<string | null>(null);
+  const [previewResult, setPreviewResult] = useState<{ chatId: string; title: string; generatedAt: string; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,24 +48,41 @@ export default function ChatsPage() {
 
   const sendTestReport = async (chat: Chat) => {
     if (isDemoMode) {
-      await supabase.from("reports").insert({
-        chat_id: chat.id,
-        report_type: "demo-preview",
-        language: chat.language,
-        content: {
-          demo: true,
-          generated_at: new Date().toISOString(),
-          text: "Sample report preview. This was not sent to Telegram.",
-        },
-        data_quality: "delayed",
-        telegram_message_id: null,
-      });
-      await supabase.from("system_logs").insert({
-        level: "info",
-        scope: "demo",
-        message: `Simulated report preview for ${chat.title}; no Telegram request was made.`,
-      });
-      toast({ title: "Report preview created", description: "Saved only in this browser. Nothing was sent to Telegram." });
+      setPreviewingChatId(chat.id);
+      setPreviewResult(null);
+      const generatedAt = new Date().toISOString();
+      const preview = "Sample report preview. This was not sent to Telegram.";
+
+      try {
+        const reportResult = await supabase.from("reports").insert({
+          chat_id: chat.id,
+          report_type: "demo-preview",
+          language: chat.language,
+          content: {
+            demo: true,
+            generated_at: generatedAt,
+            text: preview,
+          },
+          data_quality: "delayed",
+          telegram_message_id: null,
+        });
+        if (reportResult.error) throw new Error(reportResult.error.message);
+
+        const logResult = await supabase.from("system_logs").insert({
+          level: "info",
+          scope: "demo",
+          message: `Simulated report preview for ${chat.title}; no Telegram request was made.`,
+        });
+        if (logResult.error) throw new Error(logResult.error.message);
+
+        setPreviewResult({ chatId: chat.id, title: chat.title, generatedAt, text: preview });
+        toast({ title: "Report preview created", description: "Saved only in this browser. Nothing was sent to Telegram." });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown demo preview error";
+        toast({ title: "Preview failed", description: message, variant: "destructive" });
+      } finally {
+        setPreviewingChatId(null);
+      }
       return;
     }
 
@@ -169,13 +188,39 @@ export default function ChatsPage() {
                 </div>
               </div>
 
-              <Button size="sm" variant="outline" className="border-purple-700 text-purple-200" onClick={() => sendTestReport(c)}>
-                <Send className="w-4 h-4 mr-2" /> {isDemoMode ? "Preview report (no send)" : "Send report now"}
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-purple-700 text-purple-200"
+                onClick={() => sendTestReport(c)}
+                disabled={previewingChatId === c.id}
+              >
+                <Send className="w-4 h-4 mr-2" />
+                {previewingChatId === c.id ? "Creating preview..." : isDemoMode ? "Preview report (no send)" : "Send report now"}
               </Button>
             </CardContent>
           </Card>
         ))}
       </div>
+
+      {isDemoMode && previewResult && (
+        <Card className="mt-6 bg-[#1a1033] border-emerald-700/60">
+          <CardHeader>
+            <CardTitle className="text-emerald-300 text-base">Demo preview created successfully</CardTitle>
+            <p className="text-xs text-purple-300">
+              {previewResult.title} · {new Date(previewResult.generatedAt).toLocaleString()}
+            </p>
+          </CardHeader>
+          <CardContent>
+            <div className="rounded-md border border-purple-800 bg-[#120b24] p-4 text-sm text-purple-100">
+              {previewResult.text}
+            </div>
+            <p className="mt-3 text-xs text-emerald-300">
+              Stored in this browser only. No Telegram message was sent and Production was not contacted.
+            </p>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
