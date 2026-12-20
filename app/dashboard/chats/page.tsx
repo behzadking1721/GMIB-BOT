@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { supabase, useAuth } from "@/lib/auth";
+import { supabase, useAuth, isDemoMode } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Send } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
 
 interface Chat {
   id: string;
@@ -25,6 +26,7 @@ const MARKETS = ["crypto", "forex", "stocks", "iranian", "economy", "commodities
 
 export default function ChatsPage() {
   const { role, session } = useAuth();
+  const { toast } = useToast();
   const [chats, setChats] = useState<Chat[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -43,6 +45,28 @@ export default function ChatsPage() {
   };
 
   const sendTestReport = async (chat: Chat) => {
+    if (isDemoMode) {
+      await supabase.from("reports").insert({
+        chat_id: chat.id,
+        report_type: "demo-preview",
+        language: chat.language,
+        content: {
+          demo: true,
+          generated_at: new Date().toISOString(),
+          text: "Sample report preview. This was not sent to Telegram.",
+        },
+        data_quality: "delayed",
+        telegram_message_id: null,
+      });
+      await supabase.from("system_logs").insert({
+        level: "info",
+        scope: "demo",
+        message: `Simulated report preview for ${chat.title}; no Telegram request was made.`,
+      });
+      toast({ title: "Report preview created", description: "Saved only in this browser. Nothing was sent to Telegram." });
+      return;
+    }
+
     if (role !== "main_admin" || !session?.access_token) return;
     await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/worker-tick`, {
       method: "POST",
@@ -146,7 +170,7 @@ export default function ChatsPage() {
               </div>
 
               <Button size="sm" variant="outline" className="border-purple-700 text-purple-200" onClick={() => sendTestReport(c)}>
-                <Send className="w-4 h-4 mr-2" /> Send report now
+                <Send className="w-4 h-4 mr-2" /> {isDemoMode ? "Preview report (no send)" : "Send report now"}
               </Button>
             </CardContent>
           </Card>
