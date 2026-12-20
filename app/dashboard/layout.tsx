@@ -3,7 +3,8 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth";
+import { useAuth, isDemoMode } from "@/lib/auth";
+import { resetDemoDatabase } from "@/lib/demo-supabase";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Users, LineChart, Newspaper, CalendarClock,
@@ -72,14 +73,42 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </Button>
         </div>
       </aside>
+
       <div className="flex-1 min-w-0">
         <header className="md:hidden flex items-center gap-2 px-4 py-3 border-b border-purple-900/50 bg-[#150d2b] overflow-x-auto">
           {NAV.map((n) => (
-            <Link key={n.href} href={n.href} className="p-2 rounded-lg hover:bg-purple-800/40 shrink-0">
+            <Link key={n.href} href={n.href} className="p-2 rounded-lg hover:bg-purple-800/40 shrink-0" aria-label={n.label}>
               <n.icon className="w-4 h-4" />
             </Link>
           ))}
         </header>
+
+        {isDemoMode && (
+          <div className="border-b border-amber-500/30 bg-amber-950/70 px-4 py-3 md:px-8">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-amber-200">DEMO MODE — isolated test data</div>
+                <p className="mt-1 text-xs text-amber-100/80">
+                  Changes stay in this browser. Supabase Production and Telegram are not contacted.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-amber-500/50 text-amber-100 hover:bg-amber-900/50"
+                onClick={() => {
+                  if (window.confirm("Reset all demo data in this browser to the original sample records?")) {
+                    resetDemoDatabase();
+                    window.location.reload();
+                  }
+                }}
+              >
+                Reset demo data
+              </Button>
+            </div>
+          </div>
+        )}
+
         <main className="p-4 md:p-8 max-w-6xl">{children}</main>
       </div>
     </div>
