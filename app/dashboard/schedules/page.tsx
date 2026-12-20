@@ -23,6 +23,8 @@ interface ChatRow { id: string; title: string; enabled_markets: string[] }
 const TYPES = ["crypto", "forex", "stocks", "iranian", "economy", "commodities"];
 
 export default function SchedulesPage() {
+  const { toast } = useToast();
+  const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<Schedule[]>([]);
   const [chats, setChats] = useState<ChatRow[]>([]);
   const [sel, setSel] = useState("");
