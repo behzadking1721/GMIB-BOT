@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth";
+import { useAuth, isDemoMode } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,8 +13,8 @@ import { BarChart3 } from "lucide-react";
 export default function LoginPage() {
   const { signIn, signUp } = useAuth();
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(isDemoMode ? "demo@gmib.local" : "");
+  const [password, setPassword] = useState(isDemoMode ? "demo123" : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -65,7 +65,7 @@ export default function LoginPage() {
                 {busy ? "Signing in..." : "Sign in"}
               </Button>
             </TabsContent>
-            <TabsContent value="signup" className="space-y-4 mt-4">
+            {!isDemoMode && <TabsContent value="signup" className="space-y-4 mt-4">
               <div className="space-y-2">
                 <Label htmlFor="semail">Email</Label>
                 <Input id="semail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
