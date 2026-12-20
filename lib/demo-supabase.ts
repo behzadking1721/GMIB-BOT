@@ -187,9 +187,9 @@ function persistDatabase(): boolean {
   }
 }
 
-export function resetDemoDatabase(): void {
+export function resetDemoDatabase(): boolean {
   database = makeSeedData();
-  persistDatabase();
+  return persistDatabase();
 }
 
 function readSession(): any {
@@ -208,14 +208,19 @@ function readSession(): any {
   return null;
 }
 
-function writeSession(session: any): void {
-  sessionCache = session;
-  if (typeof window === "undefined") return;
+function writeSession(session: any): boolean {
+  if (typeof window === "undefined") {
+    sessionCache = session;
+    return true;
+  }
   try {
     if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
     else window.localStorage.removeItem(SESSION_KEY);
+    sessionCache = session;
+    return true;
   } catch {
-    // The current tab can still use the in-memory session.
+    sessionCache = null;
+    return false;
   }
 }
 
@@ -467,7 +472,12 @@ function createDemoClient(): any {
         return { data: { user: null, session: null }, error: { message: "Use the demo account: demo@gmib.local / demo123" } };
       }
       const session = newDemoSession(email);
-      writeSession(session);
+      if (!writeSession(session)) {
+        return {
+          data: { user: null, session: null },
+          error: { message: "Demo sign-in could not be saved to browser storage. Check browser storage availability and try again." },
+        };
+      }
       for (const listener of Array.from(authListeners)) listener("SIGNED_IN", session);
       return { data: { user: session.user, session }, error: null };
     },

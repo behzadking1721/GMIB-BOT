@@ -50,11 +50,15 @@ export default function SourcesPage() {
   };
   const collectNow = async () => {
     if (isDemoMode) {
-      await supabase.from("system_logs").insert({
+      const { error: logError } = await supabase.from("system_logs").insert({
         level: "info",
         scope: "demo",
         message: "News collection action simulated; no live collector or external feed was contacted.",
       });
+      if (logError) {
+        setError(`Demo collection simulation could not be recorded: ${logError.message}`);
+        return;
+      }
       await load();
       setError("Demo mode: collection was simulated. No live collector or external feed was contacted.");
       return;

@@ -98,7 +98,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 className="border-amber-500/50 text-amber-100 hover:bg-amber-900/50"
                 onClick={() => {
                   if (window.confirm("Reset all demo data in this browser to the original sample records?")) {
-                    resetDemoDatabase();
+                    if (!resetDemoDatabase()) {
+                      window.alert("Demo data reset could not be saved to browser storage. Check browser storage availability and try again. The page was not reloaded.");
+                      return;
+                    }
                     window.location.reload();
                   }
                 }}
