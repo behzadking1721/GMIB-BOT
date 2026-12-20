@@ -15,6 +15,11 @@
 # production
 /build
 
+# Cloudflare / OpenNext
+.open-next/
+.wrangler/
+cloudflare-env.d.ts
+
 # misc
 .DS_Store
 *.pem
@@ -34,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local-only backups and Supabase CLI state
+.security-backups/
+supabase/.temp/

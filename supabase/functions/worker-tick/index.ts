@@ -9,10 +9,44 @@ const corsHeaders = {
 };
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
+let SECRET_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+if (SECRET_KEYS_RAW) {
+  try { SECRET_KEY = JSON.parse(SECRET_KEYS_RAW)["default"] ?? SECRET_KEY; } catch { /* use legacy key fallback */ }
+}
+if (!SECRET_KEY) throw new Error("Supabase server secret key is not configured");
 const TELEGRAM_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 
-const db = createClient(SUPABASE_URL, SERVICE_ROLE);
+const db = createClient(SUPABASE_URL, SECRET_KEY);
+
+function safeSecretEqual(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const a = new TextEncoder().encode(provided);
+  const b = new TextEncoder().encode(expected);
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return diff === 0;
+}
+const PUBLISHABLE_KEYS_RAW = Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "";
+let AUTH_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? "";
+if (PUBLISHABLE_KEYS_RAW) {
+  try { AUTH_KEY = JSON.parse(PUBLISHABLE_KEYS_RAW)["default"] ?? AUTH_KEY; } catch { /* use legacy key fallback */ }
+}
+const authClient = AUTH_KEY
+  ? createClient(SUPABASE_URL, AUTH_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
+  : null;
+
+async function isMainAdminBearer(req: Request): Promise<boolean | null> {
+  const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token || !authClient) return null;
+  const { data, error } = await authClient.auth.getUser(token);
+  if (error || !data.user) return null;
+  const { data: profile, error: profileError } = await db
+    .from("profiles").select("role").eq("id", data.user.id).maybeSingle();
+  if (profileError) return false;
+  return profile?.role === "main_admin";
+}
 
 function nowStr(lang: string): string {
   return new Date().toISOString().slice(0, 16).replace("T", " ") + (lang === "fa" ? " UTC" : " UTC");
@@ -57,7 +91,7 @@ interface CoinGeckoCoin {
   price_change_percentage_24h: number | null; total_volume: number;
 }
 
-async function cryptoReport(lang: "fa" | "en"): Promise<ReportData> {
+async function cryptoReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
   const g = await fetchJson(
     "https://api.coingecko.com/api/v3/global"
   );
@@ -89,7 +123,7 @@ async function cryptoReport(lang: "fa" | "en"): Promise<ReportData> {
     const top10 = arr.slice(0, 10);
     metrics.push({
       label: lang === "fa" ? "۱۰ ارز برتر" : "Top 10",
-      value: top10.map((c, i) => `${i + 1}. ${c.symbol.toUpperCase()} $${c.current_price?.toLocaleString?.() ?? "?"}`).join(" | "),
+      value: top10.map((c, i) => `${i + 1}. ${c.symbol.toUpperCase()} ${c.current_price?.toLocaleString?.() ?? "?"} ${c.price_change_percentage_24h == null ? "" : `${c.price_change_percentage_24h >= 0 ? "+" : ""}${c.price_change_percentage_24h.toFixed(2)}%`}`).join(" | "),
       quality: "live",
     });
 
@@ -115,7 +149,7 @@ async function cryptoReport(lang: "fa" | "en"): Promise<ReportData> {
     quality = "delayed";
   }
 
-  const news = await getNews("crypto", 4);
+  const news = await getNews("crypto", 4, includeBreakingNews);
 
   return {
     metrics,
@@ -132,7 +166,7 @@ async function metalPrice(sym: string): Promise<number | null> {
   return r?.price ?? null;
 }
 
-async function forexReport(lang: "fa" | "en"): Promise<ReportData> {
+async function forexReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
   const metrics: ReportData["metrics"] = [];
   let quality: ReportData["dataQuality"] = "delayed";
 
@@ -167,7 +201,7 @@ async function forexReport(lang: "fa" | "en"): Promise<ReportData> {
     metrics.push({ label: `🥇 ${lang === "fa" ? "طلا (انسی)" : "Gold (XAU/USD)"}`, value: lang === "fa" ? "در دسترس نیست" : "unavailable", quality: "unavailable" });
   }
 
-  const news = await getNews("forex", 4);
+  const news = await getNews("forex", 4, includeBreakingNews);
   return { metrics, news, summary: "", dataQuality: quality, lastUpdated: nowStr(lang) };
 }
 
@@ -180,7 +214,7 @@ const COMMODITIES: Array<{ label: { fa: string; en: string }; sym: string }> = [
   { label: { fa: "مس", en: "Copper" }, sym: "COPPER" },
 ];
 
-async function commoditiesReport(lang: "fa" | "en"): Promise<ReportData> {
+async function commoditiesReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
   const metrics: ReportData["metrics"] = [];
   let anyOk = false;
   for (const c of COMMODITIES) {
@@ -202,11 +236,11 @@ async function commoditiesReport(lang: "fa" | "en"): Promise<ReportData> {
       quality: "unavailable",
     });
   }
-  const news = await getNews("commodities", 3);
+  const news = await getNews("commodities", 3, includeBreakingNews);
   return { metrics, news, summary: "", dataQuality: anyOk ? "delayed" : "unavailable", lastUpdated: nowStr(lang) };
 }
 
-async function iranianReport(lang: "fa" | "en"): Promise<ReportData> {
+async function iranianReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
   const metrics: ReportData["metrics"] = [];
   // USD/IRR via free open exchange rates aggregator (no key)
   const r = await fetchJson("https://open.er-api.com/v6/latest/USD");
@@ -215,12 +249,12 @@ async function iranianReport(lang: "fa" | "en"): Promise<ReportData> {
   } else {
     metrics.push({ label: lang === "fa" ? "دلار آمریکا (ریال)" : "USD/IRR", value: lang === "fa" ? "در دسترس نیست" : "unavailable", quality: "unavailable" });
   }
-  const news = await getNews("iranian", 3);
+  const news = await getNews("iranian", 3, includeBreakingNews);
   return { metrics, news, summary: "", dataQuality: "delayed", lastUpdated: nowStr(lang) };
 }
 
-async function stocksReport(lang: "fa" | "en"): Promise<ReportData> {
-  const news = await getNews("stocks", 4);
+async function stocksReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
+  const news = await getNews("stocks", 4, includeBreakingNews);
   return {
     metrics: [],
     news,
@@ -230,8 +264,8 @@ async function stocksReport(lang: "fa" | "en"): Promise<ReportData> {
   };
 }
 
-async function economyReport(lang: "fa" | "en"): Promise<ReportData> {
-  const news = await getNews("economy", 4);
+async function economyReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
+  const news = await getNews("economy", 4, includeBreakingNews);
   return {
     metrics: [],
     news,
@@ -243,14 +277,24 @@ async function economyReport(lang: "fa" | "en"): Promise<ReportData> {
 
 // ---- News from DB ----
 
-async function getNews(market: string, limit: number) {
-  const { data } = await db
+async function getNews(market: string, limit: number, includeBreakingNews = true) {
+  // Telegram reports show only dated items from the last 72 hours.
+  // This prevents old or undated feed entries from appearing as fresh news.
+  const freshnessCutoff = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await db
     .from("news_items")
-    .select("title, url, published_at, importance")
+    .select("title, url, published_at, importance, is_breaking")
     .eq("market", market)
+    .not("published_at", "is", null)
+    .gte("published_at", freshnessCutoff)
     .order("published_at", { ascending: false })
     .limit(limit);
-  return (data ?? []).map((n: any) => ({
+  if (error) {
+    console.error("news query failed", market, error.message);
+    return [];
+  }
+  const visibleNews = includeBreakingNews ? (data ?? []) : (data ?? []).filter((n: any) => n.is_breaking !== true);
+  return visibleNews.map((n: any) => ({
     title: n.title,
     url: n.url,
     published_at: n.published_at,
@@ -265,13 +309,13 @@ async function sendTelegram(chatId: number, text: string): Promise<number | null
   const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text }),
+    body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true }),
   });
   const j = await res.json().catch(() => null);
   return j?.result?.message_id ?? null;
 }
 
-const REPORTERS: Record<Market, (lang: "fa" | "en") => Promise<ReportData>> = {
+const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolean) => Promise<ReportData>> = {
   crypto: cryptoReport,
   forex: forexReport,
   commodities: commoditiesReport,
@@ -280,93 +324,225 @@ const REPORTERS: Record<Market, (lang: "fa" | "en") => Promise<ReportData>> = {
   economy: economyReport,
 };
 
-async function processChat(chatId: string, telegramChatId: number, lang: "fa" | "en", types: Market[], manual: boolean) {
-  for (const type of types) {
+// ---- Scheduled delivery helpers ----
+type ProcessChatResult = { sentCount: number; failedCount: number; messageIds: number[]; errors: string[]; };
+
+function getZonedParts(date: Date, timeZone: string) {
+  const values: Record<string, number> = {};
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date);
+  for (const part of parts) if (part.type !== "literal") values[part.type] = Number(part.value);
+  return { year: values.year, month: values.month, day: values.day, hour: values.hour, minute: values.minute };
+}
+
+function localDateTimeToUtc(
+  local: { year: number; month: number; day: number; hour: number; minute: number },
+  timeZone: string,
+): Date | null {
+  const target = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
+  let guess = target;
+  for (let i = 0; i < 6; i++) {
+    const observed = getZonedParts(new Date(guess), timeZone);
+    const observedAsUtc = Date.UTC(observed.year, observed.month - 1, observed.day, observed.hour, observed.minute);
+    const delta = observedAsUtc - target;
+    if (delta === 0) break;
+    guess -= delta;
+  }
+  const check = getZonedParts(new Date(guess), timeZone);
+  if (check.year !== local.year || check.month !== local.month || check.day !== local.day ||
+      check.hour !== local.hour || check.minute !== local.minute) return null;
+  return new Date(guess);
+}
+
+function nextLocalDay(local: { year: number; month: number; day: number; hour: number; minute: number }) {
+  const next = new Date(Date.UTC(local.year, local.month - 1, local.day + 1));
+  return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate(), hour: local.hour, minute: local.minute };
+}
+
+async function logWorker(level: "info" | "warn" | "error", message: string) {
+  const { error } = await db.from("system_logs").insert({ scope: "worker-tick", level, message: message.slice(0, 4000) });
+  if (error) console.error("worker log insert failed", error.message);
+}
+
+async function processChat(
+  chatId: string, telegramChatId: number, lang: "fa" | "en", types: Market[],
+): Promise<ProcessChatResult> {
+  const result: ProcessChatResult = { sentCount: 0, failedCount: 0, messageIds: [], errors: [] };
+  const { data: chatPrefs, error: prefsError } = await db.from("chats")
+    .select("breaking_news_enabled").eq("id", chatId).maybeSingle();
+  if (prefsError) {
+    result.failedCount += types.length;
+    result.errors.push("Could not load chat preferences: " + prefsError.message);
+    return result;
+  }
+  const includeBreakingNews = chatPrefs?.breaking_news_enabled !== false;
+
+  for (let reportIndex = 0; reportIndex < types.length; reportIndex++) {
+    const type = types[reportIndex];
+    if (reportIndex > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
-      const data = await REPORTERS[type](lang);
-      const text = formatReport(type, data, lang);
-      const msgId = await sendTelegram(telegramChatId, text);
-      await db.from("reports").insert({
-        chat_id: chatId,
-        report_type: type,
-        language: lang,
-        content: data as any,
-        data_quality: data.dataQuality,
-        telegram_message_id: msgId,
+      const data = await REPORTERS[type](lang, includeBreakingNews);
+      const message = formatReport(type, data, lang);
+      const messageId = await sendTelegram(telegramChatId, message);
+      if (!messageId) throw new Error("Telegram did not confirm delivery (message_id missing)");
+      result.sentCount++;
+      result.messageIds.push(messageId);
+
+      // Delivery is the success boundary: a history insert failure must not resend a delivered message.
+      const { error: reportError } = await db.from("reports").insert({
+        chat_id: chatId, report_type: type, language: lang, content: data as any,
+        data_quality: data.dataQuality, telegram_message_id: messageId,
       });
+      if (reportError) await logWorker("warn",
+        "Telegram delivery succeeded but report history insert failed (" + type + ", chat " + chatId + "): " + reportError.message);
     } catch (e) {
-      await db.from("system_logs").insert({
-        scope: "worker-tick",
-        level: "error",
-        message: `report ${type} for chat ${chatId}: ${String(e?.message ?? e)}`,
-      });
+      const errorText = String((e as any)?.message ?? e);
+      result.failedCount++;
+      result.errors.push(type + ": " + errorText);
+      await logWorker("error", "report " + type + " for chat " + chatId + ": " + errorText);
     }
   }
+  return result;
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
+  const expectedInternal = Deno.env.get("GMIB_INTERNAL_SECRET") ?? "";
+  const suppliedInternal = req.headers.get("x-gmib-internal-secret") ?? "";
+  const internalAuthorized = safeSecretEqual(suppliedInternal, expectedInternal);
+  if (!internalAuthorized) {
+    const admin = await isMainAdminBearer(req);
+    if (admin === null) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (!admin) return new Response(JSON.stringify({ error: "forbidden" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  }
 
-  // verify_jwt is enabled; Supabase already validated the Bearer token.
   try {
-    let manualChatDbId: string | null = null;
-    let manual = false;
-    try {
-      const body = await req.json();
-      manualChatDbId = body?.chat_db_id ?? null;
-      manual = !!body?.manual;
-    } catch {
-      // no body -> scheduled run
-    }
-
-    let targets: Array<{ chat: any; types: Market[]; lang: "fa" | "en" }> = [];
+    let body: any = {};
+    try { body = await req.json(); } catch { /* empty body means scheduled tick */ }
+    const manualChatDbId: string | null = body?.chat_db_id ?? null;
 
     if (manualChatDbId) {
-      const { data: chat } = await db.from("chats").select("*").eq("id", manualChatDbId).maybeSingle();
-      if (chat) {
-        const types = ((chat.enabled_markets as string[]) ?? []) as Market[];
-        targets = [{ chat, types, lang: chat.language === "en" ? "en" : "fa" }];
+      const { data: chat, error } = await db.from("chats").select("*").eq("id", manualChatDbId).maybeSingle();
+      if (error) throw error;
+      if (!chat) return new Response(JSON.stringify({ error: "chat_not_found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const types = ((chat.enabled_markets as string[]) ?? []).filter((v): v is Market => Object.prototype.hasOwnProperty.call(REPORTERS, v));
+      const result = await processChat(chat.id, chat.chat_id, chat.language === "en" ? "en" : "fa", types);
+      return new Response(JSON.stringify({ ok: result.failedCount === 0, sent: result.sentCount, failed: result.failedCount, errors: result.errors }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const tickOwnerToken = crypto.randomUUID();
+    const { data: tickClaimed, error: tickClaimError } = await db.rpc("claim_gmib_worker_tick", {
+      p_owner_token: tickOwnerToken,
+      p_lease_seconds: 300,
+    });
+    if (tickClaimError) throw tickClaimError;
+    if (!tickClaimed) {
+      return new Response(JSON.stringify({ ok: true, skipped: "tick_in_progress" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    try {
+      const dueSchedules: any[] = [];
+      const schedulePageSize = 200;
+      for (let offset = 0; ; offset += schedulePageSize) {
+        const { data: page, error: schedulesError } = await db.from("schedules")
+          .select("*, chats(*)")
+          .eq("enabled", true)
+          .order("id", { ascending: true })
+          .range(offset, offset + schedulePageSize - 1);
+        if (schedulesError) throw schedulesError;
+        dueSchedules.push(...(page ?? []));
+        if (!page || page.length < schedulePageSize) break;
       }
-    } else {
-      // Scheduled: find enabled schedules whose time has come (cron-less simple tick)
-      const { data: dueSchedules } = await db
-        .from("schedules")
-        .select("*, chats(*)")
-        .eq("enabled", true)
-        .limit(200);
-      const nowHourMin = new Date().toISOString().slice(11, 16);
-      for (const s of dueSchedules ?? []) {
-        const alreadyRan = s.last_run_at && new Date(s.last_run_at).toISOString().slice(11, 16) === nowHourMin;
-        if (alreadyRan) continue;
-        if (s.time_of_day !== nowHourMin) continue;
-        targets.push({
-          chat: s.chats,
-          types: ((s.chats?.enabled_markets as string[]) ?? []).includes(s.report_type) ? [s.report_type as Market] : [],
-          lang: s.chats?.language === "en" ? "en" : "fa",
+
+      const now = new Date();
+      let claimed = 0, sent = 0, failed = 0;
+      const maxLatenessMs = 15 * 60 * 1000;
+      const lastScheduledDeliveryByChat = new Map<string, number>();
+
+      for (const schedule of dueSchedules ?? []) {
+        const chat = schedule.chats;
+        if (!chat) { await logWorker("error", "schedule " + schedule.id + " has no associated chat"); continue; }
+        const reportType = schedule.report_type as Market;
+        if (!Object.prototype.hasOwnProperty.call(REPORTERS, reportType) || !((chat.enabled_markets as string[] ?? []).includes(reportType))) continue;
+
+        const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(schedule.time_of_day ?? "");
+        if (!timeMatch) { await logWorker("warn", "schedule " + schedule.id + " has invalid time_of_day"); continue; }
+
+        const timeZone = chat.timezone || "Asia/Tehran";
+        let localNow: ReturnType<typeof getZonedParts>;
+        try { localNow = getZonedParts(now, timeZone); }
+        catch { await logWorker("error", "schedule " + schedule.id + " has invalid timezone: " + timeZone); continue; }
+
+        const localSlot = {
+          year: localNow.year, month: localNow.month, day: localNow.day,
+          hour: Number(timeMatch[1]), minute: Number(timeMatch[2]),
+        };
+        const scheduledFor = localDateTimeToUtc(localSlot, timeZone);
+        if (!scheduledFor) { await logWorker("warn", "schedule " + schedule.id + " skipped: local time does not exist in " + timeZone); continue; }
+        const latenessMs = now.getTime() - scheduledFor.getTime();
+        if (latenessMs < 0 || latenessMs > maxLatenessMs) continue;
+
+        const { data: claimId, error: claimError } = await db.rpc("claim_gmib_schedule_run", {
+          p_schedule_id: schedule.id, p_scheduled_for: scheduledFor.toISOString(), p_lease_seconds: 180,
         });
-        await db.from("schedules").update({ last_run_at: new Date().toISOString() }).eq("id", s.id);
+        if (claimError) { failed++; await logWorker("error", "schedule claim failed (" + schedule.id + "): " + claimError.message); continue; }
+        if (!claimId) continue;
+        claimed++;
+
+        const previousDeliveryAt = lastScheduledDeliveryByChat.get(chat.id) ?? 0;
+        const remainingDelayMs = 1500 - (Date.now() - previousDeliveryAt);
+        if (remainingDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, remainingDelayMs));
+
+        const result = await processChat(chat.id, chat.chat_id, chat.language === "en" ? "en" : "fa", [reportType]);
+        sent += result.sentCount;
+        failed += result.failedCount;
+        if (result.sentCount > 0) lastScheduledDeliveryByChat.set(chat.id, Date.now());
+
+        if (result.sentCount > 0) {
+          const { error: finishError } = await db.from("gmib_schedule_runs").update({
+            status: "succeeded", finished_at: new Date().toISOString(),
+            telegram_message_id: result.messageIds[0] ?? null,
+            last_error: result.errors.length ? result.errors.join(" | ").slice(0, 2000) : null,
+            updated_at: new Date().toISOString(),
+          }).eq("id", claimId);
+          if (finishError) {
+            await logWorker("error", "delivered schedule " + schedule.id + ", but ledger success update failed: " + finishError.message);
+          } else {
+            const nextUtc = localDateTimeToUtc(nextLocalDay(localSlot), timeZone);
+            const { error: scheduleUpdateError } = await db.from("schedules").update({
+              last_run_at: new Date().toISOString(), next_run_at: nextUtc?.toISOString() ?? null,
+            }).eq("id", schedule.id);
+            if (scheduleUpdateError) await logWorker("warn", "schedule " + schedule.id + " delivered but schedule timestamps could not be updated: " + scheduleUpdateError.message);
+          }
+        } else {
+          const failureText = result.errors.join(" | ") || "No Telegram message was delivered";
+          const { error: finishError } = await db.from("gmib_schedule_runs").update({
+            status: "failed", finished_at: new Date().toISOString(),
+            last_error: failureText.slice(0, 2000), updated_at: new Date().toISOString(),
+          }).eq("id", claimId);
+          if (finishError) await logWorker("error", "schedule " + schedule.id + " failed and ledger update failed: " + finishError.message);
+        }
+      }
+
+      return new Response(JSON.stringify({ ok: failed === 0, claimed, sent, failed }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    } finally {
+      const { error: releaseError } = await db.rpc("release_gmib_worker_tick", {
+        p_owner_token: tickOwnerToken,
+      });
+      if (releaseError) {
+        await logWorker("error", "scheduled tick lock release failed: " + releaseError.message);
       }
     }
-
-    let sent = 0;
-    for (const t of targets) {
-      if (t.types.length === 0) continue;
-      await processChat(t.chat.id, t.chat.chat_id, t.lang, t.types, manual);
-      sent++;
-    }
-
-    return new Response(JSON.stringify({ ok: true, sent }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
   } catch (err) {
-    await db.from("system_logs").insert({
-      scope: "worker-tick",
-      level: "error",
-      message: String((err as any)?.message ?? err),
-    });
-    return new Response(JSON.stringify({ error: "internal" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    await logWorker("error", String((err as any)?.message ?? err));
+    return new Response(JSON.stringify({ error: "internal" }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   }
 });
