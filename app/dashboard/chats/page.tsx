@@ -42,8 +42,19 @@ export default function ChatsPage() {
   useEffect(() => { load(); }, [load]);
 
   const updateChat = async (id: string, patch: Partial<Chat>) => {
-    await supabase.from("chats").update(patch).eq("id", id);
-    load();
+    try {
+      const { error } = await supabase.from("chats").update(patch).eq("id", id);
+      if (error) throw new Error(error.message);
+      await load();
+      toast({ title: "Chat settings saved" });
+    } catch (error) {
+      toast({
+        title: "Update failed",
+        description: error instanceof Error ? error.message : "Unknown chat settings error",
+        variant: "destructive",
+      });
+      await load();
+    }
   };
 
   const sendTestReport = async (chat: Chat) => {
