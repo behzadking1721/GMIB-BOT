@@ -48,10 +48,17 @@ export default function LoginPage() {
         </CardHeader>
         <CardContent>
           <Tabs defaultValue="signin">
-            <TabsList className="grid grid-cols-2 w-full bg-purple-900/40">
+            <TabsList className={`grid ${isDemoMode ? "grid-cols-1" : "grid-cols-2"} w-full bg-purple-900/40`}>
               <TabsTrigger value="signin">Sign in</TabsTrigger>
-              <TabsTrigger value="signup">Sign up</TabsTrigger>
+              {!isDemoMode && <TabsTrigger value="signup">Sign up</TabsTrigger>}
             </TabsList>
+            {isDemoMode && (
+              <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-950/40 p-3 text-center text-xs text-amber-100">
+                <div className="font-semibold">Isolated demo account</div>
+                <div className="mt-1">demo@gmib.local / demo123</div>
+                <div className="mt-1 text-amber-200/70">No real account is created. Sign-up is disabled.</div>
+              </div>
+            )}
             <TabsContent value="signin" className="space-y-4 mt-4">
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
