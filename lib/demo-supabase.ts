@@ -466,7 +466,7 @@ function createDemoClient(): any {
       }
       const session = newDemoSession(email);
       writeSession(session);
-      for (const listener of authListeners) listener("SIGNED_IN", session);
+      for (const listener of Array.from(authListeners)) listener("SIGNED_IN", session);
       return { data: { user: session.user, session }, error: null };
     },
     async signUp() {
@@ -477,7 +477,7 @@ function createDemoClient(): any {
     },
     async signOut() {
       writeSession(null);
-      for (const listener of authListeners) listener("SIGNED_OUT", null);
+      for (const listener of Array.from(authListeners)) listener("SIGNED_OUT", null);
       return { error: null };
     },
     async getUser() {
