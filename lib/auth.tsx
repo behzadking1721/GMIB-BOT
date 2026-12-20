@@ -2,11 +2,20 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { createClient, SupabaseClient, Session, User } from "@supabase/supabase-js";
+import { createDemoSupabaseClient } from "@/lib/demo-supabase";
+
+export const isDemoMode = process.env.NEXT_PUBLIC_GMIB_DEMO_MODE === "true";
 
 let supabaseClient: SupabaseClient | null = null;
 
 function getSupabaseClient(): SupabaseClient {
   if (supabaseClient) return supabaseClient;
+
+  if (isDemoMode) {
+    supabaseClient = createDemoSupabaseClient();
+    return supabaseClient;
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseAnonKey) {
@@ -16,12 +25,12 @@ function getSupabaseClient(): SupabaseClient {
   return supabaseClient;
 }
 
-// Defer initialization until Supabase is used, so static builds do not need runtime credentials.
+// Demo builds use a browser-local mock client. Production builds keep the real Supabase client.
 export const supabase: SupabaseClient = new Proxy({} as SupabaseClient, {
   get(_target, property) {
     const client = getSupabaseClient();
     const value = Reflect.get(client, property, client);
-    return typeof value === 'function' ? value.bind(client) : value;
+    return typeof value === "function" ? value.bind(client) : value;
   },
 });
 
@@ -57,10 +66,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     supabase.auth.getSession()
       .then(({ data, error }) => {
         if (!mounted) return;
-        if (error) console.error("Unable to restore Supabase session:", error.message);
+        if (error) console.error("Unable to restore session:", error.message);
         setSession(data.session ?? null);
       })
-      .catch((error: unknown) => { if (mounted) console.error("Unable to restore Supabase session:", error); })
+      .catch((error: unknown) => { if (mounted) console.error("Unable to restore session:", error); })
       .finally(() => { if (mounted) setLoading(false); });
     return () => { mounted = false; sub.subscription.unsubscribe(); };
   }, []);
@@ -69,6 +78,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let mounted = true;
     setRole(null);
     if (!session?.user) return () => { mounted = false; };
+
+    if (isDemoMode) {
+      setRole("main_admin");
+      return () => { mounted = false; };
+    }
+
     void (async () => {
       try {
         const { data, error } = await supabase.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
@@ -81,6 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })();
     return () => { mounted = false; };
   }, [session]);
+
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     return { error: error ? error.message : null };
