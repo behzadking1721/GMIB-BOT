@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { supabase, useAuth } from "@/lib/auth";
+import { supabase, useAuth, isDemoMode } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,7 @@ export default function SettingsPage() {
     (async () => {
       const { data } = await supabase.from("app_settings").select("key, value").eq("key", "default_language").maybeSingle();
       if (data?.value) setDefaultLang(String(data.value));
-      setWebhookUrl(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/telegram-webhook`);
+      setWebhookUrl(isDemoMode ? "Disabled in isolated demo mode" : `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/telegram-webhook`);
     })();
   }, []);
 
