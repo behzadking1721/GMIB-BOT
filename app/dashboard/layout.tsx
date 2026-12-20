@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useAuth } from "@/lib/auth";
+import { useAuth, isDemoMode } from "@/lib/auth";
+import { resetDemoDatabase } from "@/lib/demo-supabase";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Users, LineChart, Newspaper, CalendarClock,
@@ -24,6 +25,7 @@ const NAV = [
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { session, loading, role, signOut } = useAuth();
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -67,19 +69,62 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="text-xs text-purple-300 mb-3">
             Role: {role === "main_admin" ? "Main Admin" : "Group Admin"}
           </div>
-          <Button variant="outline" size="sm" className="w-full border-purple-700 text-purple-200 hover:bg-purple-800/40" onClick={() => signOut()}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full border-purple-700 text-purple-200 hover:bg-purple-800/40"
+            onClick={async () => {
+              setSignOutError(null);
+              const result = await signOut();
+              if (result.error) setSignOutError(result.error);
+            }}
+          >
             <LogOut className="w-4 h-4 mr-2" /> Sign out
           </Button>
+          {signOutError && (
+            <p role="alert" className="mt-2 text-xs text-red-300">{signOutError}</p>
+          )}
         </div>
       </aside>
+
       <div className="flex-1 min-w-0">
         <header className="md:hidden flex items-center gap-2 px-4 py-3 border-b border-purple-900/50 bg-[#150d2b] overflow-x-auto">
           {NAV.map((n) => (
-            <Link key={n.href} href={n.href} className="p-2 rounded-lg hover:bg-purple-800/40 shrink-0">
+            <Link key={n.href} href={n.href} className="p-2 rounded-lg hover:bg-purple-800/40 shrink-0" aria-label={n.label}>
               <n.icon className="w-4 h-4" />
             </Link>
           ))}
         </header>
+
+        {isDemoMode && (
+          <div className="border-b border-amber-500/30 bg-amber-950/70 px-4 py-3 md:px-8">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-amber-200">DEMO MODE — isolated test data</div>
+                <p className="mt-1 text-xs text-amber-100/80">
+                  Changes stay in this browser. Supabase Production and Telegram are not contacted.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-amber-500/50 text-amber-100 hover:bg-amber-900/50"
+                onClick={() => {
+                  if (window.confirm("Reset all demo data in this browser to the original sample records?")) {
+                    if (!resetDemoDatabase()) {
+                      window.alert("Demo data reset could not be saved to browser storage. Check browser storage availability and try again. The page was not reloaded.");
+                      return;
+                    }
+                    window.location.reload();
+                  }
+                }}
+              >
+                Reset demo data
+              </Button>
+            </div>
+          </div>
+        )}
+
         <main className="p-4 md:p-8 max-w-6xl">{children}</main>
       </div>
     </div>

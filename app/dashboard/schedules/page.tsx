@@ -5,6 +5,8 @@ import { supabase } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
 
 interface Schedule {
   id: string;
@@ -21,6 +23,8 @@ interface ChatRow { id: string; title: string; enabled_markets: string[] }
 const TYPES = ["crypto", "forex", "stocks", "iranian", "economy", "commodities"];
 
 export default function SchedulesPage() {
+  const { toast } = useToast();
+  const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<Schedule[]>([]);
   const [chats, setChats] = useState<ChatRow[]>([]);
   const [sel, setSel] = useState("");
@@ -28,36 +32,63 @@ export default function SchedulesPage() {
   const [time, setTime] = useState("07:30");
 
   const load = useCallback(async () => {
-    const { data: s } = await supabase
-      .from("schedules")
-      .select("*, chats(title)")
-      .order("report_type");
-    setRows((s as Schedule[]) ?? []);
-    const { data: c } = await supabase.from("chats").select("id, title, enabled_markets");
-    const list = (c as ChatRow[]) ?? [];
-    setChats(list);
-    if (!sel && list.length > 0) setSel(list[0].id);
-  }, [sel]);
+    try {
+      const { data: s, error: schedulesError } = await supabase
+        .from("schedules")
+        .select("*, chats(title)")
+        .order("report_type");
+      if (schedulesError) throw new Error(schedulesError.message);
+      const { data: c, error: chatsError } = await supabase.from("chats").select("id, title, enabled_markets");
+      if (chatsError) throw new Error(chatsError.message);
+      setRows((s as Schedule[]) ?? []);
+      const list = (c as ChatRow[]) ?? [];
+      setChats(list);
+      if (!sel && list.length > 0) setSel(list[0].id);
+    } catch (error) {
+      toast({ title: "Could not load schedules", description: error instanceof Error ? error.message : "Unknown loading error", variant: "destructive" });
+    }
+  }, [sel, toast]);
 
   useEffect(() => { load(); }, [load]);
 
   const add = async () => {
-    if (!sel) return;
-    await supabase.from("schedules").upsert(
-      { chat_id: sel, report_type: type, time_of_day: time, enabled: true },
-      { onConflict: "chat_id,report_type" }
-    );
-    load();
+    if (!sel || saving) return;
+    setSaving(true);
+    try {
+      const { error } = await supabase.from("schedules").upsert(
+        { chat_id: sel, report_type: type, time_of_day: time, enabled: true },
+        { onConflict: "chat_id,report_type" }
+      );
+      if (error) throw new Error(error.message);
+      toast({ title: "Schedule saved", description: "The schedule was saved successfully." });
+      await load();
+    } catch (error) {
+      toast({ title: "Save failed", description: error instanceof Error ? error.message : "Unknown schedule error", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const toggle = async (s: Schedule) => {
-    await supabase.from("schedules").update({ enabled: !s.enabled }).eq("id", s.id);
-    load();
+    try {
+      const { error } = await supabase.from("schedules").update({ enabled: !s.enabled }).eq("id", s.id);
+      if (error) throw new Error(error.message);
+      toast({ title: "Schedule updated" });
+      await load();
+    } catch (error) {
+      toast({ title: "Update failed", description: error instanceof Error ? error.message : "Unknown schedule error", variant: "destructive" });
+    }
   };
 
   const setTimeOfDay = async (s: Schedule, time_of_day: string) => {
-    await supabase.from("schedules").update({ time_of_day }).eq("id", s.id);
-    load();
+    try {
+      const { error } = await supabase.from("schedules").update({ time_of_day }).eq("id", s.id);
+      if (error) throw new Error(error.message);
+      toast({ title: "Schedule time saved" });
+      await load();
+    } catch (error) {
+      toast({ title: "Time update failed", description: error instanceof Error ? error.message : "Unknown schedule error", variant: "destructive" });
+    }
   };
 
   const title = (s: Schedule) => {
@@ -90,12 +121,9 @@ export default function SchedulesPage() {
             {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
           <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-[#241546] border-purple-800" />
-          <button
-            onClick={add}
-            className="bg-purple-600 hover:bg-purple-700 text-white rounded-md px-4 py-2 text-sm font-medium"
-          >
-            Save schedule
-          </button>
+          <Button onClick={add} disabled={saving || !sel} className="bg-purple-600 hover:bg-purple-700">
+            {saving ? "Saving..." : "Save schedule"}
+          </Button>
         </CardContent>
       </Card>
 

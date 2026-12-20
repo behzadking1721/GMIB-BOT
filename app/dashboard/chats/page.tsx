@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { supabase, useAuth } from "@/lib/auth";
+import { supabase, useAuth, isDemoMode } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Send } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
 
 interface Chat {
   id: string;
@@ -25,8 +26,11 @@ const MARKETS = ["crypto", "forex", "stocks", "iranian", "economy", "commodities
 
 export default function ChatsPage() {
   const { role, session } = useAuth();
+  const { toast } = useToast();
   const [chats, setChats] = useState<Chat[]>([]);
   const [loading, setLoading] = useState(true);
+  const [previewingChatId, setPreviewingChatId] = useState<string | null>(null);
+  const [previewResult, setPreviewResult] = useState<{ chatId: string; title: string; generatedAt: string; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -38,11 +42,61 @@ export default function ChatsPage() {
   useEffect(() => { load(); }, [load]);
 
   const updateChat = async (id: string, patch: Partial<Chat>) => {
-    await supabase.from("chats").update(patch).eq("id", id);
-    load();
+    try {
+      const { error } = await supabase.from("chats").update(patch).eq("id", id);
+      if (error) throw new Error(error.message);
+      await load();
+      toast({ title: "Chat settings saved" });
+    } catch (error) {
+      toast({
+        title: "Update failed",
+        description: error instanceof Error ? error.message : "Unknown chat settings error",
+        variant: "destructive",
+      });
+      await load();
+    }
   };
 
   const sendTestReport = async (chat: Chat) => {
+    if (isDemoMode) {
+      setPreviewingChatId(chat.id);
+      setPreviewResult(null);
+      const generatedAt = new Date().toISOString();
+      const preview = "Sample report preview. This was not sent to Telegram.";
+
+      try {
+        const reportResult = await supabase.from("reports").insert({
+          chat_id: chat.id,
+          report_type: "demo-preview",
+          language: chat.language,
+          content: {
+            demo: true,
+            generated_at: generatedAt,
+            text: preview,
+          },
+          data_quality: "delayed",
+          telegram_message_id: null,
+        });
+        if (reportResult.error) throw new Error(reportResult.error.message);
+
+        const logResult = await supabase.from("system_logs").insert({
+          level: "info",
+          scope: "demo",
+          message: `Simulated report preview for ${chat.title}; no Telegram request was made.`,
+        });
+        if (logResult.error) throw new Error(logResult.error.message);
+
+        setPreviewResult({ chatId: chat.id, title: chat.title, generatedAt, text: preview });
+        toast({ title: "Report preview created", description: "Saved only in this browser. Nothing was sent to Telegram." });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown demo preview error";
+        toast({ title: "Preview failed", description: message, variant: "destructive" });
+      } finally {
+        setPreviewingChatId(null);
+      }
+      return;
+    }
+
     if (role !== "main_admin" || !session?.access_token) return;
     await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/worker-tick`, {
       method: "POST",
@@ -145,13 +199,39 @@ export default function ChatsPage() {
                 </div>
               </div>
 
-              <Button size="sm" variant="outline" className="border-purple-700 text-purple-200" onClick={() => sendTestReport(c)}>
-                <Send className="w-4 h-4 mr-2" /> Send report now
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-purple-700 text-purple-200"
+                onClick={() => sendTestReport(c)}
+                disabled={previewingChatId === c.id}
+              >
+                <Send className="w-4 h-4 mr-2" />
+                {previewingChatId === c.id ? "Creating preview..." : isDemoMode ? "Preview report (no send)" : "Send report now"}
               </Button>
             </CardContent>
           </Card>
         ))}
       </div>
+
+      {isDemoMode && previewResult && (
+        <Card className="mt-6 bg-[#1a1033] border-emerald-700/60">
+          <CardHeader>
+            <CardTitle className="text-emerald-300 text-base">Demo preview created successfully</CardTitle>
+            <p className="text-xs text-purple-300">
+              {previewResult.title} · {new Date(previewResult.generatedAt).toLocaleString()}
+            </p>
+          </CardHeader>
+          <CardContent>
+            <div className="rounded-md border border-purple-800 bg-[#120b24] p-4 text-sm text-purple-100">
+              {previewResult.text}
+            </div>
+            <p className="mt-3 text-xs text-emerald-300">
+              Stored in this browser only. No Telegram message was sent and Production was not contacted.
+            </p>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

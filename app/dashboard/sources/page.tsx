@@ -1,6 +1,6 @@
 ﻿"use client";
 import { useCallback, useEffect, useState } from "react";
-import { supabase, useAuth } from "@/lib/auth";
+import { supabase, useAuth, isDemoMode } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +49,21 @@ export default function SourcesPage() {
     if (e) { setError(e.message); return; } await load();
   };
   const collectNow = async () => {
+    if (isDemoMode) {
+      const { error: logError } = await supabase.from("system_logs").insert({
+        level: "info",
+        scope: "demo",
+        message: "News collection action simulated; no live collector or external feed was contacted.",
+      });
+      if (logError) {
+        setError(`Demo collection simulation could not be recorded: ${logError.message}`);
+        return;
+      }
+      await load();
+      setError("Demo mode: collection was simulated. No live collector or external feed was contacted.");
+      return;
+    }
+
     const { data: { session } } = await supabase.auth.getSession();
     const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/news-collector`, { method: "POST", headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {} });
     if (!response.ok) setError(`Collector request failed (${response.status}).`);
@@ -56,7 +71,7 @@ export default function SourcesPage() {
   };
 
   return <div>
-    <div className="flex items-center justify-between mb-1"><h1 className="text-2xl font-bold">News Sources</h1><Button variant="outline" size="sm" className="border-purple-700 text-purple-200" onClick={collectNow}><RefreshCw className="w-4 h-4 mr-2" /> Collect now</Button></div>
+    <div className="flex items-center justify-between mb-1"><h1 className="text-2xl font-bold">News Sources</h1><Button variant="outline" size="sm" className="border-purple-700 text-purple-200" onClick={collectNow}><RefreshCw className="w-4 h-4 mr-2" /> {isDemoMode ? "Simulate collection" : "Collect now"}</Button></div>
     <p className="text-sm text-purple-400 mb-6">Extensible registry. GREEN = free & working, YELLOW = limited, BLUE = needs key, ORANGE = delayed, RED = unsuitable.</p>
     {error && <p role="alert" className="mb-4 text-sm text-red-300">{error}</p>}
     {isAdmin && <Card className="bg-[#1a1033] border-purple-900/50 mb-6"><CardHeader><CardTitle className="text-sm">Add source</CardTitle></CardHeader><CardContent className="grid md:grid-cols-5 gap-3 items-end">

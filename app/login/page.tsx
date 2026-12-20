@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth";
+import { useAuth, isDemoMode } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,8 +13,8 @@ import { BarChart3 } from "lucide-react";
 export default function LoginPage() {
   const { signIn, signUp } = useAuth();
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState(isDemoMode ? "demo@gmib.local" : "");
+  const [password, setPassword] = useState(isDemoMode ? "demo123" : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -48,10 +48,17 @@ export default function LoginPage() {
         </CardHeader>
         <CardContent>
           <Tabs defaultValue="signin">
-            <TabsList className="grid grid-cols-2 w-full bg-purple-900/40">
+            <TabsList className={`grid ${isDemoMode ? "grid-cols-1" : "grid-cols-2"} w-full bg-purple-900/40`}>
               <TabsTrigger value="signin">Sign in</TabsTrigger>
-              <TabsTrigger value="signup">Sign up</TabsTrigger>
+              {!isDemoMode && <TabsTrigger value="signup">Sign up</TabsTrigger>}
             </TabsList>
+            {isDemoMode && (
+              <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-950/40 p-3 text-center text-xs text-amber-100">
+                <div className="font-semibold">Isolated demo account</div>
+                <div className="mt-1">demo@gmib.local / demo123</div>
+                <div className="mt-1 text-amber-200/70">No real account is created. Sign-up is disabled.</div>
+              </div>
+            )}
             <TabsContent value="signin" className="space-y-4 mt-4">
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
@@ -65,7 +72,7 @@ export default function LoginPage() {
                 {busy ? "Signing in..." : "Sign in"}
               </Button>
             </TabsContent>
-            <TabsContent value="signup" className="space-y-4 mt-4">
+            {!isDemoMode && <TabsContent value="signup" className="space-y-4 mt-4">
               <div className="space-y-2">
                 <Label htmlFor="semail">Email</Label>
                 <Input id="semail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
@@ -80,7 +87,7 @@ export default function LoginPage() {
               <p className="text-xs text-purple-300 text-center">
                 The first account created becomes the main administrator.
               </p>
-            </TabsContent>
+            </TabsContent>}
           </Tabs>
           {error && <p className="mt-4 text-sm text-red-300 text-center">{error}</p>}
         </CardContent>
