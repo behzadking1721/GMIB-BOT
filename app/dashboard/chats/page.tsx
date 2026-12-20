@@ -24,7 +24,7 @@ interface Chat {
 const MARKETS = ["crypto", "forex", "stocks", "iranian", "economy", "commodities"];
 
 export default function ChatsPage() {
-  const { role } = useAuth();
+  const { role, session } = useAuth();
   const [chats, setChats] = useState<Chat[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -43,11 +43,12 @@ export default function ChatsPage() {
   };
 
   const sendTestReport = async (chat: Chat) => {
+    if (role !== "main_admin" || !session?.access_token) return;
     await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/worker-tick`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY}`,
+        Authorization: `Bearer ${session.access_token}`,
       },
       body: JSON.stringify({ chat_db_id: chat.id, manual: true }),
     });

@@ -4,7 +4,7 @@ project_id = "gmib"
 verify_jwt = false
 
 [functions.worker-tick]
-verify_jwt = true
+verify_jwt = false
 
 [functions.news-collector]
 verify_jwt = true

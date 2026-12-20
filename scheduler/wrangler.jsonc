@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "gmib-scheduler",
+  "main": "./index.ts",
+  "compatibility_date": "2026-12-20",
+  "workers_dev": false,
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "vars": {
+    "SUPABASE_WORKER_TICK_URL": "https://zzrznydgswimtahvqzuw.supabase.co/functions/v1/worker-tick"
+  }
+}
