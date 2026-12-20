@@ -8,7 +8,7 @@ type Sort = { column: string; ascending: boolean };
 
 interface DemoResult {
   data: any;
-  error: null;
+  error: { message: string } | null;
   count: number | null;
 }
 
@@ -177,12 +177,13 @@ function getDatabase(): TableData {
   return database;
 }
 
-function persistDatabase(): void {
-  if (typeof window === "undefined" || !database) return;
+function persistDatabase(): boolean {
+  if (typeof window === "undefined" || !database) return true;
   try {
     window.localStorage.setItem(DATABASE_KEY, JSON.stringify(database));
+    return true;
   } catch {
-    // The demo remains usable in memory if browser storage is unavailable.
+    return false;
   }
 }
 
@@ -370,6 +371,7 @@ class DemoQuery implements PromiseLike<DemoResult> {
     const tables = getDatabase();
     const rows = tables[this.table] ?? (tables[this.table] = []);
     let affected: Row[] = [];
+    let persistenceError: string | null = null;
 
     if (this.operation === "select") {
       affected = rows.filter((row) => this.matches(row));
@@ -377,7 +379,7 @@ class DemoQuery implements PromiseLike<DemoResult> {
       const values = Array.isArray(this.payload) ? this.payload : this.payload ? [this.payload] : [];
       affected = values.map((value) => this.withDefaults(value));
       rows.push(...affected);
-      persistDatabase();
+      if (!persistDatabase()) persistenceError = "Changes are in memory but could not be saved to browser storage. Check browser storage availability and try again.";
     } else if (this.operation === "upsert") {
       const values = Array.isArray(this.payload) ? this.payload : this.payload ? [this.payload] : [];
       for (const value of values) {
@@ -393,15 +395,15 @@ class DemoQuery implements PromiseLike<DemoResult> {
           affected.push(created);
         }
       }
-      persistDatabase();
+      if (!persistDatabase()) persistenceError = "Changes are in memory but could not be saved to browser storage. Check browser storage availability and try again.";
     } else if (this.operation === "update") {
       affected = rows.filter((row) => this.matches(row));
       for (const row of affected) Object.assign(row, this.payload ?? {});
-      persistDatabase();
+      if (!persistDatabase()) persistenceError = "Changes are in memory but could not be saved to browser storage. Check browser storage availability and try again.";
     } else if (this.operation === "delete") {
       affected = rows.filter((row) => this.matches(row));
       tables[this.table] = rows.filter((row) => !this.matches(row));
-      persistDatabase();
+      if (!persistDatabase()) persistenceError = "Changes are in memory but could not be saved to browser storage. Check browser storage availability and try again.";
     }
 
     const count = this.includeCount ? affected.length : null;
@@ -428,7 +430,7 @@ class DemoQuery implements PromiseLike<DemoResult> {
 
     const projected = affected.map((row) => this.project(row, tables));
     const data = this.operation === "select" || this.returnRows ? projected : null;
-    return { data, error: null, count };
+    return { data, error: persistenceError ? { message: persistenceError } : null, count };
   }
 
   private withDefaults(value: Row): Row {
