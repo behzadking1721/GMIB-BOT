@@ -87,7 +87,7 @@ export default function LoginPage() {
               <p className="text-xs text-purple-300 text-center">
                 The first account created becomes the main administrator.
               </p>
-            </TabsContent>
+            </TabsContent>}
           </Tabs>
           {error && <p className="mt-4 text-sm text-red-300 text-center">{error}</p>}
         </CardContent>
