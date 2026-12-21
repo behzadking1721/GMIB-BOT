@@ -250,19 +250,6 @@ async function handleSettingsCallback(q: any): Promise<void> {
 }
 
 
-let webhookUpdatesConfigured = false;
-async function ensureCallbackUpdates(): Promise<void> {
-  if (webhookUpdatesConfigured) return;
-  const expected = /^[A-Za-z0-9_-]{1,256}$/.test(WEBHOOK_SECRET) ? WEBHOOK_SECRET :
-    Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(WEBHOOK_SECRET))), b => b.toString(16).padStart(2, "0")).join("");
-  await tg("setWebhook", {
-    url: `${SUPABASE_URL}/functions/v1/telegram-webhook`,
-    secret_token: expected,
-    allowed_updates: ["message", "channel_post", "my_chat_member", "callback_query"],
-  });
-  webhookUpdatesConfigured = true;
-}
-
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200 });
   const provided = req.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
@@ -271,7 +258,6 @@ Deno.serve(async (req: Request) => {
   if (!safeEqual(provided, expected)) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   try {
     const update = await req.json();
-    await ensureCallbackUpdates();
     if (update.callback_query) { await handleSettingsCallback(update.callback_query); return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } }); }
     const message = update.message ?? update.channel_post;
     if (message) await handleCommand(message);

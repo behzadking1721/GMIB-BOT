@@ -40,7 +40,7 @@ Deno.serve(async (req: Request) => {
     body: JSON.stringify({
       url: webhookUrl,
       secret_token: secretToken,
-      allowed_updates: ["message", "channel_post", "my_chat_member"],
+      allowed_updates: ["message", "channel_post", "my_chat_member", "callback_query"],
       drop_pending_updates: false
     })
   });
@@ -52,6 +52,6 @@ Deno.serve(async (req: Request) => {
   return Response.json({
     ok: true,
     webhook_configured: true,
-    allowed_updates: ["message", "channel_post", "my_chat_member"]
+    allowed_updates: ["message", "channel_post", "my_chat_member", "callback_query"]
   });
 });

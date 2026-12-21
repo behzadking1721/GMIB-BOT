@@ -277,8 +277,14 @@ Deno.serve(async (req: Request) => {
     if (sourceError) throw sourceError;
 
     const results = [];
-    for (const source of (sources ?? []) as Source[]) {
-      results.push(await fetchFeed(source));
+    const BATCH_SIZE = 5;
+    const sourceList = (sources ?? []) as Source[];
+    for (let i = 0; i < sourceList.length; i += BATCH_SIZE) {
+      const batch = sourceList.slice(i, i + BATCH_SIZE);
+      // Bounded parallelism: 5 feeds at a time keeps total wall-clock well
+      // inside the edge function limit while staying polite to feed hosts.
+      const batchResults = await Promise.all(batch.map((source) => fetchFeed(source)));
+      results.push(...batchResults);
     }
 
     const totalInserted = results.reduce((sum, result) => sum + result.inserted, 0);

@@ -1,6 +1,7 @@
 // GMIB edge function: worker-tick v1
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
 import { formatReport, Market, ReportData } from "./report-format.ts";
+import { getZonedParts, localDateTimeToUtc, nextLocalDay } from "./timezone.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -250,7 +251,7 @@ async function iranianReport(lang: "fa" | "en", includeBreakingNews = true): Pro
     metrics.push({ label: lang === "fa" ? "دلار آمریکا (ریال)" : "USD/IRR", value: lang === "fa" ? "در دسترس نیست" : "unavailable", quality: "unavailable" });
   }
   const news = await getNews("iranian", 3, includeBreakingNews);
-  return { metrics, news, summary: "", dataQuality: "delayed", lastUpdated: nowStr(lang) };
+  return { metrics, news, summary: "", dataQuality: r?.rates?.IRR ? "delayed" : "unavailable", lastUpdated: nowStr(lang) };
 }
 
 async function stocksReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
@@ -270,7 +271,7 @@ async function economyReport(lang: "fa" | "en", includeBreakingNews = true): Pro
     metrics: [],
     news,
     summary: "",
-    dataQuality: "delayed",
+    dataQuality: "unavailable",
     lastUpdated: nowStr(lang),
   };
 }
@@ -326,40 +327,6 @@ const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolea
 
 // ---- Scheduled delivery helpers ----
 type ProcessChatResult = { sentCount: number; failedCount: number; messageIds: number[]; errors: string[]; };
-
-function getZonedParts(date: Date, timeZone: string) {
-  const values: Record<string, number> = {};
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(date);
-  for (const part of parts) if (part.type !== "literal") values[part.type] = Number(part.value);
-  return { year: values.year, month: values.month, day: values.day, hour: values.hour, minute: values.minute };
-}
-
-function localDateTimeToUtc(
-  local: { year: number; month: number; day: number; hour: number; minute: number },
-  timeZone: string,
-): Date | null {
-  const target = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
-  let guess = target;
-  for (let i = 0; i < 6; i++) {
-    const observed = getZonedParts(new Date(guess), timeZone);
-    const observedAsUtc = Date.UTC(observed.year, observed.month - 1, observed.day, observed.hour, observed.minute);
-    const delta = observedAsUtc - target;
-    if (delta === 0) break;
-    guess -= delta;
-  }
-  const check = getZonedParts(new Date(guess), timeZone);
-  if (check.year !== local.year || check.month !== local.month || check.day !== local.day ||
-      check.hour !== local.hour || check.minute !== local.minute) return null;
-  return new Date(guess);
-}
-
-function nextLocalDay(local: { year: number; month: number; day: number; hour: number; minute: number }) {
-  const next = new Date(Date.UTC(local.year, local.month - 1, local.day + 1));
-  return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate(), hour: local.hour, minute: local.minute };
-}
 
 async function logWorker(level: "info" | "warn" | "error", message: string) {
   const { error } = await db.from("system_logs").insert({ scope: "worker-tick", level, message: message.slice(0, 4000) });
