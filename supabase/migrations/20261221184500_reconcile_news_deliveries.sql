@@ -66,6 +66,16 @@ BEGIN
     RAISE EXCEPTION 'public.news_deliveries has an incompatible column set: expected 13 named columns, found %', v_column_count;
   END IF;
 
+
+  CREATE INDEX IF NOT EXISTS news_deliveries_chat_idx
+    ON public.news_deliveries USING btree (chat_id);
+  CREATE INDEX IF NOT EXISTS news_deliveries_due_idx
+    ON public.news_deliveries USING btree (next_attempt_at, created_at, id)
+    WHERE (status = ANY (ARRAY['pending'::text, 'failed'::text]));
+  CREATE INDEX IF NOT EXISTS news_deliveries_lease_idx
+    ON public.news_deliveries USING btree (claimed_at, id)
+    WHERE (status = 'running'::text);
+
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = v_table_oid AND conname = 'news_deliveries_pkey' AND contype = 'p')
      OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = v_table_oid AND conname = 'news_deliveries_news_chat_key' AND contype = 'u')
      OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid = v_table_oid AND conname = 'news_deliveries_attempt_count_check' AND contype = 'c')
@@ -163,15 +173,3 @@ BEGIN
 END
 $migration$;
 
--- Supporting indexes are created only if missing. Existing index definitions are
--- validated above for presence/validity; compare their definitions during staging review.
-CREATE INDEX IF NOT EXISTS news_deliveries_chat_idx
-  ON public.news_deliveries USING btree (chat_id);
-
-CREATE INDEX IF NOT EXISTS news_deliveries_due_idx
-  ON public.news_deliveries USING btree (next_attempt_at, created_at, id)
-  WHERE (status = ANY (ARRAY['pending'::text, 'failed'::text]));
-
-CREATE INDEX IF NOT EXISTS news_deliveries_lease_idx
-  ON public.news_deliveries USING btree (claimed_at, id)
-  WHERE (status = 'running'::text);
