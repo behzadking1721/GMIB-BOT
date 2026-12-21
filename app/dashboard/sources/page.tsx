@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import { useCallback, useEffect, useState } from "react";
 import { supabase, useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -85,7 +85,7 @@ export default function SourcesPage() {
       <Button className="bg-purple-600 hover:bg-purple-700" onClick={addSource}>Add</Button>
     </CardContent></Card>}
     <Card className="bg-[#1a1033] border-purple-900/50"><CardContent className="p-0"><div className="divide-y divide-purple-900/40">
-      {sources.map((source) => <div key={source.id} className="flex flex-wrap items-center gap-3 px-4 py-3"><Badge className={`border ${STATUS_COLORS[source.status] ?? ""}`}>{source.status}</Badge><div className="min-w-0 flex-1"><div className="text-sm font-medium truncate">{source.name}</div><div className="text-xs text-purple-400 truncate">{source.category} · {source.kind} · reliability {source.reliability}/5</div></div><Switch checked={source.active} onCheckedChange={() => toggle(source)} disabled={!isAdmin || isReadOnlyPreview} />}{isAdmin && !isReadOnlyPreview && <Button size="icon" variant="ghost" onClick={() => removeSource(source.id)} className="text-red-400 hover:text-red-300"><Trash2 className="w-4 h-4" /></Button>}</div>)}
+      {sources.map((source) => <div key={source.id} className="flex flex-wrap items-center gap-3 px-4 py-3"><Badge className={`border ${STATUS_COLORS[source.status] ?? ""}`}>{source.status}</Badge><div className="min-w-0 flex-1"><div className="text-sm font-medium truncate">{source.name}</div><div className="text-xs text-purple-400 truncate">{source.category} · {source.kind} · reliability {source.reliability}/5</div></div><Switch checked={source.active} onCheckedChange={() => toggle(source)} disabled={!isAdmin || isReadOnlyPreview} />{isAdmin && !isReadOnlyPreview && <Button size="icon" variant="ghost" onClick={() => removeSource(source.id)} className="text-red-400 hover:text-red-300"><Trash2 className="w-4 h-4" /></Button>}</div>)}
       {loading && <div className="py-8 text-center text-purple-400 text-sm">Loading sources…</div>}
       {!loading && sources.length === 0 && <div className="py-8 text-center text-purple-400 text-sm">No sources configured.</div>}
     </div></CardContent></Card>
