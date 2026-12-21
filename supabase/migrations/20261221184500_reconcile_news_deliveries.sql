@@ -8,6 +8,7 @@ DECLARE
   v_table_oid oid;
   v_function_oid oid;
   v_column_count integer;
+  v_column_mismatch_count integer;
   v_definition text;
   v_is_security_definer boolean;
   v_config text[];
@@ -66,6 +67,38 @@ BEGIN
     RAISE EXCEPTION 'public.news_deliveries has an incompatible column set: expected 13 named columns, found %', v_column_count;
   END IF;
 
+  -- Verify the key column types and nullability, not only their names.
+  WITH expected(attname, type_name, must_be_not_null) AS (
+    VALUES
+      ('id','uuid',true),
+      ('news_item_id','uuid',true),
+      ('chat_id','uuid',true),
+      ('status','text',true),
+      ('attempt_count','smallint',true),
+      ('next_attempt_at','timestamp with time zone',false),
+      ('claimed_at','timestamp with time zone',false),
+      ('claim_token','uuid',false),
+      ('finished_at','timestamp with time zone',false),
+      ('last_error','text',false),
+      ('telegram_message_id','bigint',false),
+      ('created_at','timestamp with time zone',true),
+      ('updated_at','timestamp with time zone',true)
+  )
+  SELECT count(*) INTO v_column_mismatch_count
+  FROM expected e
+  LEFT JOIN pg_catalog.pg_attribute a
+    ON a.attrelid = v_table_oid
+   AND a.attname = e.attname
+   AND a.attnum > 0
+   AND NOT a.attisdropped
+  WHERE a.attname IS NULL
+     OR pg_catalog.format_type(a.atttypid, a.atttypmod) <> e.type_name
+     OR a.attnotnull <> e.must_be_not_null;
+
+  IF v_column_mismatch_count <> 0 THEN
+    RAISE EXCEPTION 'public.news_deliveries has % column type/nullability mismatches', v_column_mismatch_count;
+  END IF;
+
 
   CREATE INDEX IF NOT EXISTS news_deliveries_chat_idx
     ON public.news_deliveries USING btree (chat_id);
@@ -89,6 +122,19 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = v_table_oid AND c.relname = 'news_deliveries_due_idx' AND i.indisvalid AND i.indisready)
      OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = v_table_oid AND c.relname = 'news_deliveries_lease_idx' AND i.indisvalid AND i.indisready) THEN
     RAISE EXCEPTION 'public.news_deliveries is missing one or more expected valid supporting indexes; inspect manually before proceeding';
+  END IF;
+
+  -- IF NOT EXISTS checks names only. Validate the actual indexed columns/predicates too.
+  IF position('using btree (chat_id)' IN lower(pg_catalog.pg_get_indexdef(
+       (SELECT indexrelid FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+        WHERE i.indrelid = v_table_oid AND c.relname = 'news_deliveries_chat_idx'))) = 0
+     OR position('using btree (next_attempt_at, created_at, id)' IN lower(pg_catalog.pg_get_indexdef(
+       (SELECT indexrelid FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+        WHERE i.indrelid = v_table_oid AND c.relname = 'news_deliveries_due_idx'))) = 0
+     OR position('using btree (claimed_at, id)' IN lower(pg_catalog.pg_get_indexdef(
+       (SELECT indexrelid FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+        WHERE i.indrelid = v_table_oid AND c.relname = 'news_deliveries_lease_idx'))) = 0 THEN
+    RAISE EXCEPTION 'One or more news_deliveries indexes have unexpected definitions; inspect manually';
   END IF;
 
   ALTER TABLE public.news_deliveries ENABLE ROW LEVEL SECURITY;
