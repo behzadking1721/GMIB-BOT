@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { supabase, useAuth, isDemoMode } from "@/lib/auth";
+import { supabase, useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -42,6 +42,7 @@ export default function ChatsPage() {
   useEffect(() => { load(); }, [load]);
 
   const updateChat = async (id: string, patch: Partial<Chat>) => {
+    if (isReadOnlyPreview) return;
     try {
       const { error } = await supabase.from("chats").update(patch).eq("id", id);
       if (error) throw new Error(error.message);
@@ -58,6 +59,7 @@ export default function ChatsPage() {
   };
 
   const sendTestReport = async (chat: Chat) => {
+    if (isReadOnlyPreview) return;
     if (isDemoMode) {
       setPreviewingChatId(chat.id);
       setPreviewResult(null);
@@ -137,7 +139,7 @@ export default function ChatsPage() {
               <div className="flex flex-wrap items-center gap-6">
                 <div>
                   <div className="text-xs text-purple-400 mb-1">Language</div>
-                  <Select value={c.language} onValueChange={(v) => updateChat(c.id, { language: v })}>
+                  <Select value={c.language} onValueChange={(v) => updateChat(c.id, { language: v })} disabled={isReadOnlyPreview}>
                     <SelectTrigger className="w-32 bg-[#241546] border-purple-800"><SelectValue /></SelectTrigger>
                     <SelectContent className="bg-[#241546] border-purple-800">
                       <SelectItem value="fa">فارسی</SelectItem>
@@ -152,6 +154,7 @@ export default function ChatsPage() {
                 <div className="flex items-center gap-2">
                   <Switch
                     checked={c.breaking_news_enabled}
+                    disabled={isReadOnlyPreview}
                     onCheckedChange={(v) => updateChat(c.id, { breaking_news_enabled: v })}
                   />
                   <span className="text-sm">Breaking news</span>
@@ -159,6 +162,7 @@ export default function ChatsPage() {
                 <div className="flex items-center gap-2">
                   <Switch
                     checked={c.donation_banner_enabled}
+                    disabled={isReadOnlyPreview}
                     onCheckedChange={(v) => updateChat(c.id, { donation_banner_enabled: v })}
                   />
                   <span className="text-sm">Donation banner</span>
@@ -166,6 +170,7 @@ export default function ChatsPage() {
                 <div className="flex items-center gap-2">
                   <Switch
                     checked={c.is_active}
+                    disabled={isReadOnlyPreview}
                     onCheckedChange={(v) => updateChat(c.id, { is_active: v })}
                   />
                   <span className="text-sm">Active</span>
@@ -180,6 +185,7 @@ export default function ChatsPage() {
                     return (
                       <button
                         key={m}
+                        disabled={isReadOnlyPreview}
                         onClick={() => {
                           const next = on
                             ? (c.enabled_markets ?? []).filter((x) => x !== m)
@@ -204,7 +210,7 @@ export default function ChatsPage() {
                 variant="outline"
                 className="border-purple-700 text-purple-200"
                 onClick={() => sendTestReport(c)}
-                disabled={previewingChatId === c.id}
+                disabled={isReadOnlyPreview || previewingChatId === c.id}
               >
                 <Send className="w-4 h-4 mr-2" />
                 {previewingChatId === c.id ? "Creating preview..." : isDemoMode ? "Preview report (no send)" : "Send report now"}

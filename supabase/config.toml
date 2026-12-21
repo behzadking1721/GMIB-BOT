@@ -6,6 +6,8 @@ verify_jwt = false
 [functions.worker-tick]
 verify_jwt = false
 
+# The function performs its own main_admin JWT check and also accepts the
+# private GMIB_INTERNAL_SECRET header from the Cloudflare scheduler.
 [functions.news-collector]
-verify_jwt = true
+verify_jwt = false
 
