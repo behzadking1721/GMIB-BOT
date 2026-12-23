@@ -11,6 +11,7 @@
         "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
         "start": "next start",
         "lint": "eslint .",
+        "test": "vitest run",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
