@@ -31,6 +31,20 @@ const NEWS = [
     published_at: "2026-12-24T08:10:00Z",
     importance: 3,
   },
+  {
+    title: "Oil traders watch inventories and holiday liquidity",
+    url: "https://example.com/oil-inventories",
+    source_name: "Reuters",
+    published_at: "2026-12-24T07:40:00Z",
+    importance: 3,
+  },
+  {
+    title: "Dollar steadies before the next inflation release",
+    url: "https://example.com/dollar-inflation",
+    source_name: "Bloomberg",
+    published_at: "2026-12-24T07:05:00Z",
+    importance: 3,
+  },
 ];
 
 const FIXTURES: Record<PreviewMarket, { market: Market; data: ReportData }> = {
@@ -38,7 +52,7 @@ const FIXTURES: Record<PreviewMarket, { market: Market; data: ReportData }> = {
     market: "crypto",
     data: {
       metrics: [{
-        label: "Top-100 market cap", value: "$3.42T", quality: "live",
+        label: "Top-100 market cap", labelFa: "ارزش ۱۰۰ ارز برتر", value: "$3.42T", quality: "live",
         source: "CoinGecko", asOf: AS_OF,
       }],
       dataPoints: [
