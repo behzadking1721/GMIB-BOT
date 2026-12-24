@@ -1,3 +1,5 @@
+import { breakingRankAdjustment } from "./alerts.ts";
+
 // Pure market-data helpers shared by worker-tick and tests.
 // No network, Deno, or Supabase dependencies live in this module.
 
@@ -198,6 +200,7 @@ export interface RankableNews {
   published_at?: string;
   importance?: number;
   is_breaking?: boolean;
+  market?: string;
 }
 
 const SOURCE_QUALITY: Array<[RegExp, number]> = [
@@ -242,7 +245,12 @@ export function rankAndDedupeNews<T extends RankableNews>(
       const recency = Math.max(0, 24 - Math.min(ageHours, 24)) / 4;
       const importance = Math.min(5, Math.max(0, item.importance ?? 3)) * 3;
       const breaking = item.is_breaking ? 4 : 0;
-      const score = importance + breaking + recency + sourceQualityScore(item.source_name, item.url);
+      const adjustment = breakingRankAdjustment({
+        title: item.title, summary: item.summary, market: item.market ?? "economy",
+        importance: item.importance, is_breaking: item.is_breaking,
+        published_at: item.published_at, source_name: item.source_name, url: item.url,
+      }, now);
+      const score = importance + breaking + recency + sourceQualityScore(item.source_name, item.url) + adjustment;
       return { item, score, published: Number.isFinite(published) ? published : 0 };
     })
     .sort((a, b) => b.score - a.score || b.published - a.published);

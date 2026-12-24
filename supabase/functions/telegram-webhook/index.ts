@@ -9,6 +9,7 @@ import {
   settingsFromChoices, toggleOnboardingChoice, authorizeOnboardingCallback,
   type OnboardingChoice,
 } from "../_shared/onboarding.ts";
+import { alertSettingsToJson, normalizeAlertSettings } from "../_shared/alerts.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -666,10 +667,16 @@ function settingsKeyboard(lang: "fa" | "en", page = "main", chatId?: number, row
       [{ text: fa ? "⬅️ بازگشت" : "⬅️ Back", callback_data: "gmib:menu" }],
     ];
   }
-  if (page === "news") return [
-    [{ text: (row?.breaking_news_enabled !== false ? "✅ " : "▫️ ") + (fa ? "اخبار فوری" : "Breaking news"), callback_data: "gmib:togglebreaking" }],
-    [{ text: fa ? "⬅️ بازگشت" : "⬅️ Back", callback_data: "gmib:menu" }],
-  ];
+  if (page === "news") {
+    const alerts = normalizeAlertSettings(row?.alert_settings, row?.breaking_news_enabled !== false);
+    return [
+      [{ text: (row?.breaking_news_enabled !== false ? "✅ " : "▫️ ") + (fa ? "اخبار فوری مهم" : "Important breaking news"), callback_data: "gmib:togglebreaking" }],
+      [{ text: (alerts.calendarEnabled ? "✅ " : "▫️ ") + (fa ? "هشدار تقویم اقتصادی" : "Economic calendar alerts"), callback_data: "gmib:togglecalendar" }],
+      [{ text: (alerts.sharpMovesEnabled ? "✅ " : "▫️ ") + (fa ? "حرکت شدید بازار" : "Sharp market moves"), callback_data: "gmib:togglesharp" }],
+      [{ text: (alerts.pinImportant ? "✅ " : "▫️ ") + (fa ? "پین هشدار مهم (اختیاری)" : "Pin critical alerts (opt-in)"), callback_data: "gmib:togglepin" }],
+      [{ text: fa ? "⬅️ بازگشت" : "⬅️ Back", callback_data: "gmib:menu" }],
+    ];
+  }
   if (page === "schedule") {
     const enabled = Array.isArray(row?.enabled_markets) ? row.enabled_markets : [];
     const sched = row?._schedules ?? [];
@@ -727,6 +734,15 @@ async function renderSettings(chatId: number, messageId: number | undefined, pag
     text += "\n" + (fa ? "گزارش‌های زمان‌بندی‌شده: " : "Scheduled reports: ") +
       (activeSchedules.length ? activeSchedules.join(fa ? "، " : ", ") : (fa ? "هیچ‌کدام" : "None"));
     text += "\n" + (fa ? "اخبار فوری: " : "Breaking news: ") + (row.breaking_news_enabled !== false ? (fa ? "روشن" : "On") : (fa ? "خاموش" : "Off"));
+    const alertCfg = normalizeAlertSettings(row.alert_settings, row.breaking_news_enabled !== false);
+    const onOff = (v: boolean) => v ? (fa ? "روشن" : "On") : (fa ? "خاموش" : "Off");
+    text += "\n" + (fa ? "تقویم اقتصادی: " : "Calendar alerts: ") + onOff(alertCfg.calendarEnabled) +
+      (fa ? " (فقط با ارائه‌دهنده قانونی فعال می‌شود)" : " (active only with a lawful provider)");
+    text += "\n" + (fa ? "حرکت شدید: " : "Sharp moves: ") + onOff(alertCfg.sharpMovesEnabled) +
+      " · BTC 3% · " + (fa ? "طلا" : "Gold") + " 1% · " + (fa ? "نفت" : "Oil") + " 2% / 1h";
+    text += "\n" + (fa ? "پین هشدار مهم: " : "Pin critical alerts: ") + onOff(alertCfg.pinImportant);
+    text += "\n" + (fa ? "ساعت سکوت: " : "Quiet hours: ") +
+      (alertCfg.quietHoursEnabled ? `${alertCfg.quietStart}–${alertCfg.quietEnd}` : onOff(false));
     text += "\n" + (fa ? "منابع خبر: " : "News sources: ") + sourceMode;
     const choices = choicesFromChat(row.enabled_markets, row.asset_preferences);
     if (choices.length) {
@@ -1025,6 +1041,13 @@ async function handleSettingsCallback(q: any): Promise<void> {
     await renderSettings(chatId, messageId, "markets");
   } else if (page === "togglebreaking") {
     await db.from("chats").update({ breaking_news_enabled: row.breaking_news_enabled === false }).eq("id", row.id);
+    await renderSettings(chatId, messageId, "news");
+  } else if (["togglecalendar", "togglesharp", "togglepin"].includes(page)) {
+    const cfg = normalizeAlertSettings(row.alert_settings, row.breaking_news_enabled !== false);
+    if (page === "togglecalendar") cfg.calendarEnabled = !cfg.calendarEnabled;
+    if (page === "togglesharp") cfg.sharpMovesEnabled = !cfg.sharpMovesEnabled;
+    if (page === "togglepin") cfg.pinImportant = !cfg.pinImportant;
+    await db.from("chats").update({ alert_settings: alertSettingsToJson(cfg) }).eq("id", row.id);
     await renderSettings(chatId, messageId, "news");
   } else if (page === "toggleschedule" && markets.includes(action[2] as any)) {
     const market = action[2];

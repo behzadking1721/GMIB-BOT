@@ -10,9 +10,17 @@ import { getZonedParts, localDateTimeToUtc, nextLocalDay } from "./timezone.ts";
 import { resolveAllowedSourceIds } from "../_shared/source-selection.ts";
 import { canRequestManualReport, isMarket, normalizeEnabledMarkets } from "../_shared/chat-settings.ts";
 import {
-  FOREX_FACTORY_WEEKLY_JSON_URL, parseForexFactoryWeeklyJson, selectUpcomingEvents,
+  calendarAlertPhase, calendarEventKey, calendarEventMarket, calendarProviderStatus,
+  calendarRelevantToChat, FOREX_FACTORY_WEEKLY_JSON_URL, isVeryImportantEvent,
+  parseForexFactoryWeeklyJson, parseLicensedCalendarPayload, selectUpcomingEvents,
   type EconomicEvent,
 } from "../_shared/economic-calendar.ts";
+import {
+  assessBreakingNews, commodityAssets, decideAlertDelivery, evaluateSharpMove,
+  formatBreakingAlert, formatCalendarAlert, formatSharpMoveAlert,
+  normalizeAlertSettings, newsRelevantToChat, sharpMoveRelevant,
+  type AlertKind, type DeliveryHistoryEntry, type PriceObservation,
+} from "../_shared/alerts.ts";
 import {
   buildDefaultScheduleRows, buildOnboardingCallback, escapeTelegramHtml,
   inferOnboardingChoices, normalizeCommodityAssets, ONBOARDING_CHOICE_LABELS,
@@ -468,6 +476,7 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
     published_at: n.published_at,
     importance: n.importance,
     is_breaking: n.is_breaking,
+    market,
   }));
   return rankAndDedupeNews(mapped, new Date(), 5);
 }
@@ -507,37 +516,470 @@ async function sendTelegramWithKeyboard(
 }
 
 /**
- * Economic calendar (Forex Factory weekly export format).
- * Disabled by default: Forex Factory has no developer API and its Notices
- * prohibit redistributing calendar content without written consent. The
- * operator enables it only with GMIB_FF_CALENDAR_ENABLED=true after
- * obtaining consent/a lawful basis. Results are cached in
- * economic_calendar_cache for 6 hours to respect the unofficial export's
- * rate limits; failures simply omit the calendar section.
+ * Economic calendar provider gate (slice 6). Lawful by default: no
+ * provider fetches anything until the operator selects one and, for
+ * Forex Factory, asserts written consent/a lawful basis. A licensed API
+ * (GMIB_CALENDAR_PROVIDER=licensed-api + GMIB_CALENDAR_API_URL/KEY) is
+ * the supported route for actual-vs-forecast result alerts; the FF
+ * weekly export has no actuals. Status is mirrored to
+ * calendar_provider_status so the dashboard can explain inactivity.
  */
-async function loadEconomicEvents(): Promise<EconomicEvent[]> {
-  if (Deno.env.get("GMIB_FF_CALENDAR_ENABLED") !== "true") return [];
-  const cacheKey = "forex-factory-weekly";
+function calendarEnv(): Record<string, string | undefined> {
+  return {
+    GMIB_CALENDAR_PROVIDER: Deno.env.get("GMIB_CALENDAR_PROVIDER"),
+    GMIB_CALENDAR_API_KEY: Deno.env.get("GMIB_CALENDAR_API_KEY"),
+    GMIB_CALENDAR_CONSENT_CONFIRMED: Deno.env.get("GMIB_CALENDAR_CONSENT_CONFIRMED"),
+    GMIB_FF_CALENDAR_ENABLED: Deno.env.get("GMIB_FF_CALENDAR_ENABLED"),
+  };
+}
+
+async function mirrorCalendarStatus(success: boolean): Promise<void> {
+  const status = calendarProviderStatus(calendarEnv());
+  const { data: existing } = await db.from("calendar_provider_status")
+    .select("provider,active,reason,last_checked_at").eq("id", true).maybeSingle();
+  const stale = !existing?.last_checked_at ||
+    Date.now() - new Date(existing.last_checked_at).getTime() > 60 * 60_000;
+  if (existing && existing.provider === status.provider &&
+    existing.active === status.active && existing.reason === status.reason && !stale && !success) return;
+  await db.from("calendar_provider_status").upsert({
+    id: true,
+    provider: status.provider,
+    active: status.active,
+    supports_actual: status.supportsActual,
+    reason: status.reason,
+    last_checked_at: new Date().toISOString(),
+    ...(success ? { last_success_at: new Date().toISOString() } : {}),
+    updated_at: new Date().toISOString(),
+  });
+}
+
+async function loadCalendarEvents(): Promise<EconomicEvent[]> {
+  const status = calendarProviderStatus(calendarEnv());
+  if (!status.active) {
+    await mirrorCalendarStatus(false);
+    return [];
+  }
+  const cacheKey = status.provider === "licensed-api" ? "licensed-calendar" : "forex-factory-weekly";
   const { data: cached } = await db.from("economic_calendar_cache")
     .select("payload, fetched_at").eq("cache_key", cacheKey).maybeSingle();
-  const fresh = cached && Date.now() - new Date(cached.fetched_at).getTime() < 6 * 60 * 60 * 1000;
-  if (fresh) return selectUpcomingEvents(parseForexFactoryWeeklyJson(cached.payload), new Date());
+  const parse = status.provider === "licensed-api"
+    ? parseLicensedCalendarPayload : parseForexFactoryWeeklyJson;
+  const fresh = cached &&
+    Date.now() - new Date(cached.fetched_at).getTime() < status.cacheTtlMinutes * 60_000;
+  if (fresh) return parse(cached.payload);
   try {
-    const res = await fetch(FOREX_FACTORY_WEEKLY_JSON_URL, {
-      headers: { "User-Agent": "GMIB/1.0 (economic calendar; operator-consented)" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error("calendar export HTTP " + res.status);
-    const payload = await res.json();
-    const events = parseForexFactoryWeeklyJson(payload);
+    let payload: unknown;
+    if (status.provider === "licensed-api") {
+      const url = Deno.env.get("GMIB_CALENDAR_API_URL") ?? "";
+      const key = Deno.env.get("GMIB_CALENDAR_API_KEY") ?? "";
+      if (!url.startsWith("https://") || !key) throw new Error("licensed calendar URL/key missing");
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${key}`, "User-Agent": "GMIB/1.0 (licensed calendar)" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error("licensed calendar HTTP " + res.status);
+      payload = await res.json();
+    } else {
+      const res = await fetch(FOREX_FACTORY_WEEKLY_JSON_URL, {
+        headers: { "User-Agent": "GMIB/1.0 (economic calendar; operator-consented)" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) throw new Error("calendar export HTTP " + res.status);
+      payload = await res.json();
+    }
+    const events = parse(payload);
     await db.from("economic_calendar_cache").upsert({
       cache_key: cacheKey, payload, fetched_at: new Date().toISOString(),
     });
-    return selectUpcomingEvents(events, new Date());
+    await mirrorCalendarStatus(true);
+    return events;
   } catch (e) {
     await logWorker("warn", "economic calendar unavailable: " + String((e as any)?.message ?? e));
-    if (cached) return selectUpcomingEvents(parseForexFactoryWeeklyJson(cached.payload), new Date());
-    return [];
+    await mirrorCalendarStatus(false);
+    // Stale cache may still warn about a future event, but result alerts
+    // require an actual value in the payload, so nothing is fabricated.
+    return cached ? parse(cached.payload) : [];
+  }
+}
+
+async function loadEconomicEvents(): Promise<EconomicEvent[]> {
+  return selectUpcomingEvents(await loadCalendarEvents(), new Date());
+}
+
+// ---- Slice 6 alerts: breaking news, calendar, sharp moves ----
+
+async function telegramApi(method: string, payload: Record<string, unknown>): Promise<any> {
+  if (!TELEGRAM_TOKEN) return null;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+function alertLocalMinutes(now: Date, timeZone: string): number {
+  try {
+    const parts = getZonedParts(now, timeZone);
+    return parts.hour * 60 + parts.minute;
+  } catch {
+    return now.getUTCHours() * 60 + now.getUTCMinutes();
+  }
+}
+function alertTimeText(iso: string, lang: "fa" | "en", timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en-GB", {
+      timeZone, weekday: "short", day: "numeric", month: "short",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+/**
+ * Claim one alert in the delivery ledger. The unique (chat_id,
+ * dedupe_key) index is the dedupe boundary: a conflict means this chat
+ * already got (or deliberately skipped) this exact alert.
+ */
+async function claimAlertDelivery(args: {
+  chatDbId: string; kind: AlertKind; dedupeKey: string; market: string;
+  payload: Record<string, unknown>; newsItemId?: string | null;
+  skippedReason?: string;
+}): Promise<string | null> {
+  const { data, error } = await db.from("news_deliveries").insert({
+    chat_id: args.chatDbId,
+    news_item_id: args.newsItemId ?? null,
+    alert_kind: args.kind,
+    dedupe_key: args.dedupeKey,
+    market: args.market,
+    status: args.skippedReason ? "skipped" : "claimed",
+    claimed_at: new Date().toISOString(),
+    finished_at: args.skippedReason ? new Date().toISOString() : null,
+    last_error: args.skippedReason ?? null,
+    payload: args.payload,
+  }).select("id").maybeSingle();
+  if (error) {
+    if (!/duplicate|unique/i.test(error.message)) {
+      await logWorker("warn", "alert claim failed: " + error.message);
+    }
+    return null;
+  }
+  return data?.id ?? null;
+}
+
+async function deliverAlert(args: {
+  chat: any; kind: AlertKind; dedupeKey: string; market: string;
+  text: string; payload: Record<string, unknown>; critical: boolean;
+  pinImportant: boolean; newsItemId?: string | null;
+}): Promise<boolean> {
+  const deliveryId = await claimAlertDelivery({
+    chatDbId: args.chat.id, kind: args.kind, dedupeKey: args.dedupeKey,
+    market: args.market, payload: args.payload, newsItemId: args.newsItemId,
+  });
+  if (!deliveryId) return false;
+  const messageId = await sendTelegram(args.chat.chat_id, args.text);
+  if (!messageId) {
+    await db.from("news_deliveries").update({
+      status: "failed", finished_at: new Date().toISOString(),
+      last_error: "Telegram did not confirm delivery", updated_at: new Date().toISOString(),
+    }).eq("id", deliveryId);
+    await logWorker("error", `alert ${args.kind} delivery failed for chat ${args.chat.id}`);
+    return false;
+  }
+  const patch: Record<string, unknown> = {
+    status: "sent", telegram_message_id: messageId,
+    finished_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  };
+  // Pinning is opt-in (default off) and only for critical alerts. A pin
+  // permission failure never turns a delivered alert into a failure.
+  if (args.pinImportant && args.critical) {
+    const pinned = await telegramApi("pinChatMessage", {
+      chat_id: args.chat.chat_id, message_id: messageId, disable_notification: true,
+    });
+    if (pinned?.ok) {
+      patch.pin_status = "pinned";
+      patch.pinned_at = new Date().toISOString();
+      patch.unpin_after = new Date(Date.now() + 6 * 3600_000).toISOString();
+    } else {
+      patch.pin_status = "pin_failed";
+      patch.last_error = "Pin failed: " + String(pinned?.description ?? "bot lacks pin permission").slice(0, 500);
+      await logWorker("warn", `alert pin failed for chat ${args.chat.id}: ${patch.last_error}`);
+    }
+  }
+  await db.from("news_deliveries").update(patch).eq("id", deliveryId);
+  return true;
+}
+
+async function unpinDueAlerts(now: Date): Promise<void> {
+  const { data: due } = await db.from("news_deliveries")
+    .select("id, telegram_message_id, chats(chat_id)")
+    .eq("pin_status", "pinned")
+    .lte("unpin_after", now.toISOString())
+    .limit(50);
+  for (const row of due ?? []) {
+    const telegramChatId = (row as any).chats?.chat_id;
+    if (!telegramChatId || !row.telegram_message_id) continue;
+    const result = await telegramApi("unpinChatMessage", {
+      chat_id: telegramChatId, message_id: row.telegram_message_id,
+    });
+    await db.from("news_deliveries").update({
+      pin_status: result?.ok ? "unpinned" : "unpin_failed",
+      unpinned_at: result?.ok ? now.toISOString() : null,
+      last_error: result?.ok ? null : "Unpin failed: " + String(result?.description ?? "unknown").slice(0, 500),
+      updated_at: now.toISOString(),
+    }).eq("id", row.id);
+  }
+}
+
+/**
+ * Timestamped price sampling for sharp-move detection. BTC (CoinGecko)
+ * and gold (Gold-API) have fresh timestamped current prices, sampled
+ * every 5 minutes into alert_price_observations. Oil's free source is
+ * daily/delayed, so it is deliberately NOT sampled as intraday: Brent/
+ * WTI alerts activate only via a licensed intraday endpoint
+ * (GMIB_SHARP_PRICE_URL returning [{asset,price,observed_at,source}]).
+ */
+async function sampleSharpPrices(now: Date): Promise<PriceObservation[]> {
+  if (now.getUTCMinutes() % 5 === 0) {
+    const samples: PriceObservation[] = [];
+    const demoKey = Deno.env.get("COINGECKO_DEMO_API_KEY") ?? "";
+    const coins = await fetchJson(
+      "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin",
+      8000,
+      { headers: demoKey ? { "x-cg-demo-api-key": demoKey } : undefined, cacheMs: 60_000 },
+    );
+    const btc = Array.isArray(coins) ? coins[0] : null;
+    if (btc && Number.isFinite(btc.current_price) && btc.last_updated) {
+      samples.push({
+        asset: "BTC", price: btc.current_price, observedAt: btc.last_updated,
+        source: "CoinGecko", sourceUrl: "https://www.coingecko.com/en/api",
+      });
+    }
+    const gold = await metalDatum();
+    if (gold.value !== null && gold.asOf && gold.quality === "live") {
+      samples.push({
+        asset: "GOLD", price: gold.value, observedAt: gold.asOf,
+        source: "Gold-API.com", sourceUrl: "https://gold-api.com",
+      });
+    }
+    const licensedUrl = Deno.env.get("GMIB_SHARP_PRICE_URL") ?? "";
+    const licensedKey = Deno.env.get("GMIB_SHARP_PRICE_API_KEY") ?? "";
+    if (licensedUrl.startsWith("https://") && licensedKey) {
+      try {
+        const res = await fetch(licensedUrl, {
+          headers: { Authorization: `Bearer ${licensedKey}` },
+          signal: AbortSignal.timeout(8000),
+        });
+        const payload = res.ok ? await res.json().catch(() => null) : null;
+        const rows = Array.isArray(payload) ? payload : payload?.observations;
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (["BTC", "GOLD", "BRENT", "WTI"].includes(row?.asset) &&
+            Number.isFinite(row?.price) && row.price > 0 && row?.observed_at) {
+            samples.push({
+              asset: row.asset, price: row.price, observedAt: row.observed_at,
+              source: String(row.source ?? "Licensed intraday feed"),
+              sourceUrl: typeof row.source_url === "string" ? row.source_url : undefined,
+            });
+          }
+        }
+      } catch (e) {
+        await logWorker("warn", "licensed sharp-price feed unavailable: " + String((e as any)?.message ?? e));
+      }
+    }
+    for (const sample of samples) {
+      await db.from("alert_price_observations").upsert({
+        asset: sample.asset, price: sample.price, source: sample.source,
+        source_url: sample.sourceUrl ?? null, observed_at: sample.observedAt,
+      }, { onConflict: "asset,source,observed_at", ignoreDuplicates: true });
+    }
+  }
+  const since = new Date(now.getTime() - 100 * 60_000).toISOString();
+  const { data } = await db.from("alert_price_observations")
+    .select("asset,price,source,source_url,observed_at")
+    .gte("observed_at", since)
+    .order("observed_at", { ascending: true })
+    .limit(500);
+  return (data ?? []).map((row: any) => ({
+    asset: row.asset, price: Number(row.price), observedAt: row.observed_at,
+    source: row.source, sourceUrl: row.source_url ?? undefined,
+  }));
+}
+
+async function processAlerts(now = new Date()): Promise<void> {
+  await unpinDueAlerts(now);
+  const { data: chats, error: chatsError } = await db.from("chats")
+    .select("*").eq("is_active", true).limit(200);
+  if (chatsError) {
+    await logWorker("warn", "alert chat query failed: " + chatsError.message);
+    return;
+  }
+  const activeChats = (chats ?? []).filter((chat: any) =>
+    normalizeEnabledMarkets(chat.enabled_markets).length > 0);
+  if (!activeChats.length) return;
+
+  const [{ data: sourceRows }, { data: selectionRows }, { data: historyRows }] = await Promise.all([
+    db.from("news_sources").select("id, owner_id, active, kind, name").eq("kind", "rss"),
+    db.from("chat_sources").select("chat_id, source_id, enabled"),
+    db.from("news_deliveries").select("chat_id, alert_kind, dedupe_key, finished_at")
+      .eq("status", "sent")
+      .gte("finished_at", new Date(now.getTime() - 24 * 3600_000).toISOString())
+      .limit(2000),
+  ]);
+  const sourceNames = new Map((sourceRows ?? []).map((s: any) => [s.id, s.name]));
+  const historyByChat = new Map<string, DeliveryHistoryEntry[]>();
+  for (const row of historyRows ?? []) {
+    const list = historyByChat.get(row.chat_id) ?? [];
+    list.push({ kind: row.alert_kind, sentAt: row.finished_at, dedupeKey: row.dedupe_key });
+    historyByChat.set(row.chat_id, list);
+  }
+
+  // Breaking candidates: last 3 hours, re-scored here regardless of the
+  // collector's stored flag, so old over-marked items cannot alert.
+  const { data: newsRows } = await db.from("news_items")
+    .select("id,title,url,summary,market,topic,language,importance,is_breaking,published_at,source_id")
+    .not("published_at", "is", null)
+    .gte("published_at", new Date(now.getTime() - 3 * 3600_000).toISOString())
+    .order("published_at", { ascending: false })
+    .limit(200);
+  const candidates = (newsRows ?? [])
+    .map((item: any) => ({
+      item,
+      assessment: assessBreakingNews({
+        ...item, source_name: sourceNames.get(item.source_id),
+      }, now),
+    }))
+    .filter(({ assessment }) => assessment.eligible)
+    .sort((a, b) => b.assessment.score - a.assessment.score)
+    .slice(0, 20);
+
+  const calendarEvents = await loadCalendarEvents();
+  const observations = await sampleSharpPrices(now);
+  const sharpMoves = (["BTC", "GOLD", "BRENT", "WTI"] as const)
+    .map((asset) => evaluateSharpMove(observations, asset, now))
+    .filter((move): move is NonNullable<typeof move> => move !== null);
+
+  for (const chat of activeChats) {
+    const lang = chat.language === "en" ? "en" : "fa";
+    const timeZone = chat.timezone || "Asia/Tehran";
+    const settings = normalizeAlertSettings(chat.alert_settings, chat.breaking_news_enabled !== false);
+    const enabledMarkets = normalizeEnabledMarkets(chat.enabled_markets);
+    const history = historyByChat.get(chat.id) ?? [];
+    const localMinutes = alertLocalMinutes(now, timeZone);
+    const allowedSourceIds = new Set(resolveAllowedSourceIds(
+      sourceRows ?? [],
+      (selectionRows ?? []).filter((row: any) => row.chat_id === chat.id),
+    ));
+    const decide = (kind: AlertKind, critical: boolean, cooldownScope?: string) =>
+      decideAlertDelivery({ kind, settings, history, now, localMinutes, critical, cooldownScope });
+    const recordSent = (kind: AlertKind, dedupeKey: string) =>
+      history.push({ kind, sentAt: now.toISOString(), dedupeKey });
+
+    // 1) Breaking news (source selection + market + language relevance).
+    for (const { item, assessment } of candidates) {
+      if (!allowedSourceIds.has(item.source_id)) continue;
+      if (!newsRelevantToChat(item, enabledMarkets, chat.asset_preferences)) continue;
+      if (lang === "en" && item.language === "fa") continue;
+      const dedupeKey = `breaking:${item.id}`;
+      const decision = decide("breaking_news", assessment.critical);
+      if (!decision.allowed) {
+        await claimAlertDelivery({
+          chatDbId: chat.id, kind: "breaking_news", dedupeKey, market: item.market,
+          newsItemId: item.id, skippedReason: decision.reason,
+          payload: { title: item.title, score: assessment.score, reasons: assessment.reasons },
+        });
+        continue;
+      }
+      const sent = await deliverAlert({
+        chat, kind: "breaking_news", dedupeKey, market: item.market,
+        critical: assessment.critical, pinImportant: settings.pinImportant,
+        newsItemId: item.id,
+        payload: { title: item.title, score: assessment.score, reasons: assessment.reasons },
+        text: formatBreakingAlert({
+          lang, market: item.market, title: item.title, summary: item.summary,
+          sourceName: sourceNames.get(item.source_id), url: item.url,
+          timeText: alertTimeText(item.published_at, lang, timeZone),
+          critical: assessment.critical,
+        }),
+      });
+      if (sent) recordSent("breaking_news", dedupeKey);
+    }
+
+    // 2) Economic calendar warnings/results (inactive without provider).
+    for (const event of calendarEvents) {
+      const phase = calendarAlertPhase(event, now);
+      if (!phase) continue;
+      if (!calendarRelevantToChat(event, enabledMarkets, commodityAssets(chat.asset_preferences))) continue;
+      const kind: AlertKind = phase === "warning30" ? "calendar_warning_30"
+        : phase === "warning15" ? "calendar_warning_15" : "calendar_result";
+      const dedupeKey = `${calendarEventKey(event)}:${phase}`;
+      const critical = isVeryImportantEvent(event);
+      const decision = decide(kind, critical);
+      if (!decision.allowed) {
+        await claimAlertDelivery({
+          chatDbId: chat.id, kind, dedupeKey, market: calendarEventMarket(event),
+          skippedReason: decision.reason,
+          payload: { title: event.title, currency: event.currency, starts_at: event.startsAt },
+        });
+        continue;
+      }
+      const sent = await deliverAlert({
+        chat, kind, dedupeKey, market: calendarEventMarket(event),
+        critical, pinImportant: settings.pinImportant,
+        payload: {
+          title: event.title, currency: event.currency, starts_at: event.startsAt,
+          forecast: event.forecast ?? null, previous: event.previous ?? null,
+          actual: event.actual ?? null, source: event.sourceName,
+        },
+        text: formatCalendarAlert({
+          lang, kind: phase, title: event.title, titleFa: event.titleFa,
+          currency: event.currency,
+          timeText: alertTimeText(event.startsAt, lang, timeZone),
+          forecast: event.forecast, previous: event.previous, actual: event.actual,
+          sourceName: event.sourceName, url: event.url,
+          market: calendarEventMarket(event),
+        }),
+      });
+      if (sent) recordSent(kind, dedupeKey);
+    }
+
+    // 3) Sharp moves from timestamped observations only.
+    for (const move of sharpMoves) {
+      if (!sharpMoveRelevant(move.asset, enabledMarkets, chat.asset_preferences)) continue;
+      const hourBucket = move.current.observedAt.slice(0, 13);
+      const dedupeKey = `sharp:${move.asset}:${hourBucket}`;
+      const decision = decide("sharp_move", move.critical, move.asset);
+      if (!decision.allowed) {
+        await claimAlertDelivery({
+          chatDbId: chat.id, kind: "sharp_move", dedupeKey,
+          market: move.asset === "BTC" ? "crypto" : "commodities",
+          skippedReason: decision.reason,
+          payload: { asset: move.asset, change_pct: move.changePct },
+        });
+        continue;
+      }
+      const sent = await deliverAlert({
+        chat, kind: "sharp_move", dedupeKey,
+        market: move.asset === "BTC" ? "crypto" : "commodities",
+        critical: move.critical, pinImportant: settings.pinImportant,
+        payload: {
+          asset: move.asset, change_pct: move.changePct,
+          current_price: move.current.price, baseline_price: move.baseline.price,
+          current_at: move.current.observedAt, baseline_at: move.baseline.observedAt,
+          source: move.current.source,
+        },
+        text: formatSharpMoveAlert({
+          lang, move,
+          timeText: alertTimeText(move.current.observedAt, lang, timeZone),
+          baselineTimeText: alertTimeText(move.baseline.observedAt, lang, timeZone),
+        }),
+      });
+      if (sent) recordSent("sharp_move", dedupeKey);
+    }
   }
 }
 
@@ -739,6 +1181,8 @@ async function sweepPendingOnboarding(now = new Date()): Promise<void> {
   }
 }
 
+function nowForAlerts(): Date { return new Date(); }
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   const expectedInternal = Deno.env.get("GMIB_INTERNAL_SECRET") ?? "";
@@ -858,6 +1302,14 @@ Deno.serve(async (req: Request) => {
 
     try {
       await sweepPendingOnboarding();
+      // Slice 6 alerts run inside the same tick lease (dedupe ledger +
+      // caps/cooldown/quiet-hours inside processAlerts). A failure here
+      // must never block scheduled reports.
+      try {
+        await processAlerts(nowForAlerts());
+      } catch (e) {
+        await logWorker("error", "alert processing failed: " + String((e as any)?.message ?? e));
+      }
       const dueSchedules: any[] = [];
       const schedulePageSize = 200;
       for (let offset = 0; ; offset += schedulePageSize) {
