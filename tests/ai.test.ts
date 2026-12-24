@@ -146,7 +146,9 @@ describe("AI cache, validation and fallback", () => {
     const result = extractiveFallback({
       task: "why_important", language: "en", documents: [doc],
     });
-    expect(result.text).toContain("does not guess");
+    expect(result.text).toBe(
+      "GMIB ranks this headline 5/5 and flags it as breaking.",
+    );
     expect(result.sourceIds).toEqual([doc.id]);
   });
 
@@ -399,22 +401,84 @@ describe("Telegram AI UX and formatting", () => {
       .toContain("چرا خبر 1 مهم است");
   });
 
-  it("formats source-name links only, without RSS", () => {
+  it("puts question, answer and deduped sources in one text box", () => {
+    const duplicateDoc = {
+      ...doc,
+      id: "22222222-2222-4222-8222-222222222222",
+      title: "Gold moves again",
+      url: "https://example.com/gold-again",
+    };
     const text = formatAiTelegramMessage({
-      input: { ...summaryInput, task: "why_important" },
+      input: {
+        task: "grounded_qa", language: "fa", market: "commodities",
+        question: "چرا طلا امروز نوسان داشته است؟",
+        documents: [doc, duplicateDoc],
+      },
       result: {
-        origin: "ai", output: validOutput,
+        origin: "ai",
+        output: {
+          text: "طلا امروز نوسانی بوده است.",
+          headline: "نوسان طلا",
+          sourceIds: [doc.id, duplicateDoc.id, doc.id],
+        },
         provider: "cloudflare-workers-ai", model: "model",
         promptVersion: "gmib-ai-v1", cacheKey: "ai:v1:test",
         usage: { inputTokens: 1, outputTokens: 1, estimatedUnits: 0, unit: "neurons" },
         quota: { used: 1, total: 5 },
       },
     });
-    expect(text).toContain("🤖 1/5");
-    expect(text).toContain("<blockquote>");
-    expect(text).toContain(">Example News</a>");
+    expect(text.match(/<blockquote>/g)).toHaveLength(1);
+    expect(text).toContain(
+      "<blockquote><b>چرا طلا امروز نوسان داشته است؟</b>\n\n" +
+      "طلا امروز نوسانی بوده است.\n\n" +
+      "منبع: <a href=\"https://example.com/fed\">Example News</a></blockquote>",
+    );
+    expect(text.match(/Example News/g)).toHaveLength(1);
     expect(text).not.toContain("RSS");
-    expect(text).toContain("#GMIB");
+    expect(text).toContain(
+      "<i>AI · ممکن است خطا داشته باشد</i> · 🤖 1/5\n\n#اخبار_بازار #GMIB",
+    );
+    expect(text).not.toContain("توصیه خرید یا فروش");
+  });
+
+  it("uses the same compact box and footer for why-important", () => {
+    const text = formatAiTelegramMessage({
+      input: { ...summaryInput, task: "why_important" },
+      result: {
+        origin: "cache", output: validOutput,
+        provider: "cloudflare-workers-ai", model: "model",
+        promptVersion: "gmib-ai-v1", cacheKey: "ai:v1:test",
+        usage: { inputTokens: 0, outputTokens: 0, estimatedUnits: 0, unit: "neurons" },
+        quota: { used: 2, total: 5 },
+      },
+    });
+    expect(text).toContain("<b>🤖 چرا این خبر مهم است؟</b>");
+    expect(text).toContain(
+      "<blockquote><b>ثبات نرخ بهره فدرال رزرو</b>",
+    );
+    expect(text).toContain("منبع: <a href=\"https://example.com/fed\">Example News</a></blockquote>");
+    expect(text).toContain("🤖 2/5");
+  });
+
+  it("keeps fallback concise and says quota was not used", () => {
+    const input: AiTaskInput = {
+      task: "grounded_qa", language: "fa", market: "commodities",
+      question: "چرا طلا حرکت کرده؟", documents: [doc],
+    };
+    const text = formatAiTelegramMessage({
+      input,
+      result: {
+        origin: "fallback", output: extractiveFallback(input),
+        provider: "cloudflare-workers-ai", model: "model",
+        promptVersion: "gmib-ai-v1", cacheKey: "ai:v1:test",
+        usage: { inputTokens: 0, outputTokens: 0, estimatedUnits: 0, unit: "neurons" },
+        quota: { used: 1, total: 5 },
+      },
+    });
+    expect(text).toContain("مرتبط‌ترین خبرهای تازه:");
+    expect(text).toContain("<i>بدون AI · سهمیه مصرف نشد</i> · 🤖 1/5");
+    expect(text).not.toContain("پاسخ هوش مصنوعی فعلاً در دسترس نیست");
+    expect(text).not.toContain("توصیه خرید یا فروش");
   });
 
   it("report summary stays inside the expandable news box", () => {

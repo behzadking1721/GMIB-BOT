@@ -98,9 +98,12 @@ per Telegram user per UTC day; cache hits do not consume that limit.
 - Group `/ask <question>` answers in the same group as a reply, using
   that chat's selected sources (or defaults), with atomic anti-spam:
   30s per user, 5/minute and 60/day per group. Channels are excluded.
-- QA footer is only `🤖 used/total` (e.g. `🤖 1/5`). Only successful
-  generations consume the per-user quota; cache hits and fallbacks show
-  the current count unchanged.
+- AI answers put the question/headline, answer and deduplicated
+  source-name links inside one Telegram text box. The short footer is
+  `AI · may contain errors · 🤖 used/total` (Persian equivalent in fa
+  chats); fallback instead says no AI was used and quota was not consumed.
+  Only successful generations consume the per-user quota; cache hits and
+  fallbacks show the current count unchanged.
 - Prompts treat feed text as untrusted data, require supplied source IDs,
   forbid invented facts, and forbid buy/sell/signal/leverage advice.
   Validation rejects advice-like or certain-direction output.

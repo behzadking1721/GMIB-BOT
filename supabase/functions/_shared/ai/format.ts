@@ -33,35 +33,49 @@ export function formatAiTelegramMessage(args: {
       ? (fa ? "🤖 پاسخ GMIB" : "🤖 GMIB answer")
       : (fa ? "🤖 خلاصه خبر" : "🤖 News summary");
   const byId = new Map(input.documents.map((doc) => [doc.id, doc]));
-  const sources = result.output.sourceIds
-    .map((id) => byId.get(id))
-    .filter((doc): doc is AiSourceDocument => Boolean(doc))
-    .slice(0, 4)
-    .map((doc) => {
-      const name = displaySourceName(doc.sourceName) || (fa ? "منبع" : "Source");
-      const url = safeUrl(doc.url);
-      return url
-        ? `<a href="${escapeTelegramHtml(url)}">${escapeTelegramHtml(name)}</a>`
-        : escapeTelegramHtml(name);
-    });
-  const originNote = result.origin === "fallback"
-    ? (fa
-        ? "هوش مصنوعی فعلاً در دسترس نیست؛ این پاسخ بدون AI و فقط از خبرهای موجود ساخته شده."
-        : "AI is temporarily unavailable; this no-AI answer uses only the headlines below.")
-    : (fa
-        ? "خلاصه با هوش مصنوعی از منابع زیر ساخته شده؛ ممکن است خطا داشته باشد."
-        : "AI-generated from the sources below; it may contain errors.");
-  return [
-    `<b>${title}</b>`,
-    result.output.headline
-      ? `<b>${escapeTelegramHtml(result.output.headline)}</b>`
-      : "",
-    `<blockquote>${escapeTelegramHtml(result.output.text)}</blockquote>`,
+  const seenSourceIds = new Set<string>();
+  const seenSourceNames = new Set<string>();
+  const sources: string[] = [];
+  for (const id of result.output.sourceIds) {
+    if (seenSourceIds.has(id)) continue;
+    seenSourceIds.add(id);
+    const doc: AiSourceDocument | undefined = byId.get(id);
+    if (!doc) continue;
+    const name = displaySourceName(doc.sourceName) || (fa ? "منبع" : "Source");
+    const nameKey = name.toLocaleLowerCase("en-US");
+    if (seenSourceNames.has(nameKey)) continue;
+    seenSourceNames.add(nameKey);
+    const url = safeUrl(doc.url);
+    sources.push(url
+      ? `<a href="${escapeTelegramHtml(url)}">${escapeTelegramHtml(name)}</a>`
+      : escapeTelegramHtml(name));
+    if (sources.length >= 4) break;
+  }
+
+  const heading = input.task === "grounded_qa"
+    ? (input.question?.trim() || result.output.headline?.trim())
+    : (result.output.headline?.trim() ||
+      (input.task === "why_important" ? input.documents[0]?.title?.trim() : ""));
+  const box = [
+    heading ? `<b>${escapeTelegramHtml(heading.slice(0, 500))}</b>` : "",
+    escapeTelegramHtml(result.output.text.trim()),
     sources.length
       ? `${fa ? "منبع" : "Source"}: ${sources.join(" · ")}`
       : "",
-    `<i>${originNote} ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش." : "Information only, not buy/sell advice."}</i>`,
+  ].filter(Boolean).join("\n\n");
+
+  const originNote = result.origin === "fallback"
+    ? (fa ? "بدون AI · سهمیه مصرف نشد" : "No AI · quota not used")
+    : (fa ? "AI · ممکن است خطا داشته باشد" : "AI · may contain errors");
+  const footer = [
+    `<i>${originNote}</i>`,
     result.quota ? `🤖 ${result.quota.used}/${result.quota.total}` : "",
+  ].filter(Boolean).join(" · ");
+
+  return [
+    `<b>${title}</b>`,
+    `<blockquote>${box}</blockquote>`,
+    footer,
     fa ? "#اخبار_بازار #GMIB" : "#MarketNews #GMIB",
   ].filter(Boolean).join("\n\n").slice(0, 3900);
 }
