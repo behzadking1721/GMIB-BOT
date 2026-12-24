@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Send } from "lucide-react";
+import { Copy, Link2, Send } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 interface Chat {
@@ -31,6 +31,52 @@ export default function ChatsPage() {
   const [loading, setLoading] = useState(true);
   const [previewingChatId, setPreviewingChatId] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<{ chatId: string; title: string; generatedAt: string; text: string } | null>(null);
+
+
+  const [claimCode, setClaimCode] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [generatingClaim, setGeneratingClaim] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!claimCode) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [claimCode]);
+
+  const generateClaimCode = async () => {
+    if (isReadOnlyPreview || isDemoMode) return;
+    setGeneratingClaim(true);
+    setClaimError(null);
+    try {
+      const { data, error } = await supabase.rpc("create_chat_claim_code");
+      if (error) throw new Error(error.message);
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row?.code || !row?.expires_at) throw new Error("The server did not return a claim code.");
+      setClaimCode({ code: String(row.code), expiresAt: String(row.expires_at) });
+      setNowMs(Date.now());
+    } catch (error) {
+      setClaimCode(null);
+      setClaimError(error instanceof Error ? error.message : "Could not generate a claim code.");
+    } finally {
+      setGeneratingClaim(false);
+    }
+  };
+
+  const copyClaimCommand = async () => {
+    if (!claimCode) return;
+    try {
+      await navigator.clipboard.writeText(`/claim ${claimCode.code}`);
+      toast({ title: "Claim command copied" });
+    } catch {
+      toast({ title: "Copy failed", description: "Copy the code manually.", variant: "destructive" });
+    }
+  };
+
+  const claimSecondsLeft = claimCode
+    ? Math.max(0, Math.floor((new Date(claimCode.expiresAt).getTime() - nowMs) / 1000))
+    : 0;
+  const claimExpired = claimCode !== null && claimSecondsLeft === 0;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -116,11 +162,59 @@ export default function ChatsPage() {
       <p className="text-sm text-purple-400 mb-6">
         Each chat has fully independent settings. Group admins see only their own chats.
       </p>
+
+      <Card className="bg-[#1a1033] border-purple-900/50 mb-4">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Link2 className="w-4 h-4" /> Connect a Telegram group
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-purple-300">
+            Add the GMIB bot to your group, generate a one-time code here, then send it in the
+            group as a group admin. The code works once and expires after 15 minutes.
+            Generating a new code cancels the previous one.
+          </p>
+          {isReadOnlyPreview && (
+            <p className="text-sm text-amber-300">Claim codes are disabled in the read-only preview.</p>
+          )}
+          {isDemoMode && (
+            <p className="text-sm text-amber-300">Claim codes are disabled in the isolated demo mode.</p>
+          )}
+          <Button
+            size="sm"
+            onClick={generateClaimCode}
+            disabled={isReadOnlyPreview || isDemoMode || generatingClaim}
+            className="bg-purple-600 hover:bg-purple-500 text-white"
+          >
+            {generatingClaim ? "Generating..." : claimCode ? "Generate a new code" : "Generate claim code"}
+          </Button>
+          {claimError && <p role="alert" className="text-sm text-red-300">{claimError}</p>}
+          {claimCode && (
+            <div className="rounded-md border border-purple-800 bg-[#120b24] p-4 space-y-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <code className="text-xl font-bold tracking-widest text-purple-100">
+                  /claim {claimCode.code}
+                </code>
+                <Button size="sm" variant="outline" onClick={copyClaimCommand} disabled={claimExpired}
+                  className="border-purple-700 text-purple-200">
+                  <Copy className="w-4 h-4 mr-2" /> Copy
+                </Button>
+              </div>
+              <p className="text-sm text-purple-300">
+                {claimExpired
+                  ? "This code has expired. Generate a new one."
+                  : `Send this in your Telegram group within ${Math.floor(claimSecondsLeft / 60)}:${String(claimSecondsLeft % 60).padStart(2, "0")} (expires ${new Date(claimCode.expiresAt).toLocaleTimeString()}). Only a group admin can use it.`}
+              </p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
       {loading && <p className="text-purple-400 text-sm">Loading...</p>}
       {!loading && chats.length === 0 && (
         <Card className="bg-[#1a1033] border-purple-900/50">
           <CardContent className="py-8 text-center text-purple-300">
-            No chats yet. Add the bot to a Telegram group or channel — it registers automatically.
+            No chats connected to your account yet. Add the bot to a Telegram group and connect it with a claim code above.
           </CardContent>
         </Card>
       )}
