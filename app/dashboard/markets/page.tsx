@@ -5,6 +5,9 @@ import { supabase } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import {
+  reportPreviewText, telegramHtmlToPreviewText, type PreviewMarket,
+} from "@/lib/report-preview";
 
 interface NewsItem {
   id: string;
@@ -22,6 +25,8 @@ interface NewsItem {
 export default function MarketsPage() {
   const [items, setItems] = useState<NewsItem[]>([]);
   const [filter, setFilter] = useState<string>("all");
+  const [previewMarket, setPreviewMarket] = useState<PreviewMarket>("crypto");
+  const [previewLang, setPreviewLang] = useState<"fa" | "en">("fa");
 
   const load = useCallback(async () => {
     const { data } = await supabase
@@ -46,6 +51,72 @@ export default function MarketsPage() {
       <p className="text-sm text-purple-400 mb-6">
         Collected news by market. Per-chat market toggles are on the Groups & Channels page.
       </p>
+      <Card className="mb-6 overflow-hidden border-amber-500/30 bg-[#17102b]">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="text-base text-amber-100">
+              Telegram report preview
+            </CardTitle>
+            <Badge className="border border-amber-500/40 bg-amber-500/15 text-amber-200">
+              PREVIEW · fixture data, not live prices
+            </Badge>
+          </div>
+          <p className="text-xs leading-5 text-purple-300">
+            Design sample for crypto, forex, gold, and oil. Numbers and headlines are fixtures so the layout can be judged before activation.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-2">
+            {([
+              ["crypto", "🟧 Crypto"], ["forex", "🟦 Forex"],
+              ["gold", "🟨 Gold"], ["oil", "🟫 Oil"],
+            ] as Array<[PreviewMarket, string]>).map(([market, label]) => (
+              <button
+                key={market}
+                type="button"
+                onClick={() => setPreviewMarket(market)}
+                className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                  previewMarket === market
+                    ? "border-amber-400 bg-amber-400/20 text-amber-100"
+                    : "border-purple-800 text-purple-300 hover:bg-purple-900/40"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <span className="mx-1 hidden h-6 w-px bg-purple-800 sm:block" />
+            {(["fa", "en"] as const).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => setPreviewLang(lang)}
+                className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                  previewLang === lang
+                    ? "border-purple-400 bg-purple-600 text-white"
+                    : "border-purple-800 text-purple-300 hover:bg-purple-900/40"
+                }`}
+              >
+                {lang === "fa" ? "فارسی" : "English"}
+              </button>
+            ))}
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="mx-auto max-w-xl rounded-3xl border border-purple-800/70 bg-[#0e1621] p-4 shadow-xl">
+            <pre
+              dir={previewLang === "fa" ? "rtl" : "ltr"}
+              lang={previewLang}
+              className="whitespace-pre-wrap break-words font-sans text-[13px] leading-6 text-slate-100"
+            >
+              {telegramHtmlToPreviewText(reportPreviewText(previewMarket, previewLang))}
+            </pre>
+            <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs text-sky-300">
+              <span className="rounded-lg bg-white/5 px-2 py-2">🔎 {previewLang === "fa" ? "منبع" : "Source"}</span>
+              <span className="rounded-lg bg-white/5 px-2 py-2">⚙️ {previewLang === "fa" ? "تنظیمات" : "Settings"}</span>
+              <span className="rounded-lg bg-white/5 px-2 py-2">↗️ {previewLang === "fa" ? "اشتراک‌گذاری" : "Share"}</span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
       <div className="flex flex-wrap gap-2 mb-4">
         {["all", "crypto", "forex", "stocks", "iranian", "economy", "commodities"].map((m) => (
           <button

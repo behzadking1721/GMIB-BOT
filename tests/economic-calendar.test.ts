@@ -93,7 +93,7 @@ describe("telegram report design", () => {
     expect(text).toContain(MARKET_IDENTITY.crypto.square);
     expect(text).toContain("&lt;b&gt;rises&lt;/b&gt; &amp; rallies");
     expect(text).not.toContain("<b>rises</b>");
-    expect(text).toContain("توصیه معاملاتی نیست");
+    expect(text).toContain("نه توصیه خرید یا فروش");
     expect(text.length).toBeLessThanOrEqual(TELEGRAM_MAX_CHARS);
   });
 
@@ -103,7 +103,7 @@ describe("telegram report design", () => {
       new Date("2026-12-25T10:00:00Z"),
     );
     const text = formatReport("forex", { ...base, economicEvents: events }, "fa");
-    expect(text).toContain("تقویم اقتصادی");
+    expect(text).toContain("رویدادهای پیش‌رو");
     expect(text).toContain("NFP");
     expect(text).toContain("پیش‌بینی");
     expect(text).toContain("Forex Factory");
