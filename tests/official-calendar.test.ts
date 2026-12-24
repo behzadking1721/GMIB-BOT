@@ -112,7 +112,10 @@ describe("official calendar parsers", () => {
       <h4>2027 FOMC Meetings</h4>
       <p><strong>January</strong>, 26-27, <strong>March</strong>, 16-17*,
       <strong>October</strong>, 26-27 Monetary Policy Strategy Meeting
-      <strong>November</strong> 16-17*</p>`);
+      <strong>November</strong> 16-17*</p>
+      <p>Note: A two-day meeting is scheduled for January 25-26, 2028.</p>`);
+    // One decision per meeting, on day 2 at 14:00 ET. The trailing note
+    // about January 2028 must not create a phantom 2027-01-26 decision.
     expect(fed.map((e) => e.startsAt)).toEqual([
       "2027-01-27T19:00:00.000Z", "2027-03-17T18:00:00.000Z",
       "2027-11-17T19:00:00.000Z",
