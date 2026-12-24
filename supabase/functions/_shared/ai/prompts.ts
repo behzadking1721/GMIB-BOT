@@ -32,7 +32,9 @@ function documentsBlock(input: AiTaskInput): string {
 }
 
 function systemPrompt(input: AiTaskInput): string {
-  const language = input.language === "fa" ? "Persian (Farsi)" : "English";
+  const language = input.language === "fa"
+    ? "Persian (Farsi) in Persian script — never English or transliteration"
+    : "English";
   return [
     "You are GMIB's market-news explanation module.",
     `Write the user-visible text in ${language}.`,

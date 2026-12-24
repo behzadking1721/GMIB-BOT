@@ -140,7 +140,7 @@ export class AiService {
         model: model.id,
         systemPrompt: prompt.system,
         userPrompt: retry
-          ? `${prompt.user}\n\nRETRY: previous output was invalid or truncated. Return ONLY one compact JSON object. Text max 60 words; headline max 8 words; no markdown or prose outside JSON.`
+          ? `${prompt.user}\n\nRETRY: previous output was invalid or truncated. Return ONLY one compact JSON object. Text max 60 words; headline max 8 words; no markdown or prose outside JSON. ${input.language === "fa" ? "The text and headline MUST be in Persian script." : "The text and headline MUST be in English."}`
           : prompt.user,
         maxOutputTokens: prompt.maxOutputTokens + (retry ? 160 : 0),
         temperature: retry ? 0 : prompt.temperature,
