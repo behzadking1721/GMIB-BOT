@@ -1,35 +1,12 @@
 import { describe, it, expect } from "vitest";
-
-// Mirrors of the collector's pure helpers, tested via source extraction so the
-// edge function stays the single source of truth. We re-import the functions
-// by reading and evaluating them is fragile; instead replicate the contracts
-// and assert against a vendored copy is worse. Simplest robust approach:
-// import the real file with a tiny Deno-compat shim.
-
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import Module from "node:module";
-
-const sourcePath = fileURLToPath(new URL("../supabase/functions/news-collector/index.ts", import.meta.url));
-let source = readFileSync(sourcePath, "utf8");
-
-// Strip Deno-only prelude (env access + client creation) so the pure helpers
-// (decodeEntities, extractTag, categorize, normalizeUrl, ...) can run in Node.
-source = source
-  .replace(/^import[^\n]*\n/gm, "")
-  .replace(/const SUPABASE_URL[\s\S]*?^const db = createClient\(SUPABASE_URL, SECRET_KEY\);/m, "")
-  .replace(/const PUBLISHABLE_KEYS_RAW[\s\S]*?^  \? createClient\(SUPABASE_URL, AUTH_KEY, \{ auth: \{ persistSession: false, autoRefreshToken: false \} \}\)\n  : null;/m, "")
-  .replace(/async function isMainAdminBearer[\s\S]*?\n\}\n/m, "")
-  .replace(/async function recordHealth[\s\S]*?\n\}\n/m, "")
-  .replace(/async function fetchFeed[\s\S]*?\n\}\n\nDeno\.serve/m, "\nDeno.serve")
-  .replace(/Deno\.serve[\s\S]*$/, "");
-
-const require = Module.createRequire(import.meta.url);
-const mod = { exports: {} as Record<string, unknown> };
-// eslint-disable-next-line @typescript-eslint/no-implied-eval
-new Function("exports", source + "\n;Object.assign(exports, { decodeEntities, extractTag, splitFeedItems, extractLink, normalizeUrl, validPublishedAt, cleanSummary, isRelevantTitle, categorize });")(mod.exports);
-
-const { decodeEntities, extractTag, extractLink, normalizeUrl, isRelevantTitle, categorize } = mod.exports as any;
+import {
+  categorize,
+  decodeEntities,
+  extractLink,
+  extractTag,
+  isRelevantTitle,
+  normalizeUrl,
+} from "../supabase/functions/_shared/news-helpers";
 
 describe("decodeEntities", () => {
   it("decodes standard entities and CDATA", () => {
