@@ -105,8 +105,9 @@ describe("calendar provider and phases", () => {
     startsAt: "2026-12-24T12:30:00Z", forecast: "180K", previous: "150K",
     sourceName: "Licensed calendar", url: "https://example.com/nfp",
   };
-  it("is inactive without a lawful provider", () => {
-    expect(calendarProviderStatus({}).active).toBe(false);
+  it("official free calendar is the default lawful provider", () => {
+    expect(calendarProviderStatus({})).toMatchObject({ provider: "official", active: true, supportsActual: true });
+    expect(calendarProviderStatus({ GMIB_CALENDAR_PROVIDER: "none" }).active).toBe(false);
     expect(calendarProviderStatus({ GMIB_CALENDAR_PROVIDER: "forex-factory-consented" }).active).toBe(false);
     expect(calendarProviderStatus({ GMIB_FF_CALENDAR_ENABLED: "true" }).supportsActual).toBe(false);
     expect(calendarProviderStatus({
