@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "gmib-bot",
-  "workers_dev": false,
+  "workers_dev": true,
   "main": ".open-next/worker.js",
   "upload_source_maps": true,
   "compatibility_date": "2026-12-19",
