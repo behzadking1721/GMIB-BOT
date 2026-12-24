@@ -10,6 +10,7 @@ import {
   splitFeedItems,
   validPublishedAt,
 } from "../_shared/news-helpers.ts";
+import { safeFetchFeed } from "../_shared/source-validation.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -37,11 +38,24 @@ const authClient = AUTH_KEY
 
 type Source = {
   id: string;
+  owner_id: string | null;
   name: string;
   category: string;
+  language: string | null;
   website: string | null;
+  feed_url: string | null;
   active: boolean;
 };
+
+async function resolveDns(hostname: string): Promise<string[]> {
+  const resolve = (Deno as any).resolveDns;
+  if (typeof resolve !== "function") throw new Error("resolveDns not implemented");
+  const [a, aaaa] = await Promise.all([
+    resolve(hostname, "A").catch(() => []),
+    resolve(hostname, "AAAA").catch(() => []),
+  ]);
+  return [...a, ...aaaa];
+}
 
 function safeSecretEqual(provided: string, expected: string): boolean {
   if (!provided || !expected) return false;
@@ -110,27 +124,23 @@ async function mapWithConcurrency<T, R>(
 
 async function fetchFeed(source: Source) {
   const started = performance.now();
-  if (!source.website || !source.active) {
+  const feedUrl = source.feed_url ?? source.website;
+  if (!feedUrl || !source.active) {
     await recordHealth(source.id, false, 0, "Missing feed URL or source is inactive");
     return { source: source.name, fetched: 0, inserted: 0, error: "Missing feed URL or inactive" };
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
   try {
-    const response = await fetch(source.website, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "GMIB/2.0 (+https://t.me/GMIB_GlobalBot; news feed reader)",
-        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
-      },
+    // Every collection revalidates the URL and every redirect. A source that
+    // was public when created cannot later redirect the collector to a
+    // private/metadata address without being rejected here.
+    const inspected = await safeFetchFeed(feedUrl, {
+      timeoutMs: 12000,
+      maxBytes: 2_000_000,
+      maxRedirects: 3,
+      resolveDns,
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const xml = await response.text();
-    if (!/<(?:rss|feed|rdf:RDF)\b/i.test(xml) && !/<(?:item|entry)\b/i.test(xml)) {
-      throw new Error("Response does not look like an RSS/Atom feed");
-    }
-
+    const xml = inspected.body;
     const items = splitFeedItems(xml).slice(0, 30);
     let inserted = 0;
     let skipped = 0;
@@ -147,8 +157,6 @@ async function fetchFeed(source: Source) {
         extractTag(item, "dc:date")
       );
 
-      // Keep old stories out of the active news pool; undated items remain stored
-      // but are excluded from Telegram reports until a reliable date is available.
       if (published) {
         const publishedMs = Date.parse(published);
         const nowMs = Date.now();
@@ -169,7 +177,8 @@ async function fetchFeed(source: Source) {
       const cat = categorize(title, source.category);
       const urlHash = await hashUrl(url);
 
-      // INSERT + ignoreDuplicates + select returns rows actually inserted, not conflicts.
+      // Dedup is per source, preserving ownership isolation when the same
+      // article is available from both a private and a global feed.
       const { data, error } = await db.from("news_items").upsert({
         source_id: source.id,
         url,
@@ -178,10 +187,11 @@ async function fetchFeed(source: Source) {
         summary: cleanSummary(summaryRaw),
         market: cat.market,
         topic: cat.topic,
+        language: source.language === "fa" ? "fa" : "en",
         importance: cat.importance,
         is_breaking: cat.isBreaking,
         published_at: published,
-      }, { onConflict: "url_hash", ignoreDuplicates: true }).select("id");
+      }, { onConflict: "source_id,url_hash", ignoreDuplicates: true }).select("id");
 
       if (error) throw new Error(`Database insert failed: ${error.message}`);
       inserted += data?.length ?? 0;
@@ -195,8 +205,6 @@ async function fetchFeed(source: Source) {
     const message = error instanceof Error ? error.message : String(error);
     await recordHealth(source.id, false, latencyMs, message.slice(0, 300));
     return { source: source.name, fetched: 0, inserted: 0, error: message.slice(0, 200), latency_ms: Math.round(latencyMs) };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -218,12 +226,12 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { data: sources, error: sourceError } = await db
-      .from("news_sources").select("id,name,category,website,active")
+      .from("news_sources").select("id,owner_id,name,category,language,website,feed_url,active")
       .eq("active", true).eq("kind", "rss");
     if (sourceError) throw sourceError;
 
-    // Three feeds at a time keeps nine active sources comfortably within the
-    // scheduler request budget without creating an unbounded burst of requests.
+    // Three feeds at a time bounds the burst as personal sources are added.
+    // Each fetch also has its own timeout, redirect and response-size caps.
     const results = await mapWithConcurrency((sources ?? []) as Source[], 3, fetchFeed);
 
     const totalInserted = results.reduce((sum, result) => sum + result.inserted, 0);
