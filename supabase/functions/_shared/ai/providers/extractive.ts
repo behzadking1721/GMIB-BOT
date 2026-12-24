@@ -42,8 +42,8 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
     const importance = doc.importance ?? 1;
     return {
       text: fa
-        ? `این خبر در رتبه‌بندی GMIB اهمیت ${importance} از ۵ دارد${doc.isBreaking ? " و به‌عنوان خبر فوری علامت خورده است" : ""}. برای اثر دقیق بر بازار، متن و منبع خبر را بررسی کن؛ GMIB بدون شواهد کافی جهت حرکت قیمت را حدس نمی‌زند.`
-        : `GMIB ranks this headline ${importance}/5${doc.isBreaking ? " and flags it as breaking" : ""}. Check the source for market impact; GMIB does not guess price direction without enough evidence.`,
+        ? `اهمیت این خبر در رتبه‌بندی GMIB ${importance} از ۵ است${doc.isBreaking ? " و خبر فوری علامت خورده است" : ""}.`
+        : `GMIB ranks this headline ${importance}/5${doc.isBreaking ? " and flags it as breaking" : ""}.`,
       sourceIds: [doc.id],
     };
   }
@@ -52,8 +52,8 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
     .join("\n");
   return {
     text: fa
-      ? `پاسخ هوش مصنوعی فعلاً در دسترس نیست. مرتبط‌ترین خبرهای تازه:\n${headlines}`
-      : `AI answering is temporarily unavailable. Most relevant fresh headlines:\n${headlines}`,
+      ? `مرتبط‌ترین خبرهای تازه:\n${headlines}`
+      : `Most relevant fresh headlines:\n${headlines}`,
     sourceIds: docs.slice(0, 4).map((doc) => doc.id),
     insufficientEvidence: true,
   };
