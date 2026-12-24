@@ -8,7 +8,11 @@ import {
 } from "../_shared/market-data.ts";
 import { getZonedParts, localDateTimeToUtc, nextLocalDay } from "./timezone.ts";
 import { resolveAllowedSourceIds } from "../_shared/source-selection.ts";
-import { canRequestManualReport, isMarket, normalizeEnabledMarkets } from "../_shared/chat-settings.ts";
+import { canRequestManualReport, isMarket, isValidTimeZone, normalizeEnabledMarkets } from "../_shared/chat-settings.ts";
+import {
+  isPrivateMarket, parsePrivateAsset, reportMarketForPrivate,
+  type PrivateMarket, type PrivateView,
+} from "../_shared/private-chat.ts";
 import {
   calendarAlertPhase, calendarEventKey, calendarEventMarket, calendarProviderStatus,
   calendarRelevantToChat, FOREX_FACTORY_WEEKLY_JSON_URL, isVeryImportantEvent,
@@ -444,7 +448,7 @@ async function economyReport(lang: "fa" | "en", includeBreakingNews = true, allo
 
 // ---- News from DB ----
 
-async function getNews(market: string, limit: number, includeBreakingNews = true, allowedSourceIds: string[] = []) {
+async function getNews(market: string, limit: number, includeBreakingNews = true, allowedSourceIds: string[] = [], resultLimit = 5) {
   if (allowedSourceIds.length === 0) return [];
   // Telegram reports show only dated items from the last 72 hours.
   // This prevents old or undated feed entries from appearing as fresh news.
@@ -479,7 +483,7 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
     is_breaking: n.is_breaking,
     market,
   }));
-  return rankAndDedupeNews(mapped, new Date(), 5);
+  return rankAndDedupeNews(mapped, new Date(), resultLimit);
 }
 
 // ---- Telegram ----
@@ -1230,6 +1234,106 @@ async function sweepPendingOnboarding(now = new Date()): Promise<void> {
 
 function nowForAlerts(): Date { return new Date(); }
 
+
+/**
+ * Slice 7 private-chat preview. Internal-secret only (enforced by caller):
+ * returns structured price/news data or a formatted market overview to
+ * telegram-webhook. It never sends Telegram messages, records reports, or
+ * touches schedules/deliveries. Ordinary users only see active global
+ * default sources; personal/dashboard sources are never exposed here.
+ */
+async function privatePreview(body: any): Promise<Response> {
+  const request = body?.private_preview;
+  if (!request || typeof request !== "object") {
+    return jsonResponse({ error: "invalid_private_preview" }, 400);
+  }
+  const view = request.view as PrivateView;
+  const market = request.market as PrivateMarket;
+  const lang = request.language === "en" ? "en" : request.language === "fa" ? "fa" : null;
+  const timezone = typeof request.timezone === "string" && isValidTimeZone(request.timezone)
+    ? request.timezone
+    : null;
+  if (!["price", "news", "market"].includes(view) || !isPrivateMarket(market) || !lang || !timezone) {
+    return jsonResponse({ error: "invalid_private_preview" }, 400);
+  }
+  if (view === "price" && market === "economy") {
+    return jsonResponse({ error: "price_not_available_for_economy" }, 400);
+  }
+  const asset = typeof request.asset === "string" && request.asset
+    ? parsePrivateAsset(request.asset)
+    : null;
+  if (request.asset && (!asset || asset.market !== market)) {
+    return jsonResponse({ error: "invalid_private_asset" }, 400);
+  }
+
+  const { data: sourceRows, error: sourcesError } = await db
+    .from("news_sources")
+    .select("id")
+    .eq("kind", "rss")
+    .eq("active", true)
+    .is("owner_id", null);
+  if (sourcesError) throw sourcesError;
+  const defaultSourceIds = (sourceRows ?? []).map((row: any) => row.id);
+  const reportMarket = reportMarketForPrivate(market);
+
+  if (view === "news") {
+    let news = await getNews(reportMarket, 30, true, defaultSourceIds, 12);
+    if (market === "gold") {
+      news = news.filter((item: any) => /gold|bullion|xau/i.test(`${item.title} ${item.summary ?? ""}`));
+    } else if (market === "oil") {
+      news = news.filter((item: any) => /oil|brent|wti|crude|opec/i.test(`${item.title} ${item.summary ?? ""}`));
+    }
+    return jsonResponse({ ok: true, view, market, news });
+  }
+
+  const assetPreferences = asset
+    ? market === "crypto"
+      ? { crypto: [asset.symbol] }
+      : market === "forex"
+        ? { forex: [asset.symbol] }
+        : { commodities: [market] }
+    : market === "gold" || market === "oil"
+      ? { commodities: [market] }
+      : {};
+  // Price-only requests pass no source IDs so reporters skip news queries.
+  const data = await REPORTERS[reportMarket](
+    lang,
+    true,
+    view === "price" ? [] : defaultSourceIds,
+    assetPreferences,
+  );
+  data.timeZone = timezone;
+
+  if (view === "price") {
+    const points = asset
+      ? (data.dataPoints ?? []).filter((point) => point.symbol === asset.symbol)
+      : data.dataPoints ?? [];
+    return jsonResponse({
+      ok: true,
+      view,
+      market,
+      asset: asset?.symbol ?? null,
+      data_points: points,
+      data_quality: data.dataQuality,
+      last_updated: data.lastUpdated,
+      attributions: data.attributions ?? [],
+    });
+  }
+
+  if (reportMarket === "forex" || reportMarket === "economy") {
+    const events = await loadEconomicEvents();
+    if (events.length) data.economicEvents = events;
+  }
+  return jsonResponse({
+    ok: true,
+    view,
+    market,
+    text: formatReport(reportMarket, data, lang),
+    data_quality: data.dataQuality,
+    last_updated: data.lastUpdated,
+  });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   const expectedInternal = Deno.env.get("GMIB_INTERNAL_SECRET") ?? "";
@@ -1253,6 +1357,11 @@ Deno.serve(async (req: Request) => {
       bearer = await getBearerUser(req);
       if (!bearer) return jsonResponse({ error: "unauthorized" }, 401);
       if (!manualChatDbId) return jsonResponse({ error: "forbidden" }, 403);
+    }
+
+    if (body?.private_preview !== undefined) {
+      if (!internalAuthorized) return jsonResponse({ error: "forbidden" }, 403);
+      return await privatePreview(body);
     }
 
     if (manualChatDbId) {
