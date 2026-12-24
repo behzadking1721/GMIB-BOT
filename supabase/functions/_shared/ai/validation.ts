@@ -22,16 +22,35 @@ function extractJson(text: string): unknown {
   const trimmed = text.trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/, "");
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const start = trimmed.indexOf("{");
-    const end = trimmed.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      return JSON.parse(trimmed.slice(start, end + 1));
+  const candidates = [trimmed];
+  const start = trimmed.indexOf("{");
+  if (start >= 0) {
+    // First balanced object only: models occasionally append prose or a
+    // second object after otherwise valid JSON.
+    let depth = 0, inString = false, escaped = false;
+    for (let i = start; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) {
+        candidates.push(trimmed.slice(start, i + 1));
+        break;
+      }
     }
-    throw new Error("ai_output_not_json");
   }
+  for (const candidate of candidates) {
+    try { return JSON.parse(candidate); } catch { /* try repair below */ }
+    try {
+      return JSON.parse(candidate.replace(/,\s*([}\]])/g, "$1"));
+    } catch { /* next candidate */ }
+  }
+  throw new Error("ai_output_not_json");
 }
 
 export function validateAiOutput(

@@ -120,6 +120,7 @@ export interface AiServiceResult {
   cacheKey: string;
   usage: AiUsage;
   fallbackReason?: string;
+  quota?: { used: number; total: number };
 }
 
 export interface AiCacheEntry {
@@ -145,6 +146,8 @@ export interface AiQuotaClaim {
   reason?: string;
   usedUnits?: number;
   remainingUnits?: number;
+  /** Successful generations already used today by this Telegram user. */
+  userUsed?: number;
 }
 
 export interface AiQuotaStore {
@@ -164,6 +167,10 @@ export interface AiQuotaStore {
     usage: AiUsage;
     errorCode?: string;
   }): Promise<void>;
+  userUsage?(args: {
+    dayUtc: string;
+    scope: AiScope;
+  }): Promise<number>;
   recordCacheHit?(args: {
     provider: string;
     model: string;

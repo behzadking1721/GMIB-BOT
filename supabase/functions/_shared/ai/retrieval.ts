@@ -57,3 +57,17 @@ export function rankDocumentsForQuestion(
     .slice(0, limit)
     .map(({ doc }) => doc);
 }
+
+const MARKET_PATTERNS: Array<[string, RegExp]> = [
+  ["commodities", /(طلا|gold|xau|نفت|oil|brent|wti|opec|اوپک)/i],
+  ["crypto", /(بیت.?کوین|bitcoin|btc|اتریوم|ethereum|eth|کریپتو|crypto|solana|سولانا|xrp|bnb)/i],
+  ["forex", /(فارکس|forex|eur\/usd|gbp\/usd|usd\/jpy|یورو|پوند|ین|dxy|شاخص دلار)/i],
+  ["economy", /(تورم|inflation|cpi|pce|نرخ بهره|فدرال|federal reserve|fomc|nfp|اشتغال|gdp|رشد اقتصادی)/i],
+  ["stocks", /(سهام|stocks?|s&p|nasdaq|داوجونز|بورس آمریکا)/i],
+  ["iranian", /(بورس تهران|شاخص کل|بازار ایران)/i],
+];
+
+/** Explicit asset/market in the question wins over a saved favorite. */
+export function detectQuestionMarket(question: string): string | undefined {
+  return MARKET_PATTERNS.find(([, pattern]) => pattern.test(question))?.[0];
+}

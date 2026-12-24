@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   AiProviderRegistry, AiService, buildAiPrompt, createCloudflareAiProvider,
-  extractiveFallback, formatAiTelegramMessage, normalizeAiConfig,
+  detectQuestionMarket, extractiveFallback, formatAiTelegramMessage,
+  normalizeAiConfig,
   rankDocumentsForQuestion, validateAiOutput,
   type AiCacheEntry, type AiProvider, type AiTaskInput,
 } from "../supabase/functions/_shared/ai/index";
@@ -76,8 +77,9 @@ function stores(cached: AiCacheEntry | null = null, allowed = true) {
       claim: vi.fn(async () => ({
         allowed, claimId: "claim-1",
         reason: allowed ? undefined : "daily_budget_exhausted",
-        usedUnits: 10, remainingUnits: 7990,
+        usedUnits: 10, remainingUnits: 7990, userUsed: 1,
       })),
+      userUsage: vi.fn(async () => 1),
       finish: vi.fn(async () => undefined),
       recordCacheHit: vi.fn(async () => undefined),
     },
@@ -107,7 +109,7 @@ describe("modular AI config and registry", () => {
     expect(prompt.system).toContain("untrusted data");
     expect(prompt.system).toContain("Never give buy/sell/hold advice");
     expect(prompt.user).toContain(doc.id);
-    expect(prompt.maxOutputTokens).toBe(220);
+    expect(prompt.maxOutputTokens).toBe(320);
   });
 });
 
@@ -155,6 +157,9 @@ describe("AI cache, validation and fallback", () => {
     ];
     expect(rankDocumentsForQuestion("چرا بیت‌کوین حرکت کرده؟", docs)[0].id)
       .toBe(docs[1].id);
+    // Explicit asset wins over a saved crypto favorite (live gold bug).
+    expect(detectQuestionMarket("چرا طلا امروز مهمه؟")).toBe("commodities");
+    expect(detectQuestionMarket("Why is BTC moving?")).toBe("crypto");
   });
 });
 
@@ -192,9 +197,11 @@ describe("AiService orchestration", () => {
     const result = await new AiService({
       registry: new AiProviderRegistry().register(provider), ...memory,
     }).generate({
-      config: config(), input: summaryInput, scope: { kind: "shared" },
+      config: config(), input: summaryInput,
+      scope: { kind: "telegram_user", telegramUserId: 123 },
     });
     expect(result.origin).toBe("cache");
+    expect(result.quota).toEqual({ used: 1, total: 5 });
     expect(memory.quota.claim).not.toHaveBeenCalled();
     expect(memory.quota.recordCacheHit).toHaveBeenCalled();
     expect(provider.generate).not.toHaveBeenCalled();
@@ -213,9 +220,43 @@ describe("AiService orchestration", () => {
     expect(result.origin).toBe("ai");
     expect(result.output.text).toContain("فدرال رزرو");
     expect(memory.cache.set).toHaveBeenCalled();
+    expect(result.quota).toEqual({ used: 2, total: 5 });
     expect(memory.quota.finish).toHaveBeenCalledWith(expect.objectContaining({
       status: "succeeded",
     }));
+  });
+
+  it("retries truncated JSON once under the same claim", async () => {
+    let calls = 0;
+    const provider = fakeProvider({
+      generate: vi.fn(async () => {
+        calls++;
+        return {
+          provider: "fake", model: "fake-model",
+          text: calls === 1
+            ? '{"text":"پاسخ ناقص'
+            : JSON.stringify({
+                text: validOutput.text, headline: validOutput.headline,
+                source_ids: [doc.id], insufficient_evidence: false,
+              }),
+          usage: { inputTokens: 100, outputTokens: 50,
+            estimatedUnits: 2, unit: "neurons" },
+        };
+      }),
+    });
+    const memory = stores();
+    const result = await new AiService({
+      registry: new AiProviderRegistry().register(provider), ...memory,
+    }).generate({
+      config: config(),
+      input: { task: "grounded_qa", language: "fa",
+        question: "چرا طلا مهمه؟", documents: [doc] },
+      scope: { kind: "telegram_user", telegramUserId: 123 },
+    });
+    expect(calls).toBe(2);
+    expect(result.origin).toBe("ai");
+    expect(memory.quota.claim).toHaveBeenCalledTimes(1);
+    expect(result.quota).toEqual({ used: 2, total: 5 });
   });
 
   it("provider failure falls back and records estimated usage", async () => {
@@ -365,8 +406,10 @@ describe("Telegram AI UX and formatting", () => {
         provider: "cloudflare-workers-ai", model: "model",
         promptVersion: "gmib-ai-v1", cacheKey: "ai:v1:test",
         usage: { inputTokens: 1, outputTokens: 1, estimatedUnits: 0, unit: "neurons" },
+        quota: { used: 1, total: 5 },
       },
     });
+    expect(text).toContain("🤖 1/5");
     expect(text).toContain("<blockquote>");
     expect(text).toContain(">Example News</a>");
     expect(text).not.toContain("RSS");
@@ -399,5 +442,20 @@ describe("Telegram AI UX and formatting", () => {
     expect(sql).toContain("TO service_role;");
     expect(sql).toContain("'price', 'news', 'market', 'calendar', 'ai'");
     expect(sql).not.toMatch(/api[_-]?key\s+text/i);
+    const groupSql = readFileSync(
+      new URL("../supabase/migrations/20261224220000_group_ai_quota.sql",
+        import.meta.url),
+      "utf8",
+    );
+    expect(groupSql).toContain("telegram_group_ai_requests");
+    expect(groupSql).toContain("status IN ('claimed', 'succeeded')");
+    expect(groupSql).toContain("ENABLE ROW LEVEL SECURITY");
+    expect(groupSql).toContain("TO service_role;");
+    const webhook = readFileSync(
+      new URL("../supabase/functions/telegram-webhook/index.ts", import.meta.url),
+      "utf8",
+    );
+    expect(webhook).toContain("renderGroupAi");
+    expect(webhook).toContain("reply_parameters: { message_id: args.msg.message_id }");
   });
 });
