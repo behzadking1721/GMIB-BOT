@@ -398,7 +398,7 @@ describe("Telegram AI UX and formatting", () => {
     const callback = { action: "why", newsId: doc.id } as const;
     expect(parsePrivateCallback(buildPrivateCallback(callback))).toEqual(callback);
     expect(JSON.stringify(privateWhyKeyboard("fa", [doc])))
-      .toContain("چرا خبر 1 مهم است");
+      .toContain("🤖 چرا؟ 1");
   });
 
   it("puts question, answer and deduped sources in one text box", () => {

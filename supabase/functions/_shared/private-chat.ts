@@ -232,13 +232,22 @@ export function parsePrivateCommand(text: string): PrivateCommand {
   }
 }
 
+export type PrivateHelpTopic = "daily" | "add" | "admin" | "support";
+
 export type PrivateCallback =
-  | { action: "menu" | "help" | "calendar" | "add" | "share" | "settings" | "language" | "markets" | "ask" }
+  | { action: "menu" | "calendar" | "add" | "share" | "settings" | "language" | "markets" | "ask" }
+  | { action: "help"; topic?: PrivateHelpTopic }
   | { action: "why"; newsId: string }
   | { action: "prices" | "news"; market?: PrivateMarket }
   | { action: "price"; asset: string }
   | { action: "market"; market: PrivateMarket }
-  | { action: "favorite"; market: PrivateMarket }
+  | { action: "favorite"; market: PrivateMarket; view?: PrivateView }
+  | {
+      action: "refresh";
+      view: PrivateView | "calendar";
+      market?: PrivateMarket;
+      asset?: string;
+    }
   | { action: "setlang"; language: PrivateLang }
   | { action: "settz"; timezone: string };
 
@@ -251,9 +260,19 @@ export function buildPrivateCallback(callback: PrivateCallback): string {
       return `pv:price:${callback.asset}`;
     case "why":
       return `pv:why:${callback.newsId}`;
+    case "help":
+      return callback.topic ? `pv:help:${callback.topic}` : "pv:help";
     case "market":
+      return `pv:market:${callback.market}`;
     case "favorite":
-      return `pv:${callback.action}:${callback.market}`;
+      return callback.view
+        ? `pv:favorite:${callback.market}:${callback.view}`
+        : `pv:favorite:${callback.market}`;
+    case "refresh":
+      return [
+        "pv", "refresh", callback.view, callback.market ?? "",
+        callback.asset ?? "",
+      ].join(":").replace(/:+$/, "");
     case "setlang":
       return `pv:setlang:${callback.language}`;
     case "settz":
@@ -266,11 +285,35 @@ export function buildPrivateCallback(callback: PrivateCallback): string {
 export function parsePrivateCallback(data: unknown): PrivateCallback | null {
   if (typeof data !== "string" || data.length > 64) return null;
   const parts = data.split(":");
-  if (parts[0] !== "pv" || parts.length < 2 || parts.length > 3) return null;
+  if (parts[0] !== "pv" || parts.length < 2 || parts.length > 5) return null;
   const action = parts[1];
   const value = parts.slice(2).join(":");
-  if (["menu", "help", "calendar", "add", "share", "settings", "language", "markets", "ask"].includes(action)) {
+  if (["menu", "calendar", "add", "share", "settings", "language", "markets", "ask"].includes(action)) {
     return value ? null : { action } as PrivateCallback;
+  }
+  if (action === "help") {
+    if (!value) return { action };
+    return ["daily", "add", "admin", "support"].includes(value)
+      ? { action, topic: value as PrivateHelpTopic }
+      : null;
+  }
+  if (action === "refresh") {
+    const view = parts[2];
+    if (view === "calendar") {
+      return parts.length === 3 ? { action, view } : null;
+    }
+    if (!["price", "news", "market"].includes(view)) return null;
+    const market = parts[3];
+    if (!isPrivateMarket(market) || (view === "price" && market === "economy")) {
+      return null;
+    }
+    const assetSymbol = parts[4];
+    if (assetSymbol) {
+      const asset = PRIVATE_ASSETS.find((item) => item.symbol === assetSymbol);
+      if (view !== "price" || !asset || asset.market !== market) return null;
+      return { action, view, market, asset: asset.symbol };
+    }
+    return parts.length === 4 ? { action, view: view as PrivateView, market } : null;
   }
   if (action === "prices" || action === "news") {
     if (!value) return { action };
@@ -287,8 +330,17 @@ export function parsePrivateCallback(data: unknown): PrivateCallback | null {
     const asset = PRIVATE_ASSETS.find((item) => item.symbol === value);
     return asset ? { action, asset: asset.symbol } : null;
   }
-  if (action === "market" || action === "favorite") {
+  if (action === "market") {
     return isPrivateMarket(value) ? { action, market: value } : null;
+  }
+  if (action === "favorite") {
+    const market = parts[2];
+    const view = parts[3];
+    if (!isPrivateMarket(market)) return null;
+    if (!view) return parts.length === 3 ? { action, market } : null;
+    return ["price", "news", "market"].includes(view) && parts.length === 4
+      ? { action, market, view: view as PrivateView }
+      : null;
   }
   if (action === "setlang") {
     return value === "fa" || value === "en" ? { action, language: value } : null;
@@ -319,12 +371,12 @@ export function privateMenuText(
     ? [
         "<b>👋 GMIB | Market News</b>",
         "Prices, key headlines, and the economic calendar — short, sourced, and free.",
-        "Choose a button or ask with <code>/ask</code>.",
+        "Choose a button, or tap <b>Ask GMIB</b> and write your question.",
       ].join("\n\n")
     : [
         "<b>👋 GMIB | اخبار بازار</b>",
         "قیمت، خبر مهم و تقویم اقتصادی؛ کوتاه، با منبع و رایگان.",
-        "یک دکمه را انتخاب کن یا با <code>/ask</code> سؤال بپرس.",
+        "یک دکمه را انتخاب کن، یا روی <b>از GMIB بپرس</b> بزن و سؤالت را بنویس.",
       ].join("\n\n");
 }
 
@@ -512,24 +564,204 @@ export function privateLanguageKeyboard(
   ];
 }
 
-export function privateHelpText(lang: PrivateLang): string {
-  return lang === "en"
+export function privateHelpText(
+  lang: PrivateLang,
+  topic?: PrivateHelpTopic,
+): string {
+  const fa = lang === "fa";
+  if (!topic) {
+    return fa
+      ? [
+          "<b>❓ راهنمای GMIB</b>",
+          "با دکمه‌ها قیمت و خبر بگیر، یا روی <b>از GMIB بپرس</b> بزن و سؤالت را همین‌جا بنویس.",
+          "مثال: <code>/price BTC</code> · <code>/news forex</code> · <code>/ask چرا طلا حرکت کرده؟</code>",
+          "<i>GMIB داده و خبر را با منبع نشان می‌دهد و سیگنال خرید یا فروش نمی‌دهد.</i>",
+        ].join("\n\n")
+      : [
+          "<b>❓ GMIB help</b>",
+          "Use the buttons for prices and headlines, or tap <b>Ask GMIB</b> and write your question here.",
+          "Examples: <code>/price BTC</code> · <code>/news forex</code> · <code>/ask why is gold moving?</code>",
+          "<i>GMIB shows sourced data and headlines; it does not give buy/sell signals.</i>",
+        ].join("\n\n");
+  }
+  if (topic === "daily") {
+    return fa
+      ? [
+          "<b>💹 قیمت، خبر و پرسش</b>",
+          "• <b>قیمت‌ها</b> و <b>خبرها</b>: بازار را انتخاب کن؛ در صفحه نتیجه می‌توانی به‌روزرسانی کنی یا بازار را عوض کنی.",
+          "• <b>از GMIB بپرس</b>: سؤالت را بدون دستور بنویس. پاسخ فقط از خبر و منبع‌های GMIB ساخته می‌شود.",
+          "• اسم دارایی هم کار می‌کند؛ مثل <b>BTC</b>، <b>طلا</b> یا <b>EUR/USD</b>.",
+          "• زیر خبرها، دکمه‌های <b>چرا؟ ۱/۲/۳</b> توضیح کوتاه همان خبر را می‌دهند.",
+        ].join("\n\n")
+      : [
+          "<b>💹 Prices, headlines, and questions</b>",
+          "• <b>Prices</b> and <b>News</b>: choose a market; refresh or change market from the result page.",
+          "• <b>Ask GMIB</b>: write your question without a command. Answers use GMIB headlines and sources only.",
+          "• Asset names work too, such as <b>BTC</b>, <b>gold</b>, or <b>EUR/USD</b>.",
+          "• Under headlines, <b>Why? 1/2/3</b> explains that headline briefly.",
+        ].join("\n\n");
+  }
+  if (topic === "add") {
+    return fa
+      ? [
+          "<b>➕ افزودن به گروه/کانال</b>",
+          "از <b>افزودن GMIB</b>، ربات را به گروه یا کانال اضافه کن و بازار را انتخاب کن. گزارش‌ها ساعت ۰۸:۰۰ و ۲۰:۰۰ به وقت محلی گروه شروع می‌شوند.",
+          "در کانال پیام راه‌اندازی برای اعضا ارسال نمی‌شود؛ مدیر در چت خصوصی تنظیم می‌کند.",
+          "مدیر کانال بعد از افزودن ربات به‌عنوان مدیر، اینجا می‌فرستد: <code>/setup @yourchannel</code>",
+        ].join("\n\n")
+      : [
+          "<b>➕ Add to a group/channel</b>",
+          "Use <b>Add GMIB</b>, add the bot to your group or channel, and choose a market. Reports start at 08:00 and 20:00 in the chat's local time.",
+          "Channels never receive a setup post for members; the admin configures it privately.",
+          "After adding GMIB as a channel admin, send here: <code>/setup @yourchannel</code>",
+        ].join("\n\n");
+  }
+  if (topic === "admin") {
+    return fa
+      ? [
+          "<b>⚙️ راهنمای مدیرها</b>",
+          "<code>/settings</code> — بازارها، هر ساعت گزارش، هشدارها، زبان و ساعت",
+          "<code>/report</code> — گزارش فوری",
+          "<code>/ask سؤال</code> — پاسخ AI در همان گروه",
+          "برای منبع اختصاصی و تنظیم دقیق‌تر، گروه یا کانال را از داشبورد وصل کن. اتصال کانال در <b>افزودن GMIB</b> توضیح داده شده است.",
+        ].join("\n\n")
+      : [
+          "<b>⚙️ Admin help</b>",
+          "<code>/settings</code> — markets, each report time, alerts, language, and local time",
+          "<code>/report</code> — send a report now",
+          "<code>/ask question</code> — AI answer in the same group",
+          "Connect the group or channel in the dashboard for personal sources and finer settings. Channel connection is explained under <b>Add GMIB</b>.",
+        ].join("\n\n");
+  }
+  return fa
     ? [
-        "<b>❓ GMIB help</b>",
-        "Use the buttons for prices and headlines, or ask with <code>/ask</code>.",
-        "<blockquote>/price BTC — one price\n/price crypto — market prices\n/news forex — top headlines\n/ask why is gold moving? — sourced answer\n/calendar — upcoming official events\n/support — voluntary support</blockquote>",
-        "You can also send an asset name such as <b>BTC</b>, <b>gold</b>, or <b>EUR/USD</b>. Language, local time, favorite market, terms, payment support, and the admin dashboard are under <b>My settings</b>.",
-        "<b>Group/channel admins:</b> use <code>/settings</code> and <code>/report</code> in the group. Channel setup and dashboard connection are under <b>Add GMIB</b> here in private chat.",
-        "<i>GMIB shows sourced data and headlines; it does not give buy/sell signals.</i>",
+        "<b>⭐ حمایت و پرداخت</b>",
+        "GMIB برای همه رایگان است. حمایت با Stars داوطلبانه است و هیچ قابلیت اضافه‌ای باز نمی‌کند.",
+        "برای حمایت، شرایط و بازپرداخت یا پشتیبانی پرداخت، از <b>تنظیمات من</b> استفاده کن یا <code>/support</code> را بفرست.",
       ].join("\n\n")
     : [
-        "<b>❓ راهنمای GMIB</b>",
-        "با دکمه‌ها قیمت و خبر بگیر، یا با <code>/ask</code> سؤال بپرس.",
-        "<blockquote>/price BTC — قیمت یک دارایی\n/price crypto — قیمت‌های بازار\n/news forex — مهم‌ترین خبرها\n/ask چرا طلا حرکت کرده؟ — پاسخ با منبع\n/calendar — رویدادهای رسمی پیش‌رو\n/support — حمایت داوطلبانه</blockquote>",
-        "می‌توانی فقط اسم دارایی را هم بفرستی؛ مثل <b>BTC</b>، <b>طلا</b> یا <b>EUR/USD</b>. زبان، ساعت محلی، بازار محبوب، شرایط، پشتیبانی پرداخت و داشبورد مدیر در <b>تنظیمات من</b> هستند.",
-        "<b>مدیر گروه/کانال:</b> در گروه از <code>/settings</code> و <code>/report</code> استفاده کن. راه‌اندازی کانال و اتصال داشبورد در همین چت خصوصی، زیر <b>افزودن GMIB</b> است.",
-        "<i>GMIB داده و خبر را با منبع نشان می‌دهد و سیگنال خرید یا فروش نمی‌دهد.</i>",
+        "<b>⭐ Support and payments</b>",
+        "GMIB is free for everyone. Stars support is voluntary and unlocks no extra feature.",
+        "Use <b>My settings</b> for support, terms and refunds, or payment support, or send <code>/support</code>.",
       ].join("\n\n");
+}
+
+export function privateHelpKeyboard(
+  lang: PrivateLang,
+  topic?: PrivateHelpTopic,
+): PrivateButton[][] {
+  const fa = lang === "fa";
+  if (topic) {
+    return [[
+      button(fa ? "⬅️ بازگشت" : "⬅️ Back", { action: "help" }),
+      button(fa ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" }),
+    ]];
+  }
+  return [
+    [
+      button(fa ? "💹 قیمت و خبر" : "💹 Prices & news", { action: "help", topic: "daily" }),
+      button(fa ? "🤖 پرسش از GMIB" : "🤖 Ask GMIB", { action: "ask" }),
+    ],
+    [button(fa ? "➕ افزودن به گروه/کانال" : "➕ Add to group/channel", { action: "help", topic: "add" })],
+    [
+      button(fa ? "⚙️ راهنمای مدیرها" : "⚙️ Admin help", { action: "help", topic: "admin" }),
+      button(fa ? "⭐ حمایت و پرداخت" : "⭐ Support & payments", { action: "help", topic: "support" }),
+    ],
+    privateBackKeyboard(lang)[0],
+  ];
+}
+
+export function privateAskPromptText(lang: PrivateLang): string {
+  return lang === "fa"
+    ? "🤖 سؤالت را همین‌جا بنویس؛ مثلاً:\n<b>چرا امروز طلا حرکت کرده؟</b>\n\nفقط بر اساس خبر و منبع‌های GMIB جواب می‌دهم؛ توصیه معامله نمی‌دهم."
+    : "🤖 Write your question here, for example:\n<b>Why is gold moving today?</b>\n\nI answer only from GMIB headlines and sources; no trading advice.";
+}
+
+export function privateAskPromptKeyboard(lang: PrivateLang): PrivateButton[][] {
+  return [[
+    button(lang === "fa" ? "✖️ لغو و بازگشت" : "✖️ Cancel & back", { action: "menu" }),
+    button(lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" }),
+  ]];
+}
+
+export function privateAiResultKeyboard(
+  lang: PrivateLang,
+  market: PrivateMarket,
+  parent?: PrivateCallback,
+): PrivateButton[][] {
+  const fa = lang === "fa";
+  return [
+    [
+      button(fa ? "💬 سؤال دیگر" : "💬 Another question", { action: "ask" }),
+      button(fa ? "📰 خبرهای مرتبط" : "📰 Related headlines", { action: "news", market }),
+    ],
+    privateBackKeyboard(lang, parent)[0],
+  ];
+}
+
+export function privateResultKeyboard(args: {
+  lang: PrivateLang;
+  prefs: PrivatePreferences;
+  market: PrivateMarket;
+  view: PrivateView | "calendar";
+  asset?: string;
+  news?: PrivateNewsItem[];
+}): PrivateButton[][] {
+  const { lang, prefs, market, view } = args;
+  const fa = lang === "fa";
+  if (view === "calendar") {
+    return [
+      [button(fa ? "🔄 به‌روزرسانی" : "🔄 Refresh", { action: "refresh", view: "calendar" })],
+      privateBackKeyboard(lang)[0],
+    ];
+  }
+  const rows: PrivateButton[][] = [];
+  if (view === "news") rows.push(...privateWhyKeyboard(lang, args.news ?? []));
+  const crossAction = view === "news"
+    ? button(fa ? "💹 قیمت‌های همین بازار" : "💹 Prices for this market", { action: "prices", market })
+    : button(fa ? "📰 خبرهای همین بازار" : "📰 Headlines for this market", { action: "news", market });
+  rows.push([
+    crossAction,
+    button(fa ? "🔄 به‌روزرسانی" : "🔄 Refresh", {
+      action: "refresh", view, market, asset: args.asset,
+    }),
+  ]);
+  rows.push([
+    button(fa ? "📊 تغییر بازار" : "📊 Change market", {
+      action: view === "news" ? "news" : view === "price" ? "prices" : "markets",
+    } as PrivateCallback),
+    button(
+      prefs.favoriteMarket === market
+        ? (fa ? "⭐ بازار محبوب من" : "⭐ My favorite market")
+        : (fa ? "⭐ بازار محبوب من شود" : "⭐ Make my favorite"),
+      { action: "favorite", market, view },
+    ),
+  ]);
+  const parent: PrivateCallback = view === "price"
+    ? { action: "prices" }
+    : view === "news"
+      ? { action: "news" }
+      : { action: "markets" };
+  rows.push(privateBackKeyboard(lang, parent)[0]);
+  return rows;
+}
+
+export function privateActionErrorKeyboard(
+  lang: PrivateLang,
+  retry?: PrivateCallback,
+  parent?: PrivateCallback,
+): PrivateButton[][] {
+  const rows: PrivateButton[][] = [];
+  if (retry) {
+    rows.push([button(lang === "fa" ? "🔄 تلاش دوباره" : "🔄 Try again", retry)]);
+  }
+  rows.push(parent
+    ? privateBackKeyboard(lang, parent)[0]
+    : [
+        button(lang === "fa" ? "⬅️ بازگشت" : "⬅️ Back", { action: "menu" }),
+        button(lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" }),
+      ]);
+  return rows;
 }
 
 export type PrivateGroupRedirectKind =
@@ -725,6 +957,11 @@ export function formatPrivateNews(args: {
   const title = lang === "fa" ? `مهم‌ترین خبرهای ${label.fa}` : `Top ${label.en} headlines`;
   return [
     `${label.square} 📰 <b><u>${escapeTelegramHtml(title)}</u></b>`,
+    ...(cards.length
+      ? [`<i>${lang === "fa"
+          ? "برای توضیح کوتاه، شماره خبر را در دکمه‌های «چرا؟» انتخاب کن."
+          : "Tap a numbered Why? button for a short explanation."}</i>`]
+      : []),
     cards.length
       ? `<blockquote expandable>${cards.join("\n\n")}</blockquote>`
       : (lang === "fa" ? "خبر تازه و مرتبطی پیدا نشد." : "No fresh relevant headlines were found."),
@@ -813,21 +1050,19 @@ export function privateWhyKeyboard(
   lang: PrivateLang,
   news: PrivateNewsItem[],
 ): PrivateButton[][] {
-  const rows = rankAndDedupeNews(news, new Date(), 5)
+  const buttons = rankAndDedupeNews(news, new Date(), 5)
     .slice(0, 3)
     .map((item, index) => {
       const id = (item as PrivateNewsItem).id;
       return id
-        ? [button(
-            lang === "fa"
-              ? `🤖 چرا خبر ${index + 1} مهم است؟`
-              : `🤖 Why does headline ${index + 1} matter?`,
+        ? button(
+            lang === "fa" ? `🤖 چرا؟ ${index + 1}` : `🤖 Why? ${index + 1}`,
             { action: "why", newsId: id },
-          )]
-        : [];
+          )
+        : null;
     })
-    .filter((row) => row.length);
-  return rows;
+    .filter((item): item is PrivateButton => Boolean(item));
+  return buttons.length ? [buttons] : [];
 }
 
 export function privateRateLimitDecision(

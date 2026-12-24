@@ -268,10 +268,10 @@ describe("private menu and commands", () => {
     expect(parsePrivateCommand("/paysupport")).toEqual({ kind: "paysupport" });
     expect(parsePrivateCommand("/terms")).toEqual({ kind: "terms" });
     expect(parsePrivateCommand("/cancel")).toEqual({ kind: "cancel" });
-    expect(privateHelpText("fa")).toContain("پشتیبانی پرداخت");
-    expect(privateHelpText("fa")).toContain("/support");
-    expect(privateHelpText("en")).toContain("Terms & refunds".split(" & ")[0].toLowerCase());
-    expect(privateHelpText("en")).toContain("/support");
+    expect(privateHelpText("fa", "support")).toContain("پشتیبانی پرداخت");
+    expect(privateHelpText("fa", "support")).toContain("/support");
+    expect(privateHelpText("en", "support")).toContain("terms and refunds");
+    expect(privateHelpText("en", "support")).toContain("/support");
   });
 });
 

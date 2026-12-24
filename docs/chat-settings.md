@@ -181,3 +181,14 @@ Schedule buttons explicitly toggle **all times** for that report type; exact
 times remain dashboard-managed. Status copy states that the official
 economic calendar is active, sharp-move alerts currently cover Bitcoin and
 gold, and intraday oil alerts stay off until a licensed feed is available.
+
+
+## UX Phase B (2026-12-24)
+
+Each existing report time is toggled separately in Telegram; turning one
+time on enables only that schedule row (and its market if needed), while
+turning it off leaves other times unchanged. Markets with no schedule rows
+offer adding the default 08:00/20:00 rows. `/language` and `/timezone` open
+the same unified Language & time settings page after applying a valid value.
+Group help and report/market errors include settings, test-report, or
+dashboard next steps instead of dead-end text.

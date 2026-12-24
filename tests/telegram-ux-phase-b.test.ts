@@ -1,0 +1,230 @@
+import { describe, expect, it } from "vitest";
+import {
+  alertHashtags, buildAlertButtons, formatCalendarAlert,
+  formatSharpMoveAlert,
+} from "../supabase/functions/_shared/alerts.ts";
+import {
+  buildPrivateCallback, formatPrivateNews, parsePrivateCallback,
+  privateActionErrorKeyboard, privateAiResultKeyboard,
+  privateAskPromptKeyboard, privateAskPromptText, privateHelpKeyboard,
+  privateHelpText, privateResultKeyboard, privateWhyKeyboard,
+  type PrivatePreferences,
+} from "../supabase/functions/_shared/private-chat.ts";
+import {
+  telegramSettingsKeyboard, telegramSettingsText,
+} from "../supabase/functions/_shared/telegram-settings.ts";
+import { buildReportButtons } from "../supabase/functions/worker-tick/report-format.ts";
+
+const prefs: PrivatePreferences = {
+  language: "fa",
+  timezone: "Asia/Tehran",
+  favoriteMarket: "crypto",
+};
+
+const labels = (rows: any[][]) => rows.flat().map((button) => button.text).join(" ");
+const callbacks = (rows: any[][]) =>
+  rows.flat().map((button) => button.callback_data).filter(Boolean);
+
+describe("Phase B private ask and layered help", () => {
+  it("prompts for a plain question without requiring /ask", () => {
+    expect(privateAskPromptText("fa")).toContain("سؤالت را همین‌جا بنویس");
+    expect(privateAskPromptText("fa")).not.toContain("/ask");
+    expect(labels(privateAskPromptKeyboard("fa"))).toContain("لغو و بازگشت");
+  });
+
+  it("layers help into daily, add, admin, and support topics", () => {
+    const keyboard = privateHelpKeyboard("fa");
+    expect(labels(keyboard)).toContain("قیمت و خبر");
+    expect(labels(keyboard)).toContain("راهنمای مدیرها");
+    expect(callbacks(keyboard)).toContain("pv:help:admin");
+    expect(parsePrivateCallback("pv:help:support")).toEqual({
+      action: "help", topic: "support",
+    });
+    expect(privateHelpText("fa", "admin")).toContain("/settings");
+    expect(labels(privateHelpKeyboard("fa", "admin"))).toContain("بازگشت");
+  });
+
+  it("adds another-question and related-headline actions after AI", () => {
+    const keyboard = privateAiResultKeyboard("fa", "gold", { action: "news" });
+    expect(labels(keyboard)).toContain("سؤال دیگر");
+    expect(labels(keyboard)).toContain("خبرهای مرتبط");
+    expect(callbacks(keyboard)).toContain("pv:ask");
+    expect(callbacks(keyboard)).toContain("pv:news:gold");
+  });
+});
+
+describe("Phase B favorite and result actions", () => {
+  it("refreshes, changes market, and keeps favorite state on the result", () => {
+    const price = privateResultKeyboard({
+      lang: "fa", prefs, market: "gold", view: "price", asset: "XAUUSD",
+    });
+    expect(labels(price)).toContain("به‌روزرسانی");
+    expect(labels(price)).toContain("تغییر بازار");
+    expect(labels(price)).toContain("بازار محبوب من شود");
+    expect(callbacks(price)).toContain("pv:refresh:price:gold:XAUUSD");
+    expect(callbacks(price)).toContain("pv:favorite:gold:price");
+    expect(parsePrivateCallback("pv:refresh:price:gold:XAUUSD")).toEqual({
+      action: "refresh", view: "price", market: "gold", asset: "XAUUSD",
+    });
+    expect(parsePrivateCallback("pv:favorite:gold:price")).toEqual({
+      action: "favorite", market: "gold", view: "price",
+    });
+
+    const favorite = privateResultKeyboard({
+      lang: "fa", prefs, market: "crypto", view: "market",
+    });
+    expect(labels(favorite)).toContain("⭐ بازار محبوب من");
+    expect(labels(favorite)).not.toContain("قیمت‌ها");
+  });
+
+  it("compacts why buttons into one numbered row and explains them", () => {
+    const news = [1, 2, 3].map((index) => ({
+      id: `11111111-1111-4111-8111-11111111111${index}`,
+      title: [
+        "Bitcoin ETF inflows rise as institutions add exposure",
+        "Ethereum upgrade timeline clarified by core developers",
+        "Solana network activity climbs after validator update",
+      ][index - 1],
+      url: `https://example.com/${index}`,
+      market: "crypto",
+      published_at: new Date().toISOString(),
+      source_name: "Example RSS",
+      importance: 3,
+    }));
+    const why = privateWhyKeyboard("fa", news as any);
+    expect(why).toHaveLength(1);
+    expect(why[0].map((button) => button.text)).toEqual([
+      "🤖 چرا؟ 1", "🤖 چرا؟ 2", "🤖 چرا؟ 3",
+    ]);
+    expect(formatPrivateNews({
+      market: "crypto", news: news as any, lang: "fa",
+      timezone: "Asia/Tehran",
+    })).toContain("شماره خبر را در دکمه‌های «چرا؟» انتخاب کن");
+  });
+
+  it("offers retry plus back/home on actionable errors", () => {
+    const keyboard = privateActionErrorKeyboard(
+      "fa", { action: "refresh", view: "calendar" },
+    );
+    expect(labels(keyboard)).toContain("تلاش دوباره");
+    expect(labels(keyboard)).toContain("بازگشت");
+    expect(labels(keyboard)).toContain("منوی اصلی");
+  });
+});
+
+describe("Phase B group schedule and language/time", () => {
+  const row: any = {
+    chat_id: -1001,
+    title: "GMIB Test",
+    language: "fa",
+    timezone: "Asia/Tehran",
+    enabled_markets: ["crypto", "commodities"],
+    asset_preferences: { commodities: ["gold"] },
+    breaking_news_enabled: true,
+    alert_settings: {},
+    is_active: true,
+    _schedules: [
+      { report_type: "crypto", enabled: true, time_of_day: "08:00" },
+      { report_type: "crypto", enabled: false, time_of_day: "20:00" },
+      { report_type: "commodities", enabled: true, time_of_day: "08:00" },
+    ],
+  };
+
+  it("toggles each report time separately", () => {
+    const keyboard = telegramSettingsKeyboard("fa", "schedule", row, "https://example.com");
+    expect(labels(keyboard)).toContain("🟢 کریپتو · 08:00");
+    expect(labels(keyboard)).toContain("⚪ کریپتو · 20:00");
+    expect(callbacks(keyboard)).toContain("gmib:togglescheduletime:crypto:0800");
+    expect(callbacks(keyboard)).toContain("gmib:togglescheduletime:crypto:2000");
+    expect(callbacks(keyboard)).not.toContain("gmib:toggleschedule:crypto");
+    expect(telegramSettingsText("fa", "schedule", row)).toContain("هر ساعت را جدا");
+  });
+
+  it("keeps language and local time on one settings page", () => {
+    const keyboard = telegramSettingsKeyboard("fa", "language", row, "https://example.com");
+    expect(labels(keyboard)).toContain("فارسی");
+    expect(labels(keyboard)).toContain("English");
+    expect(labels(keyboard)).toContain("تهران");
+    expect(telegramSettingsText("fa", "language", row)).toContain("زبان و ساعت");
+  });
+});
+
+describe("Phase B alert and report actions", () => {
+  it("uses kind-specific hashtags and calmer calendar/sharp headings", () => {
+    expect(alertHashtags("crypto", "fa", "breaking")).toContain("#خبر_فوری");
+    expect(alertHashtags("forex", "fa", "calendar")).toContain("#تقویم_اقتصادی");
+    expect(alertHashtags("forex", "fa", "calendar")).not.toContain("#خبر_فوری");
+    expect(alertHashtags("gold", "fa", "sharp")).toContain("#حرکت_بازار");
+
+    const calendar = formatCalendarAlert({
+      lang: "fa", kind: "warning30", title: "CPI", currency: "USD",
+      timeText: "today", sourceName: "BLS", url: "https://example.com",
+      official: true,
+    });
+    expect(calendar).toContain("🟠");
+    expect(calendar).toContain("منبع رسمی · بدون اجماع بازار");
+    expect(calendar).toContain("#تقویم_اقتصادی");
+
+    const sharp = formatSharpMoveAlert({
+      lang: "fa",
+      move: {
+        asset: "BTC", changePct: 3.2, threshold: 3, critical: false,
+        current: {
+          asset: "BTC", price: 103200, observedAt: new Date().toISOString(),
+          source: "CoinGecko",
+        },
+        baseline: {
+          asset: "BTC", price: 100000,
+          observedAt: new Date(Date.now() - 3600_000).toISOString(),
+          source: "CoinGecko",
+        },
+      },
+      timeText: "now", baselineTimeText: "before",
+    });
+    expect(sharp).toContain("🟠");
+    expect(sharp).toContain("#حرکت_بازار");
+  });
+
+  it("builds source/why, calendar, and price/news alert buttons", () => {
+    expect(labels(buildAlertButtons({
+      kind: "breaking", lang: "fa",
+      sourceUrl: "https://example.com/news",
+      privateUrl: "https://t.me/GMIBBot?start=why_1",
+    }))).toContain("چرا مهم است؟");
+    expect(labels(buildAlertButtons({
+      kind: "calendar", lang: "fa",
+      sourceUrl: "https://example.com/official",
+      privateUrl: "https://t.me/GMIBBot?start=calendar",
+    }))).toContain("تقویم کامل");
+    expect(labels(buildAlertButtons({
+      kind: "sharp", lang: "fa",
+      privateUrl: "https://t.me/GMIBBot?start=price_BTC",
+      relatedNewsUrl: "https://t.me/GMIBBot?start=news_crypto",
+    }))).toContain("خبر مرتبط");
+  });
+
+  it("keeps settings and donation out of member report buttons", () => {
+    const buttons = buildReportButtons({
+      lang: "fa",
+      dashboardUrl: "https://example.com/dashboard",
+      botUsername: "GMIBBot",
+      sourceUrl: "https://example.com/source",
+    }).flat();
+    expect(buttons.map((button) => button.text)).toEqual([
+      "🔎 منبع قیمت", "↗️ اشتراک‌گذاری",
+    ]);
+  });
+
+  it("round-trips new private callbacks within Telegram limits", () => {
+    for (const callback of [
+      { action: "help", topic: "daily" },
+      { action: "refresh", view: "calendar" },
+      { action: "refresh", view: "news", market: "gold" },
+      { action: "favorite", market: "oil", view: "news" },
+    ] as const) {
+      const encoded = buildPrivateCallback(callback as any);
+      expect(encoded.length).toBeLessThanOrEqual(64);
+      expect(parsePrivateCallback(encoded)).toEqual(callback);
+    }
+  });
+});

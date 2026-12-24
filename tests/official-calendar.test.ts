@@ -187,7 +187,7 @@ describe("official calendar parsers", () => {
     expect(text).toContain('<a href="https://www.bls.gov/news.release/empsit.htm">BLS</a>');
     expect(text).not.toContain("180K");
     expect(text).not.toContain("RSS");
-    expect(text).toContain("#اقتصاد #خبر_فوری #اخبار_بازار #GMIB");
+    expect(text).toContain("#اقتصاد #تقویم_اقتصادی #اخبار_بازار #GMIB");
   });
 
   it("fetch orchestration partial-fails safely and reports key states", async () => {

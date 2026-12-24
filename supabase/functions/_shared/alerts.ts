@@ -383,7 +383,13 @@ function sourceLine(lang: AlertLang, name: string | undefined, url: string | und
   const linked = href ? `<a href="${escapeAlertHtml(href)}">${label}</a>` : label;
   return `${lang === "fa" ? "منبع" : "Source"}: ${linked}${timeText ? ` · ${escapeAlertHtml(timeText)}` : ""}`;
 }
-export function alertHashtags(market: string, lang: AlertLang): string {
+export type AlertHashtagKind = "breaking" | "calendar" | "sharp";
+
+export function alertHashtags(
+  market: string,
+  lang: AlertLang,
+  kind: AlertHashtagKind = "breaking",
+): string {
   const tag: Record<string, { fa: string; en: string }> = {
     crypto: { fa: "#کریپتو", en: "#Crypto" },
     forex: { fa: "#فارکس", en: "#Forex" },
@@ -394,9 +400,57 @@ export function alertHashtags(market: string, lang: AlertLang): string {
     economy: { fa: "#اقتصاد", en: "#Economy" },
     iranian: { fa: "#بازار_ایران", en: "#IranMarkets" },
   };
+  const kindTag: Record<AlertHashtagKind, { fa: string; en: string }> = {
+    breaking: { fa: "#خبر_فوری", en: "#BreakingNews" },
+    calendar: { fa: "#تقویم_اقتصادی", en: "#EconomicCalendar" },
+    sharp: { fa: "#حرکت_بازار", en: "#MarketMove" },
+  };
   const marketTag = (tag[market] ?? tag.economy)[lang];
-  return lang === "fa" ? `${marketTag} #خبر_فوری #اخبار_بازار #GMIB` : `${marketTag} #BreakingNews #MarketNews #GMIB`;
+  return lang === "fa"
+    ? `${marketTag} ${kindTag[kind].fa} #اخبار_بازار #GMIB`
+    : `${marketTag} ${kindTag[kind].en} #MarketNews #GMIB`;
 }
+
+export interface AlertButton {
+  text: string;
+  url: string;
+}
+
+function safeAlertUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildAlertButtons(args: {
+  kind: AlertHashtagKind;
+  lang: AlertLang;
+  sourceUrl?: string | null;
+  privateUrl?: string | null;
+  relatedNewsUrl?: string | null;
+}): AlertButton[][] {
+  const fa = args.lang === "fa";
+  const sourceUrl = safeAlertUrl(args.sourceUrl);
+  const privateUrl = safeAlertUrl(args.privateUrl);
+  const relatedNewsUrl = safeAlertUrl(args.relatedNewsUrl);
+  const row: AlertButton[] = [];
+  if (args.kind === "breaking") {
+    if (sourceUrl) row.push({ text: fa ? "🔎 منبع خبر" : "🔎 News source", url: sourceUrl });
+    if (privateUrl) row.push({ text: fa ? "🤖 چرا مهم است؟" : "🤖 Why it matters", url: privateUrl });
+  } else if (args.kind === "calendar") {
+    if (privateUrl) row.push({ text: fa ? "🗓 تقویم کامل" : "🗓 Full calendar", url: privateUrl });
+    if (sourceUrl) row.push({ text: fa ? "🔎 منبع رسمی" : "🔎 Official source", url: sourceUrl });
+  } else {
+    if (privateUrl) row.push({ text: fa ? "💹 قیمت فعلی" : "💹 Current price", url: privateUrl });
+    if (relatedNewsUrl) row.push({ text: fa ? "📰 خبر مرتبط" : "📰 Related headlines", url: relatedNewsUrl });
+  }
+  return row.length ? [row] : [];
+}
+
 const MARKET_SQUARE: Record<string, string> = {
   crypto: "🟧", forex: "🟦", stocks: "🟩", iranian: "🟩", economy: "🟪", commodities: "🟨", gold: "🟨", oil: "🟫",
 };
@@ -415,12 +469,12 @@ export function formatBreakingAlert(args: {
     sourceLine(args.lang, args.sourceName, args.url, args.timeText),
   ].join("\n");
   return [
-    `${square} 🔴 <b>${fa ? "خبر فوری مهم" : "Important breaking news"}</b>`,
+    `${square} ${args.critical ? "🔴" : "🟠"} <b>${fa ? "خبر فوری مهم" : "Important breaking news"}</b>`,
     "",
     `<blockquote>${body}</blockquote>`,
     "",
     `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش" : "Information only, not financial advice"}`,
-    alertHashtags(args.market, args.lang),
+    alertHashtags(args.market, args.lang, "breaking"),
   ].join("\n");
 }
 
@@ -450,7 +504,7 @@ export function formatCalendarAlert(args: {
     if (args.actual) rows.push(`${fa ? "عدد واقعی" : "Actual"}: <b>${escapeAlertHtml(args.actual)}</b>`);
     if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
     if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${escapeAlertHtml(args.previous)}`);
-    if (args.official) rows.push(fa ? "بدون پیش‌بینی اجماع؛ مقایسه فقط با مقدار قبلی رسمی است." : "No consensus forecast; comparison is with the official previous value only.");
+    if (args.official) rows.push(fa ? "منبع رسمی · بدون اجماع بازار" : "Official source · no consensus forecast");
     if (args.actual && args.forecast && !args.official) {
       rows.push("", fa
         ? "مقایسه با پیش‌بینی در بالا آمده است؛ جهت اثر به بازار و جزئیات گزارش بستگی دارد."
@@ -459,20 +513,21 @@ export function formatCalendarAlert(args: {
   } else {
     if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
     if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${escapeAlertHtml(args.previous)}`);
-    if (args.official) rows.push(fa ? "پیش‌بینی اجماع بازار نمایش داده نمی‌شود؛ فقط داده رسمی منبع." : "No consensus forecast is shown; official source data only.");
+    if (args.official) rows.push(fa ? "منبع رسمی · بدون اجماع بازار" : "Official source · no consensus forecast");
     if (args.resultNote) rows.push(escapeAlertHtml(args.resultNote));
     rows.push("", fa
       ? "برای نوسان کوتاه‌مدت آماده باشید؛ این هشدار توصیه معاملاتی نیست."
       : "Expect possible short-term volatility; this is not trading advice.");
   }
   rows.push("", sourceLine(args.lang, args.sourceName, args.url, ""));
+  const headingIcon = args.kind === "result" ? "🟢" : args.kind === "warning15" ? "🔴" : "🟠";
   return [
-    `${square} 🔴 <b>${heading}</b>`,
+    `${square} ${headingIcon} <b>${heading}</b>`,
     "",
     `<blockquote>${rows.join("\n")}</blockquote>`,
     "",
     `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"}`,
-    alertHashtags(market, args.lang),
+    alertHashtags(market, args.lang, "calendar"),
   ].join("\n");
 }
 
@@ -502,11 +557,11 @@ export function formatSharpMoveAlert(args: {
     sourceLine(args.lang, move.current.source, move.current.sourceUrl, ""),
   ].join("\n");
   return [
-    `${square} 🔴 <b>${fa ? "حرکت شدید بازار" : "Sharp market move"}</b>`,
+    `${square} ${move.critical ? "🔴" : "🟠"} <b>${fa ? "حرکت شدید بازار" : "Sharp market move"}</b>`,
     "",
     `<blockquote>${body}</blockquote>`,
     "",
     `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش" : "Information only, not financial advice"}`,
-    alertHashtags(meta.market, args.lang),
+    alertHashtags(meta.market, args.lang, "sharp"),
   ].join("\n");
 }

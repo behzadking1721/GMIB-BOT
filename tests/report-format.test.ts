@@ -143,7 +143,7 @@ describe("slice 5 report design fixtures", () => {
     expect(out).not.toContain("🟢 زنده");
   });
 
-  it("builds source/settings/share buttons and never a donation button", () => {
+  it("builds price-source/share buttons without settings and never a donation button", () => {
     const buttons = buildReportButtons({
       lang: "fa",
       dashboardUrl: "https://example.com/dashboard/chats",
@@ -151,7 +151,7 @@ describe("slice 5 report design fixtures", () => {
       sourceUrl: "https://example.com/source",
     }).flat();
     expect(buttons.map((button) => button.text)).toEqual([
-      "🔎 منبع", "⚙️ تنظیمات", "↗️ اشتراک‌گذاری",
+      "🔎 منبع قیمت", "↗️ اشتراک‌گذاری",
     ]);
     expect(JSON.stringify(buttons)).not.toMatch(/donate|حمایت/i);
   });

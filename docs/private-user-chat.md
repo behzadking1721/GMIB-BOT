@@ -130,3 +130,19 @@ command menus are scoped: private users see start/price/news/ask/calendar/
 support/help, ordinary group members see ask/help, and group administrators
 see settings/report/ask/help. Technical commands still work when typed or
 reached from help/submenus.
+
+
+## UX Phase B (2026-12-24)
+
+Tapping **Ask GMIB** (or sending bare `/ask`) stores a 15-minute pending
+question state in `telegram_user_preferences.pending_ai_question_requested_at`;
+the next plain private message is the question, so no command is required.
+Cancel, another command, or another menu callback clears the state. AI
+answers offer **Another question** and **Related headlines** while preserving
+the text-box format and compact `🤖 used/total` footer.
+
+Help is layered into prices/news/questions, add-to-group/channel, admin
+help, and support/payments. Price/news/market results offer refresh, change
+market, cross-view navigation, and favorite-market selection without leaving
+the result page. News why buttons are one compact numbered row. Data, AI,
+calendar, and rate-limit errors offer retry where safe plus back/main.

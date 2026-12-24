@@ -191,7 +191,7 @@ describe("group settings Phase A", () => {
     expect(normalizeTelegramSettingsPage("status")).toBe("main");
   });
 
-  it("separates gold/oil, labels all schedule times, and fixes stale calendar/oil text", () => {
+  it("separates gold/oil, separates schedule times, and fixes stale calendar/oil text", () => {
     const markets = telegramSettingsKeyboard("fa", "markets", row, "https://example.com");
     expect(labels(markets)).toContain("طلا");
     expect(labels(markets)).toContain("نفت");
@@ -200,7 +200,9 @@ describe("group settings Phase A", () => {
     expect(callbacks(markets)).toContain("gmib:togglechoice:oil");
 
     const schedule = telegramSettingsKeyboard("fa", "schedule", row, "https://example.com");
-    expect(labels(schedule)).toContain("همه ساعت‌ها");
+    expect(labels(schedule)).toContain("کریپتو · 08:00");
+    expect(labels(schedule)).toContain("کریپتو · 20:00");
+    expect(labels(schedule)).not.toContain("همه ساعت‌ها");
     expect(labels(schedule)).toContain("تهران");
     expect(labels(schedule)).not.toContain("Asia/Tehran");
     const info = telegramSettingsKeyboard("fa", "scheduleinfo", row, "https://example.com");

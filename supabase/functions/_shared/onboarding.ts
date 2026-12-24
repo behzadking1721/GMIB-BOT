@@ -664,6 +664,6 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
 
 export function privateMenuText(lang: "fa" | "en" = "fa"): string {
   return lang === "en"
-    ? "<b>👋 GMIB | Market News</b>\n\nPrices, key headlines, and the economic calendar — short, sourced, and free.\n\nChoose a button or ask with <code>/ask</code>."
-    : "<b>👋 GMIB | اخبار بازار</b>\n\nقیمت، خبر مهم و تقویم اقتصادی؛ کوتاه، با منبع و رایگان.\n\nیک دکمه را انتخاب کن یا با <code>/ask</code> سؤال بپرس.";
+    ? "<b>👋 GMIB | Market News</b>\n\nPrices, key headlines, and the economic calendar — short, sourced, and free.\n\nChoose a button, or tap <b>Ask GMIB</b> and write your question."
+    : "<b>👋 GMIB | اخبار بازار</b>\n\nقیمت، خبر مهم و تقویم اقتصادی؛ کوتاه، با منبع و رایگان.\n\nیک دکمه را انتخاب کن، یا روی <b>از GMIB بپرس</b> بزن و سؤالت را بنویس.";
 }

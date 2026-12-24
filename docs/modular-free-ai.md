@@ -90,9 +90,10 @@ per Telegram user per UTC day; cache hits do not consume that limit.
 - Reports enrich only the top two ranked headlines, inside the existing
   expandable news text box. Fallback text is not injected into reports, so
   slice-5 readability is preserved when AI is off or exhausted.
-- Private news shows summaries and up to three “Why does this matter?”
-  buttons.
-- `/ask <question>` and longer private free-text questions answer only from
+- Private news shows summaries and one compact row of up to three numbered
+  “Why?” buttons.
+- Tapping **Ask GMIB** and writing a plain question, `/ask <question>`, and
+  longer private free-text questions answer only from
   recent active **global default** GMIB sources. Personal dashboard sources
   are never exposed to ordinary private users.
 - Group `/ask <question>` answers in the same group as a reply, using
