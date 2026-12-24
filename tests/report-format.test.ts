@@ -23,7 +23,9 @@ describe("formatReport HTML safety", () => {
     // Structural tags are the only permitted raw tags
     const rawTags = out.match(/<\/?[a-z]+[^>]*>/gi) ?? [];
     for (const tag of rawTags) {
-      expect(["<b>", "</b>", "<i>", "</i>", "<code>", "</code>", "<a href=\"https://example.com/a?x=1&amp;y=2\">", "</a>"])
+      expect(["<b>", "</b>", "<i>", "</i>", "<u>", "</u>", "<code>", "</code>",
+        "<blockquote>", "<blockquote expandable>", "</blockquote>",
+        "<a href=\"https://example.com/a?x=1&amp;y=2\">", "</a>"])
         .toContain(tag.replace(/ href="[^"]*"/, ' href="https://example.com/a?x=1&amp;y=2"'));
     }
   });

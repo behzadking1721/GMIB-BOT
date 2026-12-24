@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
 import { hashClaimCode, parseClaimCommand } from "../_shared/claim-code.ts";
+import { isValidTimeZone, MARKETS, MARKET_LABELS, normalizeEnabledMarkets } from "../_shared/chat-settings.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -25,19 +26,12 @@ async function tg(method: string, payload: unknown): Promise<any> {
   });
   return res.json();
 }
-const markets = ["crypto", "forex", "stocks", "iranian", "economy", "commodities"] as const;
-const marketNames: Record<string, { fa: string; en: string }> = {
-  crypto: { fa: "رمزارزها", en: "Cryptocurrency" },
-  forex: { fa: "فارکس", en: "Forex" },
-  stocks: { fa: "سهام", en: "Stocks" },
-  iranian: { fa: "بازارهای ایران", en: "Iran markets" },
-  economy: { fa: "اقتصاد جهانی", en: "Global economy" },
-  commodities: { fa: "کالاها (طلا، نفت و ...)", en: "Commodities (gold, oil, etc.)" },
-};
+const markets = MARKETS;
+const marketNames: Record<string, { fa: string; en: string }> = MARKET_LABELS;
 const messages = {
   fa: {
     start: "سلام! من GMIB هستم، ربات اطلاعات بازار.\n\nمن را به گروه یا کانال خود اضافه کنید و از دستور /settings برای پیکربندی استفاده کنید.",
-    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد",
+    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/timezone — منطقه زمانی گزارش‌ها\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد",
     settings: (c: string) => `تنظیمات «${c}»`,
     report: "در حال تهیه گزارش...",
     language: "زبان تنظیم شد.",
@@ -54,10 +48,16 @@ const messages = {
     claimInvalid: "این کد معتبر نیست یا منقضی شده است. از داشبورد یک کد جدید بگیرید و دوباره تلاش کنید.",
     claimRateLimited: "تلاش‌های ناموفق زیاد بوده است. چند دقیقه صبر کنید و بعد با یک کد جدید تلاش کنید.",
     claimPrivate: "برای اتصال گروه، کد را داخل همان گروه بفرستید: /claim CODE",
+    reportNone: "هنوز بازاری برای این گروه فعال نیست. اول با /markets یک بازار را فعال کنید.",
+    reportRateLimited: "به‌تازگی گزارش دستی ارسال شده است. چند دقیقه صبر کنید و دوباره تلاش کنید.",
+    reportFailed: "ارسال گزارش ناموفق بود. بعداً دوباره تلاش کنید.",
+    timezoneCurrent: (tz: string) => `منطقه زمانی فعلی: ${tz}\nبرای تغییر، نام IANA را بفرستید:\n/timezone Asia/Tehran`,
+    timezoneUpdated: (tz: string) => `منطقه زمانی تنظیم شد: ${tz}`,
+    timezoneInvalid: "این منطقه زمانی معتبر نیست. مثال: /timezone Asia/Tehran",
   },
   en: {
     start: "Hello! I am GMIB, the market intelligence bot.\n\nAdd me to your group or channel and use /settings to configure.",
-    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/markets — view and select markets\n/claim CODE — connect this group to your dashboard account",
+    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/timezone — report timezone\n/markets — view and select markets\n/claim CODE — connect this group to your dashboard account",
     settings: (c: string) => `Settings for "${c}"`,
     report: "Preparing report...",
     language: "Language updated.",
@@ -74,6 +74,12 @@ const messages = {
     claimInvalid: "This code is invalid or expired. Get a new code from the dashboard and try again.",
     claimRateLimited: "Too many failed attempts. Wait a few minutes, then try again with a new code.",
     claimPrivate: "To connect a group, send the code inside that group: /claim CODE",
+    reportNone: "No markets are enabled for this group yet. Enable one with /markets first.",
+    reportRateLimited: "A manual report was sent recently. Wait a few minutes and try again.",
+    reportFailed: "The report could not be sent. Try again later.",
+    timezoneCurrent: (tz: string) => `Current timezone: ${tz}\nTo change it, send an IANA name:\n/timezone Asia/Tehran`,
+    timezoneUpdated: (tz: string) => `Timezone set to ${tz}`,
+    timezoneInvalid: "That timezone is not valid. Example: /timezone Asia/Tehran",
   },
 };
 async function isAdmin(chatId: string, userId: number): Promise<boolean> {
@@ -173,7 +179,7 @@ async function handleCommand(msg: any): Promise<void> {
     return;
   }
   await registerChat(chat);
-  const { data: row } = await db.from("chats").select("id, language, enabled_markets").eq("chat_id", chat.id).maybeSingle();
+  const { data: row } = await db.from("chats").select("id, language, enabled_markets, timezone, is_active").eq("chat_id", chat.id).maybeSingle();
   const lang = row?.language === "en" ? "en" : "fa";
   const t = messages[lang];
   const from = msg.from;
@@ -183,7 +189,7 @@ async function handleCommand(msg: any): Promise<void> {
     if (chat.type !== "channel") await handleClaim(msg, row, lang, claim);
     return;
   }
-  const configCommands = ["/settings", "/report", "/language", "/markets"];
+  const configCommands = ["/settings", "/report", "/language", "/markets", "/timezone"];
   if (chat.type === "channel" && configCommands.includes(command)) return;
   if (configCommands.includes(command) && (!from || !(await isAdmin(String(chat.id), from.id)))) {
     await tg("sendMessage", { chat_id: chat.id, text: t.notAdmin }); return;
@@ -192,11 +198,30 @@ async function handleCommand(msg: any): Promise<void> {
   else if (command === "/help") await tg("sendMessage", { chat_id: chat.id, text: t.help });
   else if (command === "/settings") await renderSettings(chat.id, undefined, "main");
   else if (command === "/report") {
+    if (!row || normalizeEnabledMarkets(row.enabled_markets).length === 0) {
+      await tg("sendMessage", { chat_id: chat.id, text: t.reportNone });
+      return;
+    }
     await tg("sendMessage", { chat_id: chat.id, text: t.report });
-    await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
+    const response = await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
       method: "POST", headers: { "Content-Type": "application/json", "x-gmib-internal-secret": INTERNAL_SECRET },
-      body: JSON.stringify({ chat_db_id: row?.id, manual: true }),
-    });
+      body: JSON.stringify({ chat_db_id: row.id, manual: true }),
+    }).catch(() => null);
+    if (response?.status === 429) {
+      await tg("sendMessage", { chat_id: chat.id, text: t.reportRateLimited });
+    } else if (!response || !response.ok) {
+      await tg("sendMessage", { chat_id: chat.id, text: t.reportFailed });
+    }
+  } else if (command === "/timezone") {
+    const arg = text.trim().split(/\s+/)[1];
+    if (!arg) {
+      await tg("sendMessage", { chat_id: chat.id, text: t.timezoneCurrent(row?.timezone ?? "Asia/Tehran") });
+    } else if (!isValidTimeZone(arg) || !row) {
+      await tg("sendMessage", { chat_id: chat.id, text: t.timezoneInvalid });
+    } else {
+      const { error } = await db.from("chats").update({ timezone: arg }).eq("id", row.id);
+      await tg("sendMessage", { chat_id: chat.id, text: error ? t.timezoneInvalid : t.timezoneUpdated(arg) });
+    }
   } else if (command === "/language") {
     const arg = text.trim().split(/\s+/)[1]?.toLowerCase();
     const newLang = arg === "en" ? "en" : arg === "fa" ? "fa" : null;
@@ -255,11 +280,12 @@ function settingsKeyboard(lang: "fa" | "en", page = "main", chatId?: number, row
     const enabled = Array.isArray(row?.enabled_markets) ? row.enabled_markets : [];
     const sched = row?._schedules ?? [];
     return [
-      ...markets.filter(m => enabled.includes(m)).map(m => {
+      ...markets.map(m => {
         const s = sched.find((x: any) => x.report_type === m);
-        return [{ text: ((s?.enabled ? "🟢 " : "⚪ ") + marketNames[m][lang] + (s?.time_of_day ? " · " + s.time_of_day : "")), callback_data: "gmib:toggleschedule:" + m }];
+        const on = s?.enabled && enabled.includes(m);
+        return [{ text: ((on ? "🟢 " : "⚪ ") + marketNames[m][lang] + " · " + (s?.time_of_day ?? "07:30")), callback_data: "gmib:toggleschedule:" + m }];
       }),
-      [{ text: fa ? "ℹ️ ساعت پیش‌فرض ۰۷:۳۰ به وقت تهران" : "ℹ️ Default time: 07:30 Tehran time", callback_data: "gmib:scheduleinfo" }],
+      [{ text: (fa ? "ℹ️ ساعت‌ها به وقت " : "ℹ️ Times in ") + (row?.timezone ?? "Asia/Tehran"), callback_data: "gmib:scheduleinfo" }],
       [{ text: fa ? "⬅️ بازگشت" : "⬅️ Back", callback_data: "gmib:menu" }],
     ];
   }
@@ -269,7 +295,8 @@ async function loadChatSettings(chatId: number): Promise<any> {
   const { data: row } = await db.from("chats").select("*").eq("chat_id", chatId).maybeSingle();
   if (!row) return null;
   const { data: schedules } = await db.from("schedules").select("report_type,enabled,time_of_day").eq("chat_id", row.id);
-  return { ...row, _schedules: schedules ?? [] };
+  const { data: selections } = await db.from("chat_sources").select("source_id,enabled").eq("chat_id", row.id);
+  return { ...row, _schedules: schedules ?? [], _selections: selections ?? [] };
 }
 async function renderSettings(chatId: number, messageId: number | undefined, page: string): Promise<void> {
   const row = await loadChatSettings(chatId);
@@ -285,13 +312,30 @@ async function renderSettings(chatId: number, messageId: number | undefined, pag
     status: fa ? "📋 وضعیت تنظیمات این گروه" : "📋 This group's settings",
   };
   let text = titles[page] ?? titles.main;
-  if (page === "status") {
-    const names = (row.enabled_markets ?? []).map((m: string) => marketNames[m]?.[lang] ?? m);
-    text += "\n\n" + (fa ? "زبان: " : "Language: ") + (lang === "fa" ? "فارسی" : "English");
-    text += "\n" + (fa ? "بازارها: " : "Markets: ") + (names.length ? names.join("، ") : (fa ? "هیچ‌کدام" : "None"));
+  if (page === "status" || page === "main") {
+    const enabled = normalizeEnabledMarkets(row.enabled_markets);
+    const names = enabled.map((m) => marketNames[m][lang]);
+    const activeSchedules = (row._schedules ?? [])
+      .filter((x: any) => x.enabled && enabled.includes(x.report_type))
+      .map((x: any) => `${marketNames[x.report_type]?.[lang] ?? x.report_type} ${x.time_of_day}`);
+    const selections = row._selections ?? [];
+    const sourceMode = selections.length === 0
+      ? (fa ? "منابع پیش‌فرض GMIB" : "Default GMIB sources")
+      : (fa ? `انتخاب اختصاصی (${selections.filter((x: any) => x.enabled).length} منبع فعال)` : `Explicit selection (${selections.filter((x: any) => x.enabled).length} active)`);
+    text += "\n\n" + (fa ? "وضعیت گروه: " : "Chat: ") + (row.is_active === false ? (fa ? "غیرفعال" : "Inactive") : (fa ? "فعال" : "Active"));
+    text += "\n" + (fa ? "زبان: " : "Language: ") + (lang === "fa" ? "فارسی" : "English");
+    text += "\n" + (fa ? "منطقه زمانی: " : "Timezone: ") + (row.timezone ?? "Asia/Tehran");
+    text += "\n" + (fa ? "بازارها: " : "Markets: ") + (names.length ? names.join(fa ? "، " : ", ") : (fa ? "هیچ‌کدام" : "None"));
+    text += "\n" + (fa ? "گزارش‌های زمان‌بندی‌شده: " : "Scheduled reports: ") +
+      (activeSchedules.length ? activeSchedules.join(fa ? "، " : ", ") : (fa ? "هیچ‌کدام" : "None"));
     text += "\n" + (fa ? "اخبار فوری: " : "Breaking news: ") + (row.breaking_news_enabled !== false ? (fa ? "روشن" : "On") : (fa ? "خاموش" : "Off"));
+    text += "\n" + (fa ? "منابع خبر: " : "News sources: ") + sourceMode;
   }
-  if (page === "scheduleinfo") text = fa ? "زمان‌بندی بر اساس منطقه زمانی گروه انجام می‌شود. ساعت پیش‌فرض ۰۷:۳۰ است." : "Schedules use this group's timezone. Default time is 07:30.";
+  if (page === "scheduleinfo") {
+    text = fa
+      ? `ساعت گزارش‌ها به وقت منطقه زمانی گروه (${row.timezone ?? "Asia/Tehran"}) است. برای تغییر: /timezone Asia/Tehran\nگزارش فقط وقتی ارسال می‌شود که هم بازار و هم زمان‌بندی‌اش فعال باشند.`
+      : `Report times use this group's timezone (${row.timezone ?? "Asia/Tehran"}). Change it with /timezone Asia/Tehran\nA report is sent only when both its market and schedule are enabled.`;
+  }
   const markup = { inline_keyboard: settingsKeyboard(lang, page === "status" ? "main" : page, chatId, row) };
   const method = messageId ? "editMessageText" : "sendMessage";
   const payload: any = { chat_id: chatId, text, reply_markup: markup };
@@ -318,9 +362,16 @@ async function handleSettingsCallback(q: any): Promise<void> {
     await db.from("chats").update({ language: action[2] }).eq("id", row.id);
     await renderSettings(chatId, messageId, "main");
   } else if (page === "togglemarket" && markets.includes(action[2] as any)) {
-    const current = Array.isArray(row.enabled_markets) ? row.enabled_markets : [];
-    const next = current.includes(action[2]) ? current.filter((m: string) => m !== action[2]) : [...current, action[2]];
+    const current = normalizeEnabledMarkets(row.enabled_markets);
+    const turningOff = current.includes(action[2] as any);
+    const next = turningOff ? current.filter((m) => m !== action[2]) : [...current, action[2]];
     await db.from("chats").update({ enabled_markets: next }).eq("id", row.id);
+    // Keep market/schedule semantics consistent with the dashboard:
+    // a disabled market never keeps an enabled schedule.
+    if (turningOff) {
+      await db.from("schedules").update({ enabled: false })
+        .eq("chat_id", row.id).eq("report_type", action[2]);
+    }
     await renderSettings(chatId, messageId, "markets");
   } else if (page === "togglebreaking") {
     await db.from("chats").update({ breaking_news_enabled: row.breaking_news_enabled === false }).eq("id", row.id);
@@ -328,7 +379,12 @@ async function handleSettingsCallback(q: any): Promise<void> {
   } else if (page === "toggleschedule" && markets.includes(action[2] as any)) {
     const market = action[2];
     const current = row._schedules.find((s: any) => s.report_type === market);
-    const enabled = !current?.enabled;
+    const enabled = !(current?.enabled && normalizeEnabledMarkets(row.enabled_markets).includes(market as any));
+    if (enabled && !normalizeEnabledMarkets(row.enabled_markets).includes(market as any)) {
+      await db.from("chats").update({
+        enabled_markets: [...normalizeEnabledMarkets(row.enabled_markets), market],
+      }).eq("id", row.id);
+    }
     await db.from("schedules").upsert({
       chat_id: row.id, report_type: market, enabled,
       time_of_day: current?.time_of_day ?? "07:30",

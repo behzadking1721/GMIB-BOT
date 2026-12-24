@@ -80,3 +80,45 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* GMIB design system: deep-navy base, violet primary, per-market accents
+   shared with Telegram report identity (see lib/market-theme.ts). */
+:root {
+  --gmib-bg: #0b0716;
+  --gmib-surface: #17102b;
+  --gmib-surface-2: #1f1538;
+  --gmib-border: rgba(139, 92, 246, 0.28);
+  --gmib-text: #f5f0ff;
+  --gmib-muted: #c4b5e8;
+  --market-crypto: #fb923c;
+  --market-forex: #38bdf8;
+  --market-stocks: #4ade80;
+  --market-iranian: #2dd4bf;
+  --market-economy: #c084fc;
+  --market-commodities: #facc15;
+}
+body {
+  background:
+    radial-gradient(1100px 520px at 85% -10%, rgba(124, 58, 237, 0.22), transparent 60%),
+    radial-gradient(900px 480px at -10% 110%, rgba(56, 189, 248, 0.10), transparent 55%),
+    var(--gmib-bg);
+  color: var(--gmib-text);
+}
+::selection { background: rgba(167, 139, 250, 0.45); }
+:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* Persian/RTL readiness: Persian text uses Vazirmatn and correct direction
+   wherever dir="rtl" or lang="fa" is set, without flipping the English UI. */
+[dir="rtl"], [lang="fa"] {
+  font-family: var(--font-vazirmatn), var(--font-inter), system-ui, sans-serif;
+}
+[dir="auto"] { unicode-bidi: plaintext; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
