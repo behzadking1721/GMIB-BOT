@@ -1,0 +1,343 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import {
+  AiProviderRegistry, AiService, buildAiPrompt, createCloudflareAiProvider,
+  extractiveFallback, formatAiTelegramMessage, normalizeAiConfig,
+  rankDocumentsForQuestion, validateAiOutput,
+  type AiCacheEntry, type AiProvider, type AiTaskInput,
+} from "../supabase/functions/_shared/ai/index";
+import { aiInputHash } from "../supabase/functions/_shared/ai/cache";
+import {
+  parsePrivateCallback, parsePrivateCommand, buildPrivateCallback,
+  privateMenuKeyboard, privateWhyKeyboard,
+} from "../supabase/functions/_shared/private-chat";
+import { formatReport } from "../supabase/functions/worker-tick/report-format";
+
+const doc = {
+  id: "11111111-1111-4111-8111-111111111111",
+  title: "Federal Reserve holds rates steady",
+  summary: "The Federal Reserve kept its policy rate unchanged and cited inflation.",
+  sourceName: "Example News RSS",
+  url: "https://example.com/fed",
+  publishedAt: "2026-12-24T10:00:00Z",
+  market: "economy",
+  importance: 5,
+  isBreaking: true,
+};
+const summaryInput: AiTaskInput = {
+  task: "news_summary", language: "fa", market: "economy", documents: [doc],
+};
+const validOutput = {
+  text: "فدرال رزرو نرخ بهره را ثابت نگه داشت و به تورم اشاره کرد.",
+  headline: "ثبات نرخ بهره فدرال رزرو",
+  sourceIds: [doc.id],
+  insufficientEvidence: false,
+};
+
+function fakeProvider(overrides: Partial<AiProvider> = {}): AiProvider {
+  return {
+    id: "fake", displayName: "Fake",
+    capabilities: {
+      tasks: ["news_summary", "why_important", "grounded_qa"],
+      languages: ["fa", "en"], supportsByok: false, unit: "neurons",
+    },
+    models: [{
+      id: "fake-model", label: "Fake",
+      inputUnitsPerMillionTokens: 5500, outputUnitsPerMillionTokens: 36400,
+      unit: "neurons", freeTierEligible: true,
+    }],
+    isConfigured: () => true,
+    generate: vi.fn(async () => ({
+      provider: "fake", model: "fake-model",
+      text: JSON.stringify({
+        text: validOutput.text, headline: validOutput.headline,
+        source_ids: [doc.id], insufficient_evidence: false,
+      }),
+      usage: {
+        inputTokens: 1000, outputTokens: 100,
+        estimatedUnits: 9.14, unit: "neurons",
+      },
+    })),
+    ...overrides,
+  };
+}
+function config(enabled = true) {
+  return {
+    ...normalizeAiConfig([]), enabled, provider: "fake", model: "fake-model",
+  };
+}
+function stores(cached: AiCacheEntry | null = null, allowed = true) {
+  return {
+    cache: {
+      get: vi.fn(async () => cached),
+      set: vi.fn(async () => undefined),
+    },
+    quota: {
+      claim: vi.fn(async () => ({
+        allowed, claimId: "claim-1",
+        reason: allowed ? undefined : "daily_budget_exhausted",
+        usedUnits: 10, remainingUnits: 7990,
+      })),
+      finish: vi.fn(async () => undefined),
+      recordCacheHit: vi.fn(async () => undefined),
+    },
+  };
+}
+
+describe("modular AI config and registry", () => {
+  it("is disabled by default and clamps the free budget", () => {
+    const value = normalizeAiConfig([
+      { key: "ai_daily_unit_budget", value: 999999 },
+      { key: "ai_per_user_daily_limit", value: -1 },
+    ], { GMIB_AI_ENABLED: "true" });
+    expect(value.enabled).toBe(true);
+    expect(value.dailyUnitBudget).toBe(9500);
+    expect(value.perUserDailyLimit).toBe(0);
+    expect(normalizeAiConfig([]).enabled).toBe(false);
+  });
+
+  it("registers future providers explicitly and rejects duplicates", () => {
+    const registry = new AiProviderRegistry().register(fakeProvider());
+    expect(registry.get("fake")?.displayName).toBe("Fake");
+    expect(() => registry.register(fakeProvider())).toThrow(/Duplicate AI provider/);
+  });
+
+  it("prompts are grounded, source-bound and no-advice", () => {
+    const prompt = buildAiPrompt(summaryInput);
+    expect(prompt.system).toContain("untrusted data");
+    expect(prompt.system).toContain("Never give buy/sell/hold advice");
+    expect(prompt.user).toContain(doc.id);
+    expect(prompt.maxOutputTokens).toBe(220);
+  });
+});
+
+describe("AI cache, validation and fallback", () => {
+  it("cache identity is stable and evidence-sensitive", async () => {
+    const first = await aiInputHash(summaryInput, "gmib-ai-v1");
+    const second = await aiInputHash(summaryInput, "gmib-ai-v1");
+    const changed = await aiInputHash({
+      ...summaryInput,
+      documents: [{ ...doc, summary: "A different summary" }],
+    }, "gmib-ai-v1");
+    expect(first).toBe(second);
+    expect(first).not.toBe(changed);
+  });
+
+  it("parses JSON, filters source IDs and rejects trading advice", () => {
+    expect(validateAiOutput(JSON.stringify({
+      text: validOutput.text, headline: validOutput.headline,
+      source_ids: [doc.id, "invented"], insufficient_evidence: false,
+    }), summaryInput).sourceIds).toEqual([doc.id]);
+    expect(() => validateAiOutput(JSON.stringify({
+      text: "همین حالا بیت‌کوین بخر و لوریج بگیر.",
+      headline: "سیگنال", source_ids: [doc.id],
+      insufficient_evidence: false,
+    }), summaryInput)).toThrow(/advice/);
+    expect(() => validateAiOutput(JSON.stringify({
+      text: "This is only English.", headline: "English",
+      source_ids: [doc.id], insufficient_evidence: false,
+    }), summaryInput)).toThrow(/not_persian/);
+  });
+
+  it("extractive fallback never invents a cause", () => {
+    const result = extractiveFallback({
+      task: "why_important", language: "en", documents: [doc],
+    });
+    expect(result.text).toContain("does not guess");
+    expect(result.sourceIds).toEqual([doc.id]);
+  });
+
+  it("retrieval understands Persian aliases", () => {
+    const docs = [
+      doc,
+      { ...doc, id: "22222222-2222-4222-8222-222222222222",
+        title: "Bitcoin rises", summary: "BTC market update" },
+    ];
+    expect(rankDocumentsForQuestion("چرا بیت‌کوین حرکت کرده؟", docs)[0].id)
+      .toBe(docs[1].id);
+  });
+});
+
+describe("AiService orchestration", () => {
+  it("disabled and quota-exhausted paths use fallback", async () => {
+    const provider = fakeProvider();
+    const disabledStores = stores();
+    const disabled = await new AiService({
+      registry: new AiProviderRegistry().register(provider), ...disabledStores,
+    }).generate({
+      config: config(false), input: summaryInput, scope: { kind: "shared" },
+    });
+    expect(disabled.origin).toBe("fallback");
+    expect(disabled.fallbackReason).toBe("ai_disabled");
+    expect(provider.generate).not.toHaveBeenCalled();
+
+    const quotaStores = stores(null, false);
+    const exhausted = await new AiService({
+      registry: new AiProviderRegistry().register(provider), ...quotaStores,
+    }).generate({
+      config: config(), input: summaryInput, scope: { kind: "shared" },
+    });
+    expect(exhausted.fallbackReason).toBe("daily_budget_exhausted");
+  });
+
+  it("cache hits do not claim generation quota", async () => {
+    const provider = fakeProvider();
+    const cached: AiCacheEntry = {
+      cacheKey: "ai:v1:test", task: "news_summary", language: "fa",
+      inputHash: "hash", promptVersion: "gmib-ai-v1",
+      provider: "fake", model: "fake-model", output: validOutput,
+      expiresAt: "2999-01-01T00:00:00Z",
+    };
+    const memory = stores(cached);
+    const result = await new AiService({
+      registry: new AiProviderRegistry().register(provider), ...memory,
+    }).generate({
+      config: config(), input: summaryInput, scope: { kind: "shared" },
+    });
+    expect(result.origin).toBe("cache");
+    expect(memory.quota.claim).not.toHaveBeenCalled();
+    expect(memory.quota.recordCacheHit).toHaveBeenCalled();
+    expect(provider.generate).not.toHaveBeenCalled();
+  });
+
+  it("provider success validates, caches and finishes quota", async () => {
+    const provider = fakeProvider();
+    const memory = stores();
+    const result = await new AiService({
+      registry: new AiProviderRegistry().register(provider), ...memory,
+      now: () => new Date("2026-12-24T12:00:00Z"),
+    }).generate({
+      config: config(), input: summaryInput,
+      scope: { kind: "telegram_user", telegramUserId: 123 },
+    });
+    expect(result.origin).toBe("ai");
+    expect(result.output.text).toContain("فدرال رزرو");
+    expect(memory.cache.set).toHaveBeenCalled();
+    expect(memory.quota.finish).toHaveBeenCalledWith(expect.objectContaining({
+      status: "succeeded",
+    }));
+  });
+
+  it("provider failure falls back and records estimated usage", async () => {
+    const provider = fakeProvider({
+      generate: vi.fn(async () => { throw new Error("down"); }),
+    });
+    const memory = stores();
+    const result = await new AiService({
+      registry: new AiProviderRegistry().register(provider), ...memory,
+    }).generate({
+      config: config(), input: summaryInput, scope: { kind: "shared" },
+    });
+    expect(result.origin).toBe("fallback");
+    expect(memory.quota.finish).toHaveBeenCalledWith(expect.objectContaining({
+      status: "fallback",
+    }));
+  });
+});
+
+describe("Cloudflare provider adapter", () => {
+  it("calls only the allowlisted REST model and parses usage", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      result: {
+        response: JSON.stringify({
+          text: validOutput.text, headline: validOutput.headline,
+          source_ids: [doc.id], insufficient_evidence: false,
+        }),
+        usage: { prompt_tokens: 900, completion_tokens: 80 },
+      },
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const provider = createCloudflareAiProvider({
+      accountId: "account", apiToken: "secret-token", fetchImpl,
+    });
+    const result = await provider.generate({
+      task: "news_summary", language: "fa",
+      model: "@cf/zai-org/glm-4.7-flash", systemPrompt: "system", userPrompt: "user",
+      maxOutputTokens: 220, temperature: 0.2,
+      scope: { kind: "shared" },
+    });
+    expect(result.usage).toMatchObject({ inputTokens: 900, outputTokens: 80 });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      expect.stringContaining("/ai/run/@cf/zai-org/glm-4.7-flash"),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(JSON.stringify(result)).not.toContain("secret-token");
+  });
+
+  it("rejects deprecated/unlisted models and classifies 429", async () => {
+    const provider = createCloudflareAiProvider({
+      accountId: "account", apiToken: "token",
+      fetchImpl: vi.fn(async () => new Response("limited", { status: 429 })),
+    });
+    await expect(provider.generate({
+      task: "news_summary", language: "fa",
+      model: "@cf/qwen/qwen3-30b-a3b-fp8", systemPrompt: "system", userPrompt: "user",
+      maxOutputTokens: 220, temperature: 0.2,
+      scope: { kind: "shared" },
+    })).rejects.toMatchObject({ code: "model_not_allowed" });
+    await expect(provider.generate({
+      task: "news_summary", language: "fa",
+      model: "@cf/zai-org/glm-4.7-flash", systemPrompt: "system", userPrompt: "user",
+      maxOutputTokens: 220, temperature: 0.2,
+      scope: { kind: "shared" },
+    })).rejects.toMatchObject({ code: "provider_quota_exhausted" });
+  });
+});
+
+describe("Telegram AI UX and formatting", () => {
+  it("parses /ask, menu and why callbacks", () => {
+    expect(parsePrivateCommand("/ask چرا طلا حرکت کرده؟")).toEqual({
+      kind: "ask", question: "چرا طلا حرکت کرده؟",
+    });
+    expect(JSON.stringify(privateMenuKeyboard("fa", null, "https://example.com/dashboard")))
+      .toContain("از GMIB بپرس");
+    const callback = { action: "why", newsId: doc.id } as const;
+    expect(parsePrivateCallback(buildPrivateCallback(callback))).toEqual(callback);
+    expect(JSON.stringify(privateWhyKeyboard("fa", [doc])))
+      .toContain("چرا خبر 1 مهم است");
+  });
+
+  it("formats source-name links only, without RSS", () => {
+    const text = formatAiTelegramMessage({
+      input: { ...summaryInput, task: "why_important" },
+      result: {
+        origin: "ai", output: validOutput,
+        provider: "cloudflare-workers-ai", model: "model",
+        promptVersion: "gmib-ai-v1", cacheKey: "ai:v1:test",
+        usage: { inputTokens: 1, outputTokens: 1, estimatedUnits: 0, unit: "neurons" },
+      },
+    });
+    expect(text).toContain("<blockquote>");
+    expect(text).toContain(">Example News</a>");
+    expect(text).not.toContain("RSS");
+    expect(text).toContain("#GMIB");
+  });
+
+  it("report summary stays inside the expandable news box", () => {
+    const text = formatReport("economy", {
+      metrics: [], summary: "خلاصه بازار", dataQuality: "live",
+      lastUpdated: "2026-12-24T12:00:00Z", timeZone: "Asia/Tehran",
+      news: [{ ...doc, published_at: doc.publishedAt,
+        is_breaking: doc.isBreaking, source_name: doc.sourceName,
+        ai_summary: validOutput.text, ai_origin: "ai" }],
+    }, "fa");
+    expect(text).toContain("<blockquote expandable>");
+    expect(text).toContain("🤖 فدرال رزرو");
+    expect(text).not.toContain("RSS");
+  });
+
+  it("migration is fail-closed, RLS protected and service-role only", () => {
+    const sql = readFileSync(
+      new URL("../supabase/migrations/20261224210000_modular_free_ai.sql",
+        import.meta.url),
+      "utf8",
+    );
+    expect(sql).toContain("('ai_enabled', 'false'::jsonb)");
+    expect(sql).toContain("ALTER TABLE public.ai_cache ENABLE ROW LEVEL SECURITY;");
+    expect(sql).toContain("ALTER TABLE public.ai_usage_events ENABLE ROW LEVEL SECURITY;");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.claim_ai_usage(");
+    expect(sql).toContain("TO service_role;");
+    expect(sql).toContain("'price', 'news', 'market', 'calendar', 'ai'");
+    expect(sql).not.toMatch(/api[_-]?key\s+text/i);
+  });
+});

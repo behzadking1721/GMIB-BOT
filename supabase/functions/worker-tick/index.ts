@@ -35,6 +35,13 @@ import {
 import {
   donationRefundDoneText, isAlreadyRefundedTelegramError, isDonationPaymentId,
 } from "../_shared/donations.ts";
+import {
+  AiProviderRegistry, AiService, AI_SETTING_KEYS,
+  createCloudflareAiProvider, formatAiTelegramMessage,
+  normalizeAiConfig, rankDocumentsForQuestion,
+  type AiCacheEntry, type AiConfig, type AiScope, type AiSourceDocument,
+  type AiTaskInput,
+} from "../_shared/ai/index.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -458,7 +465,7 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
   const freshnessCutoff = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
   const { data, error } = await db
     .from("news_items")
-    .select("title, url, summary, published_at, importance, is_breaking, source_id")
+    .select("id, title, url, summary, published_at, importance, is_breaking, source_id")
     .in("source_id", allowedSourceIds)
     .eq("market", market)
     .not("published_at", "is", null)
@@ -477,6 +484,7 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
     for (const row of sourceRows ?? []) names.set(row.id, row.name);
   }
   const mapped = visibleNews.map((n: any) => ({
+    id: n.id,
     title: n.title,
     url: n.url,
     summary: n.summary,
@@ -487,6 +495,275 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
     market,
   }));
   return rankAndDedupeNews(mapped, new Date(), resultLimit);
+}
+
+
+// ---- Slice 9 modular AI composition root ----
+// Bot logic talks to AiService only. Registering a future BYOK/paid
+// provider happens here; prompts/cache/quota/fallback remain shared.
+const aiRegistry = new AiProviderRegistry().register(
+  createCloudflareAiProvider({
+    accountId: Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "",
+    apiToken: Deno.env.get("CLOUDFLARE_WORKERS_AI_TOKEN") ?? "",
+  }),
+);
+
+const aiService = new AiService({
+  registry: aiRegistry,
+  cache: {
+    async get(cacheKey) {
+      const { data, error } = await db.from("ai_cache")
+        .select("*").eq("cache_key", cacheKey).maybeSingle();
+      if (error || !data) return null;
+      return {
+        cacheKey: data.cache_key,
+        task: data.task,
+        language: data.language,
+        inputHash: data.input_hash,
+        promptVersion: data.prompt_version,
+        provider: data.provider,
+        model: data.model,
+        output: data.output,
+        expiresAt: data.expires_at,
+      } as AiCacheEntry;
+    },
+    async set(entry) {
+      const { error } = await db.from("ai_cache").upsert({
+        cache_key: entry.cacheKey,
+        task: entry.task,
+        language: entry.language,
+        input_hash: entry.inputHash,
+        prompt_version: entry.promptVersion,
+        provider: entry.provider,
+        model: entry.model,
+        output: entry.output,
+        expires_at: entry.expiresAt,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "cache_key" });
+      if (error) throw error;
+    },
+  },
+  quota: {
+    async claim(args) {
+      const { data, error } = await db.rpc("claim_ai_usage", {
+        p_day_utc: args.dayUtc,
+        p_provider: args.provider,
+        p_model: args.model,
+        p_task: args.task,
+        p_scope_kind: args.scope.kind,
+        p_telegram_user_id: args.scope.telegramUserId ?? null,
+        p_chat_id: args.scope.chatDbId ?? null,
+        p_dashboard_user_id: args.scope.dashboardUserId ?? null,
+        p_estimated_units: args.estimatedUnits,
+        p_daily_unit_budget: args.dailyUnitBudget,
+        p_per_user_daily_limit: args.perUserDailyLimit,
+      });
+      if (error) throw error;
+      return {
+        allowed: data?.allowed === true,
+        claimId: data?.claim_id,
+        reason: data?.reason,
+        usedUnits: Number(data?.used_units ?? 0),
+        remainingUnits: Number(data?.remaining_units ?? 0),
+      };
+    },
+    async finish(args) {
+      const { error } = await db.rpc("finish_ai_usage", {
+        p_claim_id: args.claimId,
+        p_status: args.status,
+        p_input_tokens: args.usage.inputTokens,
+        p_output_tokens: args.usage.outputTokens,
+        p_estimated_units: args.usage.estimatedUnits,
+        p_unit: args.usage.unit,
+        p_error_code: args.errorCode ?? null,
+      });
+      if (error) throw error;
+    },
+    async recordCacheHit(args) {
+      await db.from("ai_usage_events").insert({
+        provider: args.provider,
+        model: args.model,
+        task: args.task,
+        scope_kind: args.scope.kind,
+        telegram_user_id: args.scope.telegramUserId ?? null,
+        chat_id: args.scope.chatDbId ?? null,
+        dashboard_user_id: args.scope.dashboardUserId ?? null,
+        status: "cache_hit",
+        estimated_units: 0,
+        finished_at: new Date().toISOString(),
+      });
+    },
+  },
+});
+
+let aiConfigCache: { expiresAt: number; value: AiConfig } | null = null;
+
+async function loadAiConfig(): Promise<AiConfig> {
+  if (aiConfigCache && aiConfigCache.expiresAt > Date.now()) {
+    return aiConfigCache.value;
+  }
+  const { data, error } = await db.from("app_settings")
+    .select("key,value").in("key", [...AI_SETTING_KEYS]);
+  const value = normalizeAiConfig(error ? [] : data ?? [], {
+    GMIB_AI_ENABLED: Deno.env.get("GMIB_AI_ENABLED"),
+    GMIB_AI_PROVIDER: Deno.env.get("GMIB_AI_PROVIDER"),
+    GMIB_AI_MODEL: Deno.env.get("GMIB_AI_MODEL"),
+    GMIB_AI_DAILY_UNIT_BUDGET: Deno.env.get("GMIB_AI_DAILY_UNIT_BUDGET"),
+    GMIB_AI_PER_USER_DAILY_LIMIT: Deno.env.get("GMIB_AI_PER_USER_DAILY_LIMIT"),
+  });
+  aiConfigCache = { expiresAt: Date.now() + 30_000, value };
+  return value;
+}
+
+function aiDocument(item: any): AiSourceDocument {
+  return {
+    id: String(item.id),
+    title: String(item.title ?? ""),
+    summary: item.summary ?? null,
+    sourceName: item.source_name ?? null,
+    url: item.url ?? null,
+    publishedAt: item.published_at ?? null,
+    market: item.market ?? null,
+    importance: item.importance ?? null,
+    isBreaking: item.is_breaking ?? null,
+  };
+}
+
+/**
+ * Enrich only the top two report headlines. Shared cache means the same
+ * story is generated once for every chat/language; fallback output is
+ * deliberately not injected into reports, preserving slice-5 readability.
+ */
+async function enrichReportNewsWithAi(args: {
+  data: ReportData;
+  market: Market;
+  lang: "fa" | "en";
+  scope: AiScope;
+}): Promise<void> {
+  const config = await loadAiConfig();
+  if (!config.enabled || !config.tasks.news_summary) return;
+  const candidates = (args.data.news ?? [])
+    .filter((item: any) => item.id)
+    .slice(0, 2);
+  await Promise.all(candidates.map(async (item: any) => {
+    const input: AiTaskInput = {
+      task: "news_summary",
+      language: args.lang,
+      market: args.market,
+      documents: [aiDocument({ ...item, market: args.market })],
+    };
+    const result = await aiService.generate({
+      config,
+      input,
+      scope: args.scope,
+    }).catch(() => null);
+    if (result && result.origin !== "fallback") {
+      item.ai_headline = result.output.headline;
+      item.ai_summary = result.output.text;
+      item.ai_origin = result.origin;
+    }
+  }));
+}
+
+async function loadDefaultAiDocuments(args: {
+  market?: string;
+  limit?: number;
+}): Promise<AiSourceDocument[]> {
+  const { data: sourceRows, error: sourcesError } = await db
+    .from("news_sources").select("id")
+    .eq("kind", "rss").eq("active", true).is("owner_id", null);
+  if (sourcesError) throw sourcesError;
+  const sourceIds = (sourceRows ?? []).map((row: any) => row.id);
+  if (!sourceIds.length) return [];
+  const cutoff = new Date(Date.now() - 72 * 60 * 60_000).toISOString();
+  let query = db.from("news_items")
+    .select("id,title,url,summary,published_at,importance,is_breaking,source_id,market")
+    .in("source_id", sourceIds)
+    .not("published_at", "is", null)
+    .gte("published_at", cutoff)
+    .order("published_at", { ascending: false })
+    .limit(args.limit ?? 60);
+  if (args.market) query = query.eq("market", args.market);
+  const { data, error } = await query;
+  if (error) throw error;
+  const names = new Map<string, string>();
+  const { data: sources } = await db.from("news_sources")
+    .select("id,name").in("id", sourceIds);
+  for (const row of sources ?? []) names.set(row.id, row.name);
+  return (data ?? []).map((item: any) => aiDocument({
+    ...item,
+    source_name: names.get(item.source_id),
+  }));
+}
+
+/**
+ * Internal-only AI request from telegram-webhook. Ordinary users see
+ * global default sources only; personal sources never enter private AI.
+ */
+async function handleAiRequest(body: any): Promise<Response> {
+  const request = body?.ai_request;
+  if (!request || typeof request !== "object") {
+    return jsonResponse({ error: "invalid_ai_request" }, 400);
+  }
+  const task = request.task;
+  const lang = request.language === "en" ? "en"
+    : request.language === "fa" ? "fa" : null;
+  const telegramUserId = Number(request.telegram_user_id);
+  if (!["why_important", "grounded_qa"].includes(task) || !lang ||
+      !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) {
+    return jsonResponse({ error: "invalid_ai_request" }, 400);
+  }
+  const market = typeof request.market === "string" &&
+      ["crypto", "forex", "commodities", "economy", "stocks", "iranian"].includes(request.market)
+    ? request.market
+    : undefined;
+  let documents: AiSourceDocument[] = [];
+  let question: string | undefined;
+  if (task === "why_important") {
+    const newsId = typeof request.news_id === "string" ? request.news_id : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(newsId)) {
+      return jsonResponse({ error: "invalid_news_id" }, 400);
+    }
+    const { data: item, error: itemError } = await db.from("news_items")
+      .select("id,title,url,summary,published_at,importance,is_breaking,source_id,market")
+      .eq("id", newsId).maybeSingle();
+    if (itemError || !item) {
+      return jsonResponse({ error: "news_not_found" }, 404);
+    }
+    const { data: source } = await db.from("news_sources")
+      .select("id,name").eq("id", item.source_id)
+      .eq("kind", "rss").eq("active", true).is("owner_id", null)
+      .maybeSingle();
+    if (!source) return jsonResponse({ error: "news_not_found" }, 404);
+    documents = [aiDocument({ ...item, source_name: source.name })];
+  } else {
+    question = String(request.question ?? "").trim().slice(0, 500);
+    if (question.length < 3) {
+      return jsonResponse({ error: "invalid_question" }, 400);
+    }
+    const pool = await loadDefaultAiDocuments({ market, limit: 80 });
+    documents = rankDocumentsForQuestion(question, pool, 6);
+  }
+  const input: AiTaskInput = {
+    task,
+    language: lang,
+    market,
+    question,
+    documents,
+  };
+  const result = await aiService.generate({
+    config: await loadAiConfig(),
+    input,
+    scope: { kind: "telegram_user", telegramUserId },
+  });
+  return jsonResponse({
+    ok: true,
+    task,
+    origin: result.origin,
+    fallback_reason: result.fallbackReason ?? null,
+    text: formatAiTelegramMessage({ input, result }),
+    source_ids: result.output.sourceIds,
+  });
 }
 
 // ---- Telegram ----
@@ -1088,6 +1365,10 @@ async function processChat(
     try {
       const data = await REPORTERS[type](lang, includeBreakingNews, allowedSourceIds, chatPrefs?.asset_preferences);
       data.timeZone = chatPrefs?.timezone || "Asia/Tehran";
+      await enrichReportNewsWithAi({
+        data, market: type, lang,
+        scope: { kind: "chat", chatDbId: chatId },
+      }).catch((error) => logWorker("warn", "AI report enrichment skipped: " + String(error?.message ?? error)));
       if (type === "forex" || type === "economy") {
         const events = await loadEconomicEvents();
         if (events.length) data.economicEvents = events;
@@ -1286,6 +1567,14 @@ async function privatePreview(body: any): Promise<Response> {
     } else if (market === "oil") {
       news = news.filter((item: any) => /oil|brent|wti|crude|opec/i.test(`${item.title} ${item.summary ?? ""}`));
     }
+    const previewData: ReportData = {
+      metrics: [], news, summary: "", dataQuality: "delayed",
+      lastUpdated: new Date().toISOString(),
+    };
+    await enrichReportNewsWithAi({
+      data: previewData, market: reportMarket, lang,
+      scope: { kind: "shared" },
+    }).catch(() => undefined);
     return jsonResponse({ ok: true, view, market, news });
   }
 
@@ -1467,6 +1756,11 @@ Deno.serve(async (req: Request) => {
     if (body?.private_preview !== undefined) {
       if (!internalAuthorized) return jsonResponse({ error: "forbidden" }, 403);
       return await privatePreview(body);
+    }
+
+    if (body?.ai_request !== undefined) {
+      if (!internalAuthorized) return jsonResponse({ error: "forbidden" }, 403);
+      return await handleAiRequest(body);
     }
 
     if (manualChatDbId) {

@@ -6,6 +6,7 @@ import {
 export type Market = "crypto" | "forex" | "stocks" | "iranian" | "economy" | "commodities";
 
 export interface NewsItem {
+  id?: string;
   title: string;
   url: string;
   summary?: string | null;
@@ -13,6 +14,9 @@ export interface NewsItem {
   published_at?: string;
   importance?: number;
   is_breaking?: boolean;
+  ai_headline?: string;
+  ai_summary?: string;
+  ai_origin?: "ai" | "cache" | "fallback";
 }
 export interface Metric {
   label: string;
@@ -415,7 +419,10 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       : "";
     const meta = [sourceText, time ? `<i>${escapeHtml(time)}</i>` : ""]
       .filter(Boolean).join(" · ");
-    return `${importance}${index + 1}. ${escapeHtml(topic + headline)}` +
+    const aiSummary = item.ai_summary && item.ai_origin !== "fallback"
+      ? `\n🤖 ${escapeHtml(item.ai_summary)}`
+      : "";
+    return `${importance}${index + 1}. ${escapeHtml(topic + headline)}${aiSummary}` +
       (meta ? `\n${meta}` : "");
   };
 

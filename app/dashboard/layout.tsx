@@ -8,7 +8,7 @@ import { resetDemoDatabase } from "@/lib/demo-supabase";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Users, LineChart, Newspaper, CalendarClock,
-  Globe, HeartPulse, ScrollText, Heart, Settings, LogOut, BarChart3,
+  Globe, HeartPulse, ScrollText, Heart, Settings, LogOut, BarChart3, Bot,
 } from "lucide-react";
 
 const NAV = [
@@ -20,6 +20,7 @@ const NAV = [
   { href: "/dashboard/health", label: "Source Health", icon: HeartPulse },
   { href: "/dashboard/logs", label: "System Logs", icon: ScrollText },
   { href: "/dashboard/donations", label: "Donations", icon: Heart },
+  { href: "/dashboard/ai", label: "AI", icon: Bot },
   { href: "/dashboard/settings", label: "Configuration", icon: Settings },
 ];
 
@@ -34,7 +35,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [loading, session, router]);
 
   const visibleNav = NAV.filter((item) =>
-    item.href !== "/dashboard/donations" || role === "main_admin");
+    !["/dashboard/donations", "/dashboard/ai"].includes(item.href) ||
+      role === "main_admin");
 
   if (loading || !session) {
     return (
