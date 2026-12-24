@@ -1,6 +1,14 @@
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
 import { hashClaimCode, parseClaimCommand } from "../_shared/claim-code.ts";
 import { isValidTimeZone, MARKETS, MARKET_LABELS, normalizeEnabledMarkets } from "../_shared/chat-settings.ts";
+import {
+  buildBotLinks, buildDefaultScheduleRows, buildOnboardingCallback, canClaimChannel,
+  choicesFromChat, escapeTelegramHtml, inferOnboardingChoices, isTelegramAdminStatus,
+  normalizeBotUsername, onboardingWelcomeText, ONBOARDING_CHOICES, ONBOARDING_CHOICE_LABELS,
+  parseChannelClaimCommand, parseOnboardingCallback, privateMenuText, safeDashboardUrl,
+  settingsFromChoices, toggleOnboardingChoice, authorizeOnboardingCallback,
+  type OnboardingChoice,
+} from "../_shared/onboarding.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -10,6 +18,8 @@ if (!SECRET_KEY) throw new Error("Supabase server secret key is not configured")
 const TELEGRAM_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const WEBHOOK_SECRET = Deno.env.get("TELEGRAM_WEBHOOK_SECRET") ?? "";
 const INTERNAL_SECRET = Deno.env.get("GMIB_INTERNAL_SECRET") ?? "";
+const DASHBOARD_URL = safeDashboardUrl(Deno.env.get("GMIB_DASHBOARD_URL"));
+let botUsername = normalizeBotUsername(Deno.env.get("TELEGRAM_BOT_USERNAME"));
 const db = createClient(SUPABASE_URL, SECRET_KEY);
 
 function safeEqual(a: string, b: string): boolean {
@@ -25,6 +35,16 @@ async function tg(method: string, payload: unknown): Promise<any> {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   });
   return res.json();
+}
+async function getBotUsername(): Promise<string | null> {
+  if (botUsername) return botUsername;
+  const me = await tg("getMe", {});
+  botUsername = normalizeBotUsername(me?.result?.username);
+  return botUsername;
+}
+async function botLinks(lang: "fa" | "en") {
+  const username = await getBotUsername();
+  return username ? buildBotLinks(username, lang) : null;
 }
 const markets = MARKETS;
 const marketNames: Record<string, { fa: string; en: string }> = MARKET_LABELS;
@@ -86,12 +106,210 @@ async function isAdmin(chatId: string, userId: number): Promise<boolean> {
   const r = await tg("getChatMember", { chat_id: chatId, user_id: userId });
   return r?.ok && ["creator", "administrator"].includes(r.result?.status);
 }
-async function registerChat(chat: any): Promise<void> {
-  const { data: existing } = await db.from("chats").select("id").eq("chat_id", chat.id).maybeSingle();
-  if (existing) return;
-  await db.from("chats").insert({ chat_id: chat.id, title: chat.title ?? chat.username ?? String(chat.id), type: chat.type });
-  await db.from("system_logs").insert({ scope: "telegram", level: "info", message: `Chat registered: ${chat.title ?? chat.id}` });
+async function registerChat(chat: any, botStatus?: string): Promise<any> {
+  const title = chat.title ?? chat.username ?? String(chat.id);
+  const { data: existing } = await db.from("chats").select("*").eq("chat_id", chat.id).maybeSingle();
+  if (existing) {
+    const patch: Record<string, unknown> = { title, type: chat.type };
+    if (botStatus) {
+      patch.bot_status = botStatus;
+      patch.is_active = ["member", "administrator"].includes(botStatus) &&
+        existing.onboarding_status !== "disabled";
+    }
+    const { data: updated } = await db.from("chats").update(patch).eq("id", existing.id).select("*").maybeSingle();
+    return updated ?? { ...existing, ...patch };
+  }
+  const inference = inferOnboardingChoices(title);
+  const { data: inserted, error } = await db.from("chats").insert({
+    chat_id: chat.id,
+    title,
+    type: chat.type,
+    language: "fa",
+    timezone: "Asia/Tehran",
+    enabled_markets: [],
+    asset_preferences: { commodities: [] },
+    breaking_news_enabled: true,
+    is_active: botStatus ? ["member", "administrator"].includes(botStatus) : true,
+    onboarding_status: "pending",
+    onboarding_started_at: new Date().toISOString(),
+    inferred_choices: inference.choices,
+    bot_status: botStatus ?? null,
+  }).select("*").maybeSingle();
+  if (error) {
+    // A concurrent update may have registered the same Telegram chat first.
+    const { data: raced } = await db.from("chats").select("*").eq("chat_id", chat.id).maybeSingle();
+    if (raced) return raced;
+    throw error;
+  }
+  await db.from("system_logs").insert({ scope: "telegram", level: "info", message: `Chat registered: ${title}` });
+  return inserted;
 }
+
+async function claimOnboardingEvent(
+  chatDbId: string | null,
+  eventType: string,
+  dedupeKey: string,
+  telegramUserId?: number,
+): Promise<boolean> {
+  const { error } = await db.from("chat_onboarding_events").insert({
+    chat_id: chatDbId,
+    event_type: eventType,
+    dedupe_key: dedupeKey,
+    telegram_user_id: telegramUserId ?? null,
+  });
+  return !error;
+}
+
+async function releaseOnboardingEvent(dedupeKey: string): Promise<void> {
+  await db.from("chat_onboarding_events").delete().eq("dedupe_key", dedupeKey);
+}
+
+async function ensureDefaultSchedules(row: any): Promise<void> {
+  const enabled = normalizeEnabledMarkets(row.enabled_markets);
+  const rows = buildDefaultScheduleRows(row.id, enabled);
+  if (!rows.length) return;
+  const { error } = await db.from("schedules").upsert(rows, {
+    onConflict: "chat_id,report_type,time_of_day",
+    // Re-enable the two default rows after an explicit Start/Confirm;
+    // custom-time rows are not in this upsert and remain untouched.
+    ignoreDuplicates: false,
+  });
+  if (error) throw error;
+}
+
+async function disableSchedulesForMarkets(chatDbId: string, reportTypes: string[]): Promise<void> {
+  if (!reportTypes.length) return;
+  await db.from("schedules").update({ enabled: false, next_run_at: null })
+    .eq("chat_id", chatDbId).in("report_type", reportTypes);
+}
+
+function onboardingKeyboard(row: any, lang: "fa" | "en", links: Awaited<ReturnType<typeof botLinks>>): any[][] {
+  const fa = lang === "fa";
+  const target = row.chat_id;
+  const selected = choicesFromChat(row.enabled_markets, row.asset_preferences);
+  const inference = inferOnboardingChoices(row.title ?? "");
+  const keyboard: any[][] = [
+    ONBOARDING_CHOICES.slice(0, 2).map((choice) => ({
+      text: `${selected.includes(choice) ? "✅" : "▫️"} ${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`,
+      callback_data: buildOnboardingCallback("market", target, choice),
+    })),
+    ONBOARDING_CHOICES.slice(2).map((choice) => ({
+      text: `${selected.includes(choice) ? "✅" : "▫️"} ${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`,
+      callback_data: buildOnboardingCallback("market", target, choice),
+    })),
+    [
+      { text: `${lang === "fa" ? "✅" : "▫️"} فارسی`, callback_data: buildOnboardingCallback("language", target, "fa") },
+      { text: `${lang === "en" ? "✅" : "▫️"} English`, callback_data: buildOnboardingCallback("language", target, "en") },
+    ],
+    [
+      {
+        text: `${row.breaking_news_enabled !== false ? "✅" : "▫️"} ${fa ? "خبر فوری مهم" : "Important breaking news"}`,
+        callback_data: buildOnboardingCallback("breaking", target),
+      },
+      {
+        text: `🕒 ${row.timezone ?? "Asia/Tehran"}`,
+        callback_data: buildOnboardingCallback("timezone", target, "menu"),
+      },
+    ],
+  ];
+  if (inference.confident && ["pending", "inferred"].includes(row.onboarding_status)) {
+    keyboard.push([{
+      text: fa ? "✅ همین بازارها درست است" : "✅ Confirm suggested markets",
+      callback_data: buildOnboardingCallback("confirm", target),
+    }]);
+  }
+  keyboard.push([
+    { text: fa ? "🚀 شروع گزارش‌ها" : "🚀 Start reports", callback_data: buildOnboardingCallback("finish", target) },
+    { text: fa ? "⏸️ فعلاً خاموش" : "⏸️ Keep off", callback_data: buildOnboardingCallback("disable", target) },
+  ]);
+  if (selected.length && ["completed", "inferred", "legacy"].includes(row.onboarding_status ?? "legacy")) {
+    keyboard.push([{ text: fa ? "🧪 ارسال گزارش آزمایشی" : "🧪 Send test report", callback_data: buildOnboardingCallback("test", target) }]);
+  }
+  keyboard.push([{ text: fa ? "⚙️ تنظیمات کامل در داشبورد" : "⚙️ Full dashboard settings", url: DASHBOARD_URL }]);
+  if (links) {
+    keyboard.push([
+      { text: fa ? "➕ افزودن به گروه" : "➕ Add to group", url: links.addToGroup },
+      { text: fa ? "📣 افزودن به کانال" : "📣 Add to channel", url: links.addToChannel },
+    ]);
+    keyboard.push([{ text: fa ? "🔗 اشتراک‌گذاری GMIB" : "🔗 Share GMIB", url: links.share }]);
+  }
+  return keyboard;
+}
+
+function onboardingStatusText(row: any, lang: "fa" | "en"): string {
+  const fa = lang === "fa";
+  const selected = choicesFromChat(row.enabled_markets, row.asset_preferences);
+  const names = selected.map((choice) =>
+    `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`).join(fa ? "، " : ", ");
+  const status = row.onboarding_status ?? "legacy";
+  const statusLabel = fa
+    ? ({ pending: "در حال راه‌اندازی", inferred: "با بازار پیشنهادی فعال شده", completed: "کامل شده", disabled: "خاموش", legacy: "تنظیمات قبلی" } as Record<string,string>)[status]
+    : ({ pending: "setup pending", inferred: "active with suggested markets", completed: "completed", disabled: "off", legacy: "existing settings" } as Record<string,string>)[status];
+  return [
+    onboardingWelcomeText({ lang, title: row.title ?? "GMIB", inference: inferOnboardingChoices(row.title ?? ""), isChannel: row.type === "channel" }),
+    `${fa ? "وضعیت" : "Status"}: <b>${escapeTelegramHtml(statusLabel ?? status)}</b>`,
+    `${fa ? "بازارهای انتخاب‌شده" : "Selected"}: <b>${names || (fa ? "هنوز هیچ‌کدام" : "none yet")}</b>`,
+    `${fa ? "خبر فوری" : "Breaking news"}: <b>${row.breaking_news_enabled !== false ? (fa ? "روشن" : "on") : (fa ? "خاموش" : "off")}</b> · ${escapeTelegramHtml(row.timezone ?? "Asia/Tehran")}`,
+  ].join("\n\n");
+}
+
+async function renderOnboarding(
+  destinationChatId: number,
+  row: any,
+  messageId?: number,
+): Promise<boolean> {
+  const lang = row.language === "en" ? "en" : "fa";
+  const links = await botLinks(lang);
+  const payload: any = {
+    chat_id: destinationChatId,
+    text: onboardingStatusText(row, lang),
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: onboardingKeyboard(row, lang, links) },
+  };
+  if (messageId) payload.message_id = messageId;
+  const result = await tg(messageId ? "editMessageText" : "sendMessage", payload);
+  if (result?.ok && !messageId && row.type !== "channel") {
+    await db.from("chats").update({ setup_message_id: result.result?.message_id ?? null }).eq("id", row.id);
+  }
+  return !!result?.ok;
+}
+
+async function sendGroupWelcome(row: any): Promise<void> {
+  if (!row || row.type === "channel" || row.onboarding_status !== "pending") return;
+  const dedupeKey = `welcome:${row.id}`;
+  if (!(await claimOnboardingEvent(row.id, "welcome", dedupeKey))) return;
+  const sent = await renderOnboarding(row.chat_id, row);
+  if (!sent) await releaseOnboardingEvent(dedupeKey);
+}
+
+async function sendChannelSetupDm(row: any, telegramUserId: number): Promise<void> {
+  if (!row || row.type !== "channel" || !telegramUserId) return;
+  const dedupeKey = `channel-dm:${row.id}:${telegramUserId}`;
+  if (!(await claimOnboardingEvent(row.id, "channel-dm", dedupeKey, telegramUserId))) return;
+  const lang = row.language === "en" ? "en" : "fa";
+  const links = await botLinks(lang);
+  const username = await getBotUsername();
+  const setupUrl = username ? `https://t.me/${username}?start=setup_${row.chat_id}` : null;
+  const text = lang === "en"
+    ? `<b>📣 GMIB channel setup</b>\n\nI was added to <b>${escapeTelegramHtml(row.title)}</b>. I will not post setup messages in the channel. Open setup here or connect it from the dashboard with a channel claim code.`
+    : `<b>📣 راه‌اندازی کانال GMIB</b>\n\nبه کانال <b>${escapeTelegramHtml(row.title)}</b> اضافه شدم. پیام تنظیمات داخل کانال نمی‌فرستم. راه‌اندازی را همین‌جا انجام بده یا از داشبورد با کد اتصال کانال وصلش کن.`;
+  const keyboard: any[][] = [];
+  if (setupUrl) keyboard.push([{ text: lang === "en" ? "⚙️ Set up this channel" : "⚙️ راه‌اندازی این کانال", url: setupUrl }]);
+  keyboard.push([{ text: lang === "en" ? "Dashboard" : "داشبورد", url: DASHBOARD_URL }]);
+  if (links) keyboard.push([{ text: lang === "en" ? "🔗 Share GMIB" : "🔗 اشتراک‌گذاری GMIB", url: links.share }]);
+  const result = await tg("sendMessage", {
+    chat_id: telegramUserId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: keyboard },
+  });
+  // A bot cannot DM an admin who has never started it. Release the claim so
+  // a later promotion can retry; /start and /setup remain available.
+  if (!result?.ok) await releaseOnboardingEvent(dedupeKey);
+}
+
 
 // Connect this chat to a dashboard account with a one-time code generated
 // in the dashboard (public.create_chat_claim_code). Only the code hash is
@@ -132,6 +350,7 @@ async function handleClaim(msg: any, row: any, lang: "fa" | "en", code: string |
       claimed_telegram_user_id: from.id,
     })
     .eq("code_hash", codeHash)
+    .eq("purpose", "group")
     .is("used_at", null)
     .is("invalidated_at", null)
     .gt("expires_at", new Date().toISOString())
@@ -168,18 +387,163 @@ async function handleClaim(msg: any, row: any, lang: "fa" | "en", code: string |
   await tg("sendMessage", { chat_id: chat.id, text: t.claimSuccess });
 }
 
+
+async function resolveTelegramChat(target: string): Promise<any | null> {
+  const result = await tg("getChat", { chat_id: target });
+  return result?.ok ? result.result : null;
+}
+
+async function handleChannelClaim(msg: any, code: string, target: string): Promise<void> {
+  const from = msg.from;
+  const lang = "fa";
+  const fail = async (message: string) => {
+    await db.from("system_logs").insert({
+      scope: "telegram-channel-claim", level: "warn",
+      message: `Failed channel claim for target ${target}`,
+      meta: { target, telegram_user_id: from?.id ?? null },
+    });
+    await tg("sendMessage", { chat_id: msg.chat.id, text: message });
+  };
+  if (!from) return;
+  const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { count: recentFailures } = await db.from("system_logs")
+    .select("id", { count: "exact", head: true })
+    .eq("scope", "telegram-channel-claim").eq("level", "warn")
+    .eq("meta->>telegram_user_id", String(from.id)).gte("created_at", since);
+  if ((recentFailures ?? 0) >= 10) {
+    await tg("sendMessage", { chat_id: msg.chat.id, text: messages[lang].claimRateLimited });
+    return;
+  }
+  const channel = await resolveTelegramChat(target);
+  if (!channel || channel.type !== "channel") {
+    await fail("کانال پیدا نشد. نام کاربری عمومی کانال یا شناسه عددی آن را بررسی کن؛ ربات هم باید مدیر کانال باشد.");
+    return;
+  }
+  const member = await tg("getChatMember", { chat_id: channel.id, user_id: from.id });
+  const me = await tg("getMe", {});
+  const botMember = me?.result?.id
+    ? await tg("getChatMember", { chat_id: channel.id, user_id: me.result.id })
+    : null;
+  if (!isTelegramAdminStatus(member?.result?.status)) {
+    await fail("فقط سازنده یا مدیر همان کانال می‌تواند آن را به داشبورد وصل کند.");
+    return;
+  }
+  if (!["administrator", "member"].includes(botMember?.result?.status)) {
+    await fail("اول GMIB را به‌عنوان مدیر به کانال اضافه کن، بعد دوباره تلاش کن.");
+    return;
+  }
+  const row = await registerChat(channel, botMember.result.status);
+  const codeHash = await hashClaimCode(code);
+  const { data: claimed, error: claimError } = await db.from("chat_claim_codes")
+    .update({
+      used_at: new Date().toISOString(),
+      claimed_chat_id: row.id,
+      claimed_telegram_user_id: from.id,
+    })
+    .eq("code_hash", codeHash)
+    .eq("purpose", "channel")
+    .is("used_at", null)
+    .is("invalidated_at", null)
+    .gt("expires_at", new Date().toISOString())
+    .select("user_id,purpose")
+    .maybeSingle();
+  if (claimError || !claimed || !canClaimChannel({
+    purpose: claimed.purpose,
+    chatType: channel.type,
+    memberStatus: member.result.status,
+    codeValid: true,
+  })) {
+    await fail("این کد اتصال کانال معتبر نیست یا منقضی شده است. از داشبورد کد جدید بگیر.");
+    return;
+  }
+  const { error: linkError } = await db.from("chat_admins").upsert(
+    { chat_id: row.id, user_id: claimed.user_id },
+    { onConflict: "chat_id,user_id", ignoreDuplicates: true },
+  );
+  if (linkError) {
+    await fail("اتصال کانال کامل نشد. چند لحظه بعد با کد جدید تلاش کن.");
+    return;
+  }
+  await db.from("system_logs").insert({
+    scope: "telegram-channel-claim", level: "info",
+    message: `Channel ${channel.title ?? channel.id} connected to a dashboard account`,
+    meta: { chat_id: String(channel.id), telegram_user_id: from.id },
+  });
+  await tg("sendMessage", {
+    chat_id: msg.chat.id,
+    text: `✅ کانال «${channel.title ?? target}» به حساب داشبوردت وصل شد. حالا بازارها را انتخاب کن:`,
+  });
+  await renderOnboarding(msg.chat.id, row);
+}
+
+async function renderPrivateMenu(chatId: number, lang: "fa" | "en" = "fa"): Promise<void> {
+  const links = await botLinks(lang);
+  const keyboard: any[][] = [];
+  if (links) {
+    keyboard.push([
+      { text: lang === "en" ? "➕ Add to group" : "➕ افزودن به گروه", url: links.addToGroup },
+      { text: lang === "en" ? "📣 Add to channel" : "📣 افزودن به کانال", url: links.addToChannel },
+    ]);
+    keyboard.push([{ text: lang === "en" ? "🔗 Share GMIB" : "🔗 اشتراک‌گذاری GMIB", url: links.share }]);
+  }
+  keyboard.push([{ text: lang === "en" ? "⚙️ Dashboard" : "⚙️ داشبورد", url: DASHBOARD_URL }]);
+  await tg("sendMessage", {
+    chat_id: chatId,
+    text: privateMenuText(lang) + (lang === "en"
+      ? "\n\nChannel setup: /setup @yourchannel\nConnect a channel to the dashboard: /claimchannel CODE @yourchannel"
+      : "\n\nراه‌اندازی کانال: /setup @yourchannel\nاتصال کانال به داشبورد: /claimchannel CODE @yourchannel"),
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    reply_markup: { inline_keyboard: keyboard },
+  });
+}
+
+async function handlePrivateSetup(msg: any, target: string): Promise<void> {
+  const from = msg.from;
+  if (!from) return;
+  const channel = await resolveTelegramChat(target);
+  if (!channel || !["channel", "group", "supergroup"].includes(channel.type)) {
+    await tg("sendMessage", { chat_id: msg.chat.id, text: "گروه یا کانال پیدا نشد. نام کاربری عمومی یا شناسه عددی را بررسی کن." });
+    return;
+  }
+  const member = await tg("getChatMember", { chat_id: channel.id, user_id: from.id });
+  if (!isTelegramAdminStatus(member?.result?.status)) {
+    await tg("sendMessage", { chat_id: msg.chat.id, text: "فقط سازنده یا مدیر همان گروه/کانال می‌تواند تنظیماتش را تغییر دهد." });
+    return;
+  }
+  const me = await tg("getMe", {});
+  const botMember = me?.result?.id
+    ? await tg("getChatMember", { chat_id: channel.id, user_id: me.result.id })
+    : null;
+  if (!["administrator", "member"].includes(botMember?.result?.status)) {
+    await tg("sendMessage", { chat_id: msg.chat.id, text: "اول GMIB را به گروه/کانال اضافه کن؛ برای کانال باید مدیر باشد." });
+    return;
+  }
+  const row = await registerChat(channel, botMember.result.status);
+  await renderOnboarding(msg.chat.id, row);
+}
+
 async function handleCommand(msg: any): Promise<void> {
   const chat = msg.chat;
   if (!chat) return;
   const text: string = msg.text ?? "";
   if (chat.type === "private") {
-    if (text.startsWith("/start")) await tg("sendMessage", { chat_id: chat.id, text: "سلام! به GMIB خوش آمدید. 🌍\n\nبرای استفاده در گروه، من را به گروه اضافه کنید.\n\n/help — راهنما" });
-    else if (text.startsWith("/help")) await tg("sendMessage", { chat_id: chat.id, text: "دستورات GMIB:\n/start — شروع\n/help — راهنما\nبرای تنظیمات و گزارش‌ها، ربات را به یک گروه اضافه کنید." });
-    else if (parseClaimCommand(text) !== null) await tg("sendMessage", { chat_id: chat.id, text: messages.fa.claimPrivate });
+    const channelClaim = parseChannelClaimCommand(text);
+    const startPayload = /^\/start(?:@\w+)?\s+(\S+)$/i.exec(text.trim())?.[1];
+    const setupMatch = /^\/setup(?:@\w+)?\s+(@[A-Za-z0-9_]{5,32}|-\d+)$/i.exec(text.trim());
+    if (channelClaim) await handleChannelClaim(msg, channelClaim.code, channelClaim.target);
+    else if (startPayload?.startsWith("setup_")) await handlePrivateSetup(msg, startPayload.slice("setup_".length));
+    else if (setupMatch) await handlePrivateSetup(msg, setupMatch[1]);
+    else if (text.startsWith("/start") || text.startsWith("/help")) {
+      await renderPrivateMenu(chat.id, startPayload === "en" ? "en" : "fa");
+    } else if (parseClaimCommand(text) !== null) {
+      await tg("sendMessage", { chat_id: chat.id, text: messages.fa.claimPrivate });
+    } else {
+      await renderPrivateMenu(chat.id, "fa");
+    }
     return;
   }
-  await registerChat(chat);
-  const { data: row } = await db.from("chats").select("id, language, enabled_markets, timezone, is_active").eq("chat_id", chat.id).maybeSingle();
+  const row = await registerChat(chat);
   const lang = row?.language === "en" ? "en" : "fa";
   const t = messages[lang];
   const from = msg.from;
@@ -194,9 +558,21 @@ async function handleCommand(msg: any): Promise<void> {
   if (configCommands.includes(command) && (!from || !(await isAdmin(String(chat.id), from.id)))) {
     await tg("sendMessage", { chat_id: chat.id, text: t.notAdmin }); return;
   }
-  if (command === "/start") await tg("sendMessage", { chat_id: chat.id, text: t.start });
+  if (command === "/start") {
+    if (row?.onboarding_status === "pending" || row?.onboarding_status === "inferred") {
+      await renderOnboarding(chat.id, row);
+    } else {
+      await tg("sendMessage", { chat_id: chat.id, text: t.start });
+    }
+  }
   else if (command === "/help") await tg("sendMessage", { chat_id: chat.id, text: t.help });
-  else if (command === "/settings") await renderSettings(chat.id, undefined, "main");
+  else if (command === "/settings") {
+    if (row?.onboarding_status === "pending" || row?.onboarding_status === "inferred") {
+      await renderOnboarding(chat.id, row);
+    } else {
+      await renderSettings(chat.id, undefined, "main");
+    }
+  }
   else if (command === "/report") {
     if (!row || normalizeEnabledMarkets(row.enabled_markets).length === 0) {
       await tg("sendMessage", { chat_id: chat.id, text: t.reportNone });
@@ -239,19 +615,30 @@ async function handleCommand(msg: any): Promise<void> {
     }
     const args = argText.split(/[\s,]+/).filter(Boolean);
     if (args.length === 1 && args[0] === "off") {
-      const { error } = await db.from("chats").update({ enabled_markets: [] }).eq("id", row.id);
+      const { error } = await db.from("chats").update({
+        enabled_markets: [], asset_preferences: { commodities: [] },
+      }).eq("id", row.id);
+      if (!error) await disableSchedulesForMarkets(row.id, [...markets]);
       await tg("sendMessage", { chat_id: chat.id, text: error ? "Could not save market settings." : t.marketsUpdated });
       return;
     }
     if (args.some((m) => !markets.includes(m as typeof markets[number]))) {
       await tg("sendMessage", { chat_id: chat.id, text: t.marketsInvalid }); return;
     }
-    const { error } = await db.from("chats").update({ enabled_markets: [...new Set(args)] }).eq("id", row.id);
+    const nextMarkets = [...new Set(args)];
+    const removed = normalizeEnabledMarkets(row.enabled_markets).filter((m) => !nextMarkets.includes(m));
+    const { error } = await db.from("chats").update({
+      enabled_markets: nextMarkets,
+      asset_preferences: nextMarkets.includes("commodities")
+        ? (row.asset_preferences ?? { commodities: ["gold", "oil"] })
+        : { commodities: [] },
+    }).eq("id", row.id);
+    if (!error) await disableSchedulesForMarkets(row.id, removed);
     await tg("sendMessage", { chat_id: chat.id, text: error ? "Could not save market settings." : t.marketsUpdated });
   }
 }
 
-function settingsKeyboard(lang: "fa" | "en", page = "main", chatId?: number, row?: any): any {
+function settingsKeyboard(lang: "fa" | "en", page = "main", chatId?: number, row?: any, links?: Awaited<ReturnType<typeof botLinks>>): any {
   const fa = lang === "fa";
   const main = [
     [{ text: fa ? "🌐 زبان" : "🌐 Language", callback_data: "gmib:language" }],
@@ -259,6 +646,13 @@ function settingsKeyboard(lang: "fa" | "en", page = "main", chatId?: number, row
     [{ text: fa ? "📰 اخبار" : "📰 News", callback_data: "gmib:news" }],
     [{ text: fa ? "🕒 زمان‌بندی" : "🕒 Schedule", callback_data: "gmib:schedule" }],
     [{ text: fa ? "📋 وضعیت تنظیمات" : "📋 Settings status", callback_data: "gmib:status" }],
+    [{ text: fa ? "🧭 راه‌اندازی بازارها" : "🧭 Market setup", callback_data: buildOnboardingCallback("menu", row?.chat_id ?? chatId ?? 0) }],
+    [{ text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: DASHBOARD_URL }],
+    ...(links ? [[
+      { text: fa ? "➕ گروه" : "➕ Group", url: links.addToGroup },
+      { text: fa ? "📣 کانال" : "📣 Channel", url: links.addToChannel },
+      { text: fa ? "🔗 اشتراک" : "🔗 Share", url: links.share },
+    ]] : []),
   ];
   if (page === "language") return [
     [{ text: (row?.language === "fa" ? "✅ " : "") + "فارسی", callback_data: "gmib:setlang:fa" }],
@@ -281,9 +675,12 @@ function settingsKeyboard(lang: "fa" | "en", page = "main", chatId?: number, row
     const sched = row?._schedules ?? [];
     return [
       ...markets.map(m => {
-        const s = sched.find((x: any) => x.report_type === m);
-        const on = s?.enabled && enabled.includes(m);
-        return [{ text: ((on ? "🟢 " : "⚪ ") + marketNames[m][lang] + " · " + (s?.time_of_day ?? "07:30")), callback_data: "gmib:toggleschedule:" + m }];
+        const rows = sched.filter((x: any) => x.report_type === m);
+        const on = rows.some((x: any) => x.enabled) && enabled.includes(m);
+        const times = rows.length
+          ? [...rows].sort((a: any, b: any) => a.time_of_day.localeCompare(b.time_of_day)).map((x: any) => x.time_of_day).join(" و ")
+          : "08:00 و 20:00";
+        return [{ text: ((on ? "🟢 " : "⚪ ") + marketNames[m][lang] + " · " + times), callback_data: "gmib:toggleschedule:" + m }];
       }),
       [{ text: (fa ? "ℹ️ ساعت‌ها به وقت " : "ℹ️ Times in ") + (row?.timezone ?? "Asia/Tehran"), callback_data: "gmib:scheduleinfo" }],
       [{ text: fa ? "⬅️ بازگشت" : "⬅️ Back", callback_data: "gmib:menu" }],
@@ -317,6 +714,7 @@ async function renderSettings(chatId: number, messageId: number | undefined, pag
     const names = enabled.map((m) => marketNames[m][lang]);
     const activeSchedules = (row._schedules ?? [])
       .filter((x: any) => x.enabled && enabled.includes(x.report_type))
+      .sort((a: any, b: any) => a.time_of_day.localeCompare(b.time_of_day))
       .map((x: any) => `${marketNames[x.report_type]?.[lang] ?? x.report_type} ${x.time_of_day}`);
     const selections = row._selections ?? [];
     const sourceMode = selections.length === 0
@@ -330,25 +728,270 @@ async function renderSettings(chatId: number, messageId: number | undefined, pag
       (activeSchedules.length ? activeSchedules.join(fa ? "، " : ", ") : (fa ? "هیچ‌کدام" : "None"));
     text += "\n" + (fa ? "اخبار فوری: " : "Breaking news: ") + (row.breaking_news_enabled !== false ? (fa ? "روشن" : "On") : (fa ? "خاموش" : "Off"));
     text += "\n" + (fa ? "منابع خبر: " : "News sources: ") + sourceMode;
+    const choices = choicesFromChat(row.enabled_markets, row.asset_preferences);
+    if (choices.length) {
+      text += "\n" + (fa ? "انتخاب‌های اصلی: " : "Priority choices: ") +
+        choices.map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`).join(fa ? "، " : ", ");
+    }
+    text += "\n" + (fa ? "راه‌اندازی: " : "Onboarding: ") + (row.onboarding_status ?? "legacy");
   }
   if (page === "scheduleinfo") {
     text = fa
       ? `ساعت گزارش‌ها به وقت منطقه زمانی گروه (${row.timezone ?? "Asia/Tehran"}) است. برای تغییر: /timezone Asia/Tehran\nگزارش فقط وقتی ارسال می‌شود که هم بازار و هم زمان‌بندی‌اش فعال باشند.`
       : `Report times use this group's timezone (${row.timezone ?? "Asia/Tehran"}). Change it with /timezone Asia/Tehran\nA report is sent only when both its market and schedule are enabled.`;
   }
-  const markup = { inline_keyboard: settingsKeyboard(lang, page === "status" ? "main" : page, chatId, row) };
+  const links = await botLinks(lang);
+  const markup = { inline_keyboard: settingsKeyboard(lang, page === "status" ? "main" : page, chatId, row, links) };
   const method = messageId ? "editMessageText" : "sendMessage";
   const payload: any = { chat_id: chatId, text, reply_markup: markup };
   if (messageId) payload.message_id = messageId;
   await tg(method, payload);
 }
+
+async function handleOnboardingCallback(q: any): Promise<boolean> {
+  const parsed = parseOnboardingCallback(q.data);
+  if (!parsed) return false;
+  const callbackChat = q.message?.chat;
+  const messageId = q.message?.message_id;
+  const userId = q.from?.id;
+  if (!callbackChat || !userId) return true;
+
+  const member = await tg("getChatMember", { chat_id: parsed.targetChatId, user_id: userId });
+  const authorization = authorizeOnboardingCallback({
+    memberStatus: member?.result?.status,
+    callbackChatId: callbackChat.id,
+    callbackChatType: callbackChat.type,
+    targetChatId: parsed.targetChatId,
+  });
+  if (!authorization.allowed) {
+    const username = await getBotUsername();
+    await tg("answerCallbackQuery", {
+      callback_query_id: q.id,
+      text: username
+        ? `فقط مدیر این گروه/کانال می‌تواند تنظیمات را تغییر دهد. برای افزودن GMIB به گروه خودت: t.me/${username}`
+        : "فقط مدیر این گروه/کانال می‌تواند تنظیمات را تغییر دهد.",
+      show_alert: true,
+    });
+    return true;
+  }
+
+  // Telegram may retry a callback query; de-duplicate by query id so a
+  // toggle is never applied twice for one tap.
+  const dedupeKey = `callback:${q.id}`;
+  const { data: existingRow } = await db.from("chats").select("*")
+    .eq("chat_id", Number(parsed.targetChatId)).maybeSingle();
+  if (!existingRow) {
+    await tg("answerCallbackQuery", { callback_query_id: q.id, text: "این گروه/کانال هنوز ثبت نشده است.", show_alert: true });
+    return true;
+  }
+  if (!(await claimOnboardingEvent(existingRow.id, "callback", dedupeKey, userId))) {
+    await tg("answerCallbackQuery", { callback_query_id: q.id });
+    return true;
+  }
+
+  let row = existingRow;
+  const lang = row.language === "en" ? "en" : "fa";
+  const answer = async (text?: string) => {
+    await tg("answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text } : {}) });
+  };
+
+  try {
+    if (parsed.action === "market" && parsed.value) {
+      const before = normalizeEnabledMarkets(row.enabled_markets);
+      const settings = toggleOnboardingChoice(
+        row.enabled_markets,
+        row.asset_preferences,
+        parsed.value as OnboardingChoice,
+      );
+      const patch: Record<string, unknown> = {
+        enabled_markets: settings.enabledMarkets,
+        asset_preferences: settings.assetPreferences,
+        is_active: true,
+      };
+      if (row.onboarding_status !== "legacy") {
+        patch.onboarding_status = "pending";
+        patch.onboarding_completed_at = null;
+        patch.onboarding_started_at = new Date().toISOString();
+        patch.onboarding_timeout_checked_at = null;
+      }
+      const { data: updated, error } = await db.from("chats").update(patch).eq("id", row.id).select("*").maybeSingle();
+      if (error) throw error;
+      row = updated ?? { ...row, ...patch };
+      const removed = before.filter((market) => !settings.enabledMarkets.includes(market));
+      await disableSchedulesForMarkets(row.id, removed);
+    } else if (parsed.action === "language" && (parsed.value === "fa" || parsed.value === "en")) {
+      const { data: updated, error } = await db.from("chats")
+        .update({
+          language: parsed.value,
+          ...(row.onboarding_status === "pending"
+            ? { onboarding_started_at: new Date().toISOString(), onboarding_timeout_checked_at: null }
+            : {}),
+        }).eq("id", row.id).select("*").maybeSingle();
+      if (error) throw error;
+      row = updated ?? { ...row, language: parsed.value };
+    } else if (parsed.action === "breaking") {
+      const next = row.breaking_news_enabled === false;
+      const { data: updated, error } = await db.from("chats")
+        .update({
+          breaking_news_enabled: next,
+          ...(row.onboarding_status === "pending"
+            ? { onboarding_started_at: new Date().toISOString(), onboarding_timeout_checked_at: null }
+            : {}),
+        }).eq("id", row.id).select("*").maybeSingle();
+      if (error) throw error;
+      row = updated ?? { ...row, breaking_news_enabled: next };
+    } else if (parsed.action === "timezone") {
+      if (parsed.value === "menu") {
+        const zones = ["Asia/Tehran", "UTC", "Europe/London", "America/New_York", "Asia/Dubai"];
+        await tg("editMessageText", {
+          chat_id: callbackChat.id,
+          message_id: messageId,
+          text: lang === "en"
+            ? `🕒 Choose a timezone, or send /timezone IANA_NAME in the group.\nCurrent: ${row.timezone ?? "Asia/Tehran"}`
+            : `🕒 منطقه زمانی را انتخاب کن، یا در گروه بفرست: /timezone Asia/Tehran\nفعلی: ${row.timezone ?? "Asia/Tehran"}`,
+          reply_markup: {
+            inline_keyboard: [
+              ...zones.map((zone) => [{
+                text: `${row.timezone === zone ? "✅ " : ""}${zone}`,
+                callback_data: buildOnboardingCallback("timezone", row.chat_id, zone),
+              }]),
+              [{ text: lang === "en" ? "⬅️ Back" : "⬅️ بازگشت", callback_data: buildOnboardingCallback("menu", row.chat_id) }],
+            ],
+          },
+        });
+        await answer();
+        return true;
+      }
+      if (!parsed.value || !isValidTimeZone(parsed.value)) {
+        await answer(lang === "en" ? "Invalid timezone." : "منطقه زمانی معتبر نیست.");
+        return true;
+      }
+      const { data: updated, error } = await db.from("chats")
+        .update({
+          timezone: parsed.value,
+          ...(row.onboarding_status === "pending"
+            ? { onboarding_started_at: new Date().toISOString(), onboarding_timeout_checked_at: null }
+            : {}),
+        }).eq("id", row.id).select("*").maybeSingle();
+      if (error) throw error;
+      row = updated ?? { ...row, timezone: parsed.value };
+    } else if (parsed.action === "confirm") {
+      if (!["pending", "inferred"].includes(row.onboarding_status)) {
+        await renderOnboarding(callbackChat.id, row, messageId);
+        await answer();
+        return true;
+      }
+      const inference = inferOnboardingChoices(row.title ?? "");
+      if (!inference.confident || inference.choices.length === 0) {
+        await answer(lang === "en" ? "Please choose a market first." : "اول یک بازار انتخاب کن.");
+        await renderOnboarding(callbackChat.id, row, messageId);
+        return true;
+      }
+      const settings = settingsFromChoices(inference.choices);
+      const preserved = normalizeEnabledMarkets(row.enabled_markets).filter(
+        (market) => !["crypto", "forex", "commodities"].includes(market),
+      );
+      const patch = {
+        enabled_markets: normalizeEnabledMarkets([...settings.enabledMarkets, ...preserved]),
+        asset_preferences: settings.assetPreferences,
+        inferred_choices: inference.choices,
+        onboarding_status: "completed",
+        onboarding_completed_at: new Date().toISOString(),
+        onboarding_notified_at: new Date().toISOString(),
+        is_active: true,
+      };
+      const { data: updated, error } = await db.from("chats").update(patch).eq("id", row.id).select("*").maybeSingle();
+      if (error) throw error;
+      row = updated ?? { ...row, ...patch };
+      await ensureDefaultSchedules(row);
+      await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شد: ۰۸:۰۰ و ۲۰:۰۰.");
+    } else if (parsed.action === "finish") {
+      if (choicesFromChat(row.enabled_markets, row.asset_preferences).length === 0 &&
+          normalizeEnabledMarkets(row.enabled_markets).length === 0) {
+        await answer(lang === "en" ? "Choose at least one market." : "حداقل یک بازار انتخاب کن.");
+        await renderOnboarding(callbackChat.id, row, messageId);
+        return true;
+      }
+      const patch: Record<string, unknown> = { is_active: true };
+      if (row.onboarding_status !== "legacy") {
+        patch.onboarding_status = "completed";
+        patch.onboarding_completed_at = new Date().toISOString();
+      }
+      const { data: updated, error } = await db.from("chats").update(patch).eq("id", row.id).select("*").maybeSingle();
+      if (error) throw error;
+      row = updated ?? { ...row, ...patch };
+      if (row.onboarding_status !== "legacy") await ensureDefaultSchedules(row);
+      await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شد: ۰۸:۰۰ و ۲۰:۰۰.");
+    } else if (parsed.action === "disable") {
+      const patch: Record<string, unknown> = { is_active: false };
+      if (row.onboarding_status !== "legacy") patch.onboarding_status = "disabled";
+      const { data: updated, error } = await db.from("chats").update(patch).eq("id", row.id).select("*").maybeSingle();
+      if (error) throw error;
+      row = updated ?? { ...row, ...patch };
+      await disableSchedulesForMarkets(row.id, [...markets]);
+      await answer(lang === "en" ? "Reports are off." : "گزارش‌ها خاموش شد.");
+    } else if (parsed.action === "change" || parsed.action === "menu") {
+      if (row.onboarding_status === "inferred" || row.onboarding_status === "disabled") {
+        const { data: updated } = await db.from("chats").update({
+          onboarding_status: "pending",
+          onboarding_started_at: new Date().toISOString(),
+          onboarding_timeout_checked_at: null,
+          is_active: true,
+        }).eq("id", row.id).select("*").maybeSingle();
+        row = updated ?? { ...row, onboarding_status: "pending", is_active: true };
+      }
+    } else if (parsed.action === "test") {
+      const enabled = normalizeEnabledMarkets(row.enabled_markets);
+      if (!enabled.length || row.is_active === false) {
+        await answer(lang === "en" ? "Choose a market and start reports first." : "اول بازار را انتخاب و گزارش‌ها را شروع کن.");
+        return true;
+      }
+      await answer(lang === "en" ? "Preparing a test report…" : "گزارش آزمایشی در حال آماده‌شدن است…");
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-gmib-internal-secret": INTERNAL_SECRET },
+        body: JSON.stringify({ chat_db_id: row.id, manual: true, report_type: enabled[0] }),
+      }).catch(() => null);
+      await tg("sendMessage", {
+        chat_id: callbackChat.id,
+        text: response?.status === 429
+          ? (lang === "en" ? "A test report was sent recently. Wait a few minutes." : "به‌تازگی گزارش آزمایشی ارسال شده؛ چند دقیقه صبر کن.")
+          : response?.ok
+            ? (lang === "en" ? "✅ Test report sent." : "✅ گزارش آزمایشی ارسال شد.")
+            : (lang === "en" ? "Test report failed. Try again later." : "ارسال گزارش آزمایشی ناموفق بود؛ بعداً تلاش کن."),
+      });
+      return true;
+    } else if (parsed.action === "help") {
+      await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیرها می‌توانند تنظیمات را تغییر دهند.");
+      return true;
+    }
+
+    await renderOnboarding(callbackChat.id, row, messageId);
+    if (!["confirm", "finish", "disable"].includes(parsed.action)) await answer();
+    return true;
+  } catch (error) {
+    await db.from("system_logs").insert({
+      scope: "telegram-onboarding", level: "error",
+      message: `Onboarding callback failed for chat ${parsed.targetChatId}: ${String((error as any)?.message ?? error)}`,
+      meta: { chat_id: parsed.targetChatId, telegram_user_id: userId },
+    });
+    await answer(lang === "en" ? "Could not save. Try again." : "ذخیره نشد؛ دوباره تلاش کن.");
+    return true;
+  }
+}
+
 async function handleSettingsCallback(q: any): Promise<void> {
   const chatId = q.message?.chat?.id;
   const messageId = q.message?.message_id;
   const userId = q.from?.id;
   if (!chatId || !userId) return;
   if (!(await isAdmin(String(chatId), userId))) {
-    await tg("answerCallbackQuery", { callback_query_id: q.id, text: "فقط مدیران گروه مجازند.", show_alert: true });
+    const username = await getBotUsername();
+    await tg("answerCallbackQuery", {
+      callback_query_id: q.id,
+      text: username ? `فقط مدیران گروه مجازند. برای گروه خودت: t.me/${username}` : "فقط مدیران گروه مجازند.",
+      show_alert: true,
+    });
     return;
   }
   const action = String(q.data ?? "").split(":");
@@ -365,7 +1008,14 @@ async function handleSettingsCallback(q: any): Promise<void> {
     const current = normalizeEnabledMarkets(row.enabled_markets);
     const turningOff = current.includes(action[2] as any);
     const next = turningOff ? current.filter((m) => m !== action[2]) : [...current, action[2]];
-    await db.from("chats").update({ enabled_markets: next }).eq("id", row.id);
+    await db.from("chats").update({
+      enabled_markets: next,
+      ...(action[2] === "commodities" && turningOff
+        ? { asset_preferences: { commodities: [] } }
+        : action[2] === "commodities" && !turningOff
+          ? { asset_preferences: row.asset_preferences ?? { commodities: ["gold", "oil"] } }
+          : {}),
+    }).eq("id", row.id);
     // Keep market/schedule semantics consistent with the dashboard:
     // a disabled market never keeps an enabled schedule.
     if (turningOff) {
@@ -378,17 +1028,26 @@ async function handleSettingsCallback(q: any): Promise<void> {
     await renderSettings(chatId, messageId, "news");
   } else if (page === "toggleschedule" && markets.includes(action[2] as any)) {
     const market = action[2];
-    const current = row._schedules.find((s: any) => s.report_type === market);
-    const enabled = !(current?.enabled && normalizeEnabledMarkets(row.enabled_markets).includes(market as any));
+    const currentRows = row._schedules.filter((s: any) => s.report_type === market);
+    const enabled = !(currentRows.some((s: any) => s.enabled) &&
+      normalizeEnabledMarkets(row.enabled_markets).includes(market as any));
     if (enabled && !normalizeEnabledMarkets(row.enabled_markets).includes(market as any)) {
       await db.from("chats").update({
         enabled_markets: [...normalizeEnabledMarkets(row.enabled_markets), market],
+        ...(market === "commodities"
+          ? { asset_preferences: row.asset_preferences ?? { commodities: ["gold", "oil"] } }
+          : {}),
       }).eq("id", row.id);
     }
-    await db.from("schedules").upsert({
-      chat_id: row.id, report_type: market, enabled,
-      time_of_day: current?.time_of_day ?? "07:30",
-    }, { onConflict: "chat_id,report_type" });
+    if (currentRows.length) {
+      await db.from("schedules").update({ enabled })
+        .eq("chat_id", row.id).eq("report_type", market);
+    } else if (enabled) {
+      await db.from("schedules").upsert(
+        buildDefaultScheduleRows(row.id, [market as any]),
+        { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: true },
+      );
+    }
     await renderSettings(chatId, messageId, "schedule");
   } else if (page === "scheduleinfo") {
     await renderSettings(chatId, messageId, "scheduleinfo");
@@ -407,12 +1066,26 @@ Deno.serve(async (req: Request) => {
   if (!safeEqual(provided, expected)) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   try {
     const update = await req.json();
-    if (update.callback_query) { await handleSettingsCallback(update.callback_query); return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } }); }
+    if (update.callback_query) {
+      if (!(await handleOnboardingCallback(update.callback_query))) {
+        await handleSettingsCallback(update.callback_query);
+      }
+      return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+    }
     const message = update.message ?? update.channel_post;
     if (message) await handleCommand(message);
     if (update.my_chat_member) {
       const u = update.my_chat_member, status = u.new_chat_member?.status;
-      if (["member", "administrator"].includes(status) && u.chat) await registerChat(u.chat);
+      if (u.chat && status) {
+        const row = await registerChat(u.chat, status);
+        if (["member", "administrator"].includes(status)) {
+          if (u.chat.type === "channel") {
+            await sendChannelSetupDm(row, u.from?.id);
+          } else if (["group", "supergroup"].includes(u.chat.type)) {
+            await sendGroupWelcome(row);
+          }
+        }
+      }
     }
     return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
   } catch (err) {
