@@ -104,7 +104,7 @@ export default function MarketsPage() {
             <div
               dir={previewLang === "fa" ? "rtl" : "ltr"}
               lang={previewLang}
-              className="whitespace-pre-wrap break-words font-sans text-[13px] leading-7 text-slate-100 [&_a]:text-sky-300 [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:rounded-xl [&_blockquote]:border-s-4 [&_blockquote]:border-amber-400/70 [&_blockquote]:bg-white/[0.04] [&_blockquote]:px-3 [&_blockquote]:py-2 [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_i]:text-slate-400"
+              className="whitespace-pre-wrap break-words font-sans text-[12px] leading-6 text-slate-100 [&_a]:text-sky-300 [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:rounded-xl [&_blockquote]:border-s-4 [&_blockquote]:border-amber-400/70 [&_blockquote]:bg-white/[0.04] [&_blockquote]:px-3 [&_blockquote]:py-2 [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_i]:text-slate-400"
               // Fixture-only preview. reportPreviewText escapes all dynamic
               // fixture text before adding Telegram's structural tags.
               dangerouslySetInnerHTML={{

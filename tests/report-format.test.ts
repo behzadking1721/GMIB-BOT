@@ -88,11 +88,11 @@ describe("slice 5 report design fixtures", () => {
 
   it("shows crypto assets, breadth, green/red direction, and attribution", () => {
     const text = telegramHtmlToPreviewText(reportPreviewText("crypto", "fa"));
-    expect(text).toContain("بیت‌کوین BTC");
+    expect(text).toContain("بیت‌کوین");
     expect(text).toContain("BNB");
     expect(text).toContain("۶۱ ارز از ۹۴");
-    expect(text).toContain("🟢 بیت‌کوین BTC\n97,250.00 USD  ·  ▲ +2.40%");
-    expect(text).toContain("🔴 سولانا SOL\n214.50 USD  ·  ▼ -0.70%");
+    expect(text).toContain("🟢 بیت‌کوین 97,250.00 USD ▲ +2.40%");
+    expect(text).toContain("🔴 سولانا 214.50 USD ▼ -0.70%");
     expect(text).toContain("Data provided by CoinGecko");
   });
 
@@ -107,11 +107,11 @@ describe("slice 5 report design fixtures", () => {
   it("separates gold and oil asset preferences in previews", () => {
     const gold = telegramHtmlToPreviewText(reportPreviewText("gold", "en"));
     const oil = telegramHtmlToPreviewText(reportPreviewText("oil", "en"));
-    expect(gold).toContain("Gold XAU/USD");
+    expect(gold).toContain("Gold 2,648.30 USD/oz");
     expect(gold).not.toContain("Brent crude");
-    expect(oil).toContain("Brent crude");
-    expect(oil).toContain("WTI crude");
-    expect(oil).not.toContain("Gold XAU/USD");
+    expect(oil).toContain("Brent 73.84 USD/bbl");
+    expect(oil).toContain("WTI 69.46 USD/bbl");
+    expect(oil).not.toContain("Gold 2,648.30");
     expect(oil).toContain("daily spot price, not live futures");
   });
 
@@ -157,7 +157,7 @@ describe("slice 5 report design fixtures", () => {
   });
 });
 
-describe("slice 5.1 visual readability", () => {
+describe("slice 5.2 visual polish", () => {
   const markets: PreviewMarket[] = ["crypto", "forex", "gold", "oil"];
 
   it.each(markets)("puts %s key numbers in one non-expandable box in fa/en", (market) => {
@@ -166,7 +166,8 @@ describe("slice 5.1 visual readability", () => {
       const box = html.match(/<blockquote>([\s\S]*?)<\/blockquote>/)?.[1] ?? "";
       expect(box).not.toBe("");
       expect(html).not.toContain("<blockquote expandable><b>📊");
-      expect(box).toContain("<code>");
+      expect(box).not.toContain("<code>");
+      expect(box).not.toContain("<b>");
       if (market === "crypto" || market === "forex" || market === "oil") {
         expect(box).toContain("\n\n");
       }
@@ -178,7 +179,7 @@ describe("slice 5.1 visual readability", () => {
     expect(html.match(/CoinGecko/g)).toHaveLength(2); // context + required attribution
     expect(html.match(/🟢 زنده/g)).toHaveLength(2); // header + one context line
     expect(html.match(/تغییر ۲۴ ساعته/g)).toHaveLength(1);
-    expect(html).toContain("🟢 <b>بیت‌کوین BTC</b>\n<code>97,250.00 USD</code>");
+    expect(html).toContain("🟢 بیت‌کوین 97,250.00 USD ▲ +2.40%");
     expect(html).toContain("ارزش ۱۰۰ ارز برتر");
   });
 
@@ -186,17 +187,49 @@ describe("slice 5.1 visual readability", () => {
     const html = reportPreviewText("forex", "fa");
     expect(html.match(/نرخ مرجع روزانه، نه قیمت لحظه‌ای/g)).toHaveLength(1);
     expect(html).toContain("شاخص رسمی ICE نیست");
-    expect(html).toContain("ECB via Frankfurter; GMIB calculation");
-    expect(html).toContain("🟢 <b>یورو / دلار EUR/USD</b>\n<code>1.0842</code>");
+    expect(html).not.toContain("ECB via Frankfurter; GMIB calculation");
+    expect(html).toContain("محاسباتی؛ شاخص رسمی ICE نیست");
+    expect(html).toContain("🟢 EUR/USD 1.0842 ▲ +0.12%");
   });
 
-  it("separates every visible headline and folds only extras", () => {
+  it("puts all headlines in one expandable box with plain headlines and linked sources", () => {
     const html = reportPreviewText("crypto", "fa");
     const news = html.split("📰 مهم‌ترین خبرها</b>\n\n")[1];
-    expect(news).toContain("</i>\n\n");
-    expect(html).toContain("<blockquote expandable><b>2 خبر دیگر</b>");
+    expect(news.startsWith("<blockquote expandable>")).toBe(true);
     expect(html.match(/<blockquote expandable>/g)).toHaveLength(1);
+    expect(html).not.toContain("خبر دیگر</b>");
     expect(html).not.toContain("Spot bitcoin funds recorded another day");
+    // Plain headline (not bold, not a link); only source name is linked.
+    expect(html).toMatch(/\d\. \[کریپتو\] Bitcoin ETF inflows rise/);
+    expect(html).not.toMatch(/<a href="https:\/\/example\.com\/crypto-etf">[^<]*Bitcoin ETF/);
+    expect(html).toContain('<a href="https://example.com/crypto-etf">CoinDesk</a>');
+    expect(html).not.toContain("CoinDesk RSS");
+    expect(news).toContain("</i>\n\n");
+  });
+
+  it("strips RSS/feed words from displayed source names", () => {
+    const out = formatReport("forex", {
+      metrics: [], dataPoints: [], summary: "", dataQuality: "delayed",
+      lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
+      news: [
+        { title: "Dollar steadies", url: "https://example.com/a", source_name: "ForexLive RSS", published_at: "2026-12-24T07:44:00Z", importance: 3 },
+        { title: "Euro holds", url: "https://example.com/b", source_name: "Investing.com Forex RSS", published_at: "2026-12-24T05:26:00Z", importance: 3 },
+        { title: "Yen moves", url: "https://example.com/c", source_name: "Example - Atom Feed", published_at: "2026-12-24T00:26:00Z", importance: 3 },
+      ],
+    }, "fa");
+    expect(out).toContain(">ForexLive</a>");
+    expect(out).toContain(">Investing.com Forex</a>");
+    expect(out).toContain(">Example</a>");
+    expect(out).not.toMatch(/RSS|Atom Feed/);
+    expect(out).toContain("#فارکس #اخبار_بازار #GMIB");
+  });
+
+  it("adds market hashtags in fa/en without spam", () => {
+    expect(reportPreviewText("forex", "fa")).toContain("#فارکس #اخبار_بازار #GMIB");
+    expect(reportPreviewText("forex", "en")).toContain("#Forex #MarketNews #GMIB");
+    expect(reportPreviewText("crypto", "fa")).toContain("#کریپتو #اخبار_بازار #GMIB");
+    expect(reportPreviewText("gold", "fa")).toContain("#طلا #اخبار_بازار #GMIB");
+    expect(reportPreviewText("oil", "en")).toContain("#Oil #MarketNews #GMIB");
   });
 
   it("keeps partial data readable and labels the exception once", () => {
@@ -217,8 +250,8 @@ describe("slice 5.1 visual readability", () => {
       news: [], summary: "", dataQuality: "delayed",
       lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
     }, "fa");
-    expect(out).toContain("<blockquote>⚪ <b>طلای جهانی XAU/USD</b>");
-    expect(out).toContain("\n\n⚪ <b>نفت برنت</b>\nداده تازه در دسترس نیست");
+    expect(out).toContain("<blockquote>⚪ طلای جهانی 2,648.30 USD/oz");
+    expect(out).toContain("\n\n⚪ نفت برنت · داده تازه در دسترس نیست");
     expect(out).toContain("U.S. EIA · 🔴 در دسترس نیست");
     expect(out.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
   });
