@@ -108,6 +108,7 @@ describe("modular AI config and registry", () => {
     const prompt = buildAiPrompt(summaryInput);
     expect(prompt.system).toContain("untrusted data");
     expect(prompt.system).toContain("Never give buy/sell/hold advice");
+    expect(prompt.system).toContain("Persian script");
     expect(prompt.user).toContain(doc.id);
     expect(prompt.maxOutputTokens).toBe(320);
   });
