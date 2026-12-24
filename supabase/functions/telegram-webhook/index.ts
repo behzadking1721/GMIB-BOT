@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
+import { hashClaimCode, parseClaimCommand } from "../_shared/claim-code.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -36,7 +37,7 @@ const marketNames: Record<string, { fa: string; en: string }> = {
 const messages = {
   fa: {
     start: "سلام! من GMIB هستم، ربات اطلاعات بازار.\n\nمن را به گروه یا کانال خود اضافه کنید و از دستور /settings برای پیکربندی استفاده کنید.",
-    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/markets — نمایش و انتخاب بازارها",
+    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد",
     settings: (c: string) => `تنظیمات «${c}»`,
     report: "در حال تهیه گزارش...",
     language: "زبان تنظیم شد.",
@@ -48,10 +49,15 @@ const messages = {
     marketsUpdated: "تنظیمات بازارهای این گروه ذخیره شد.",
     marketsInvalid: "شناسه بازار نامعتبر است. گزینه‌ها: crypto, forex, stocks, iranian, economy, commodities\nهیچ تغییری ذخیره نشد.",
     notAdmin: "فقط مدیران گروه می‌توانند این تنظیمات را تغییر دهند.",
+    claimUsage: "برای اتصال این گروه به حساب داشبورد GMIB، کد یک‌بارمصرف را از داشبورد بگیرید و اینجا بفرستید:\n/claim CODE",
+    claimSuccess: "✅ این گروه به حساب داشبورد شما در GMIB متصل شد. حالا می‌توانید آن را از داشبورد مدیریت کنید.",
+    claimInvalid: "این کد معتبر نیست یا منقضی شده است. از داشبورد یک کد جدید بگیرید و دوباره تلاش کنید.",
+    claimRateLimited: "تلاش‌های ناموفق زیاد بوده است. چند دقیقه صبر کنید و بعد با یک کد جدید تلاش کنید.",
+    claimPrivate: "برای اتصال گروه، کد را داخل همان گروه بفرستید: /claim CODE",
   },
   en: {
     start: "Hello! I am GMIB, the market intelligence bot.\n\nAdd me to your group or channel and use /settings to configure.",
-    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/markets — view and select markets",
+    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/markets — view and select markets\n/claim CODE — connect this group to your dashboard account",
     settings: (c: string) => `Settings for "${c}"`,
     report: "Preparing report...",
     language: "Language updated.",
@@ -63,6 +69,11 @@ const messages = {
     marketsUpdated: "This group's market settings have been saved.",
     marketsInvalid: "Invalid market ID. Options: crypto, forex, stocks, iranian, economy, commodities\nNo changes were saved.",
     notAdmin: "Only group administrators can change these settings.",
+    claimUsage: "To connect this group to your GMIB dashboard account, get a one-time code from the dashboard and send it here:\n/claim CODE",
+    claimSuccess: "✅ This group is now connected to your GMIB dashboard account. You can manage it from the dashboard.",
+    claimInvalid: "This code is invalid or expired. Get a new code from the dashboard and try again.",
+    claimRateLimited: "Too many failed attempts. Wait a few minutes, then try again with a new code.",
+    claimPrivate: "To connect a group, send the code inside that group: /claim CODE",
   },
 };
 async function isAdmin(chatId: string, userId: number): Promise<boolean> {
@@ -75,6 +86,82 @@ async function registerChat(chat: any): Promise<void> {
   await db.from("chats").insert({ chat_id: chat.id, title: chat.title ?? chat.username ?? String(chat.id), type: chat.type });
   await db.from("system_logs").insert({ scope: "telegram", level: "info", message: `Chat registered: ${chat.title ?? chat.id}` });
 }
+
+// Connect this chat to a dashboard account with a one-time code generated
+// in the dashboard (public.create_chat_claim_code). Only the code hash is
+// stored; consumption is a single conditional UPDATE so a code cannot be
+// redeemed twice, even by concurrent requests.
+async function handleClaim(msg: any, row: any, lang: "fa" | "en", code: string | "usage"): Promise<void> {
+  const chat = msg.chat;
+  const t = messages[lang];
+  if (code === "usage") {
+    await tg("sendMessage", { chat_id: chat.id, text: t.claimUsage });
+    return;
+  }
+  const from = msg.from;
+  if (!from || !(await isAdmin(String(chat.id), from.id))) {
+    await tg("sendMessage", { chat_id: chat.id, text: t.notAdmin });
+    return;
+  }
+  if (!row) {
+    await tg("sendMessage", { chat_id: chat.id, text: t.claimInvalid });
+    return;
+  }
+  // Brute-force brake: at most 10 failed claims per chat per 10 minutes.
+  // Codes carry ~50 bits and live 15 minutes, so this is defence in depth.
+  const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { count: recentFailures } = await db.from("system_logs")
+    .select("id", { count: "exact", head: true })
+    .eq("scope", "telegram-claim").eq("level", "warn")
+    .eq("meta->>chat_id", String(chat.id)).gte("created_at", since);
+  if ((recentFailures ?? 0) >= 10) {
+    await tg("sendMessage", { chat_id: chat.id, text: t.claimRateLimited });
+    return;
+  }
+  const codeHash = await hashClaimCode(code);
+  const { data: claimed, error: claimError } = await db.from("chat_claim_codes")
+    .update({
+      used_at: new Date().toISOString(),
+      claimed_chat_id: row.id,
+      claimed_telegram_user_id: from.id,
+    })
+    .eq("code_hash", codeHash)
+    .is("used_at", null)
+    .is("invalidated_at", null)
+    .gt("expires_at", new Date().toISOString())
+    .select("user_id")
+    .maybeSingle();
+  if (claimError || !claimed) {
+    await db.from("system_logs").insert({
+      scope: "telegram-claim", level: "warn",
+      message: `Failed chat claim for chat ${chat.id}`,
+      meta: { chat_id: String(chat.id), telegram_user_id: from.id },
+    });
+    await tg("sendMessage", { chat_id: chat.id, text: t.claimInvalid });
+    return;
+  }
+  const { error: linkError } = await db.from("chat_admins")
+    .upsert(
+      { chat_id: row.id, user_id: claimed.user_id },
+      { onConflict: "chat_id,user_id", ignoreDuplicates: true },
+    );
+  if (linkError) {
+    await db.from("system_logs").insert({
+      scope: "telegram-claim", level: "error",
+      message: `Chat claim link failed for chat ${chat.id}: ${linkError.message}`,
+      meta: { chat_id: String(chat.id), telegram_user_id: from.id },
+    });
+    await tg("sendMessage", { chat_id: chat.id, text: t.claimInvalid });
+    return;
+  }
+  await db.from("system_logs").insert({
+    scope: "telegram-claim", level: "info",
+    message: `Chat ${chat.title ?? chat.id} connected to a dashboard account`,
+    meta: { chat_id: String(chat.id), telegram_user_id: from.id },
+  });
+  await tg("sendMessage", { chat_id: chat.id, text: t.claimSuccess });
+}
+
 async function handleCommand(msg: any): Promise<void> {
   const chat = msg.chat;
   if (!chat) return;
@@ -82,6 +169,7 @@ async function handleCommand(msg: any): Promise<void> {
   if (chat.type === "private") {
     if (text.startsWith("/start")) await tg("sendMessage", { chat_id: chat.id, text: "سلام! به GMIB خوش آمدید. 🌍\n\nبرای استفاده در گروه، من را به گروه اضافه کنید.\n\n/help — راهنما" });
     else if (text.startsWith("/help")) await tg("sendMessage", { chat_id: chat.id, text: "دستورات GMIB:\n/start — شروع\n/help — راهنما\nبرای تنظیمات و گزارش‌ها، ربات را به یک گروه اضافه کنید." });
+    else if (parseClaimCommand(text) !== null) await tg("sendMessage", { chat_id: chat.id, text: messages.fa.claimPrivate });
     return;
   }
   await registerChat(chat);
@@ -90,6 +178,11 @@ async function handleCommand(msg: any): Promise<void> {
   const t = messages[lang];
   const from = msg.from;
   const command = text.split(/\s+/)[0].replace(/@\w+$/, "").toLowerCase();
+  const claim = parseClaimCommand(text);
+  if (claim !== null) {
+    if (chat.type !== "channel") await handleClaim(msg, row, lang, claim);
+    return;
+  }
   const configCommands = ["/settings", "/report", "/language", "/markets"];
   if (chat.type === "channel" && configCommands.includes(command)) return;
   if (configCommands.includes(command) && (!from || !(await isAdmin(String(chat.id), from.id)))) {
