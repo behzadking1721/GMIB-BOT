@@ -38,7 +38,7 @@ import {
 import {
   AiProviderRegistry, AiService, AI_SETTING_KEYS,
   createCloudflareAiProvider, formatAiTelegramMessage,
-  normalizeAiConfig, rankDocumentsForQuestion,
+  detectQuestionMarket, normalizeAiConfig, rankDocumentsForQuestion,
   type AiCacheEntry, type AiConfig, type AiScope, type AiSourceDocument,
   type AiTaskInput,
 } from "../_shared/ai/index.ts";
@@ -565,6 +565,7 @@ const aiService = new AiService({
         reason: data?.reason,
         usedUnits: Number(data?.used_units ?? 0),
         remainingUnits: Number(data?.remaining_units ?? 0),
+        userUsed: Number(data?.user_used ?? 0),
       };
     },
     async finish(args) {
@@ -578,6 +579,16 @@ const aiService = new AiService({
         p_error_code: args.errorCode ?? null,
       });
       if (error) throw error;
+    },
+    async userUsage(args) {
+      if (!args.scope.telegramUserId) return 0;
+      const { count, error } = await db.from("ai_usage_events")
+        .select("id", { count: "exact", head: true })
+        .eq("day_utc", args.dayUtc)
+        .eq("telegram_user_id", args.scope.telegramUserId)
+        .eq("status", "succeeded");
+      if (error) throw error;
+      return count ?? 0;
     },
     async recordCacheHit(args) {
       await db.from("ai_usage_events").insert({
@@ -668,12 +679,24 @@ async function enrichReportNewsWithAi(args: {
 async function loadDefaultAiDocuments(args: {
   market?: string;
   limit?: number;
+  chatDbId?: string;
 }): Promise<AiSourceDocument[]> {
-  const { data: sourceRows, error: sourcesError } = await db
-    .from("news_sources").select("id")
-    .eq("kind", "rss").eq("active", true).is("owner_id", null);
+  // Private chat: global defaults only. Group chat: exactly that chat's
+  // explicit selection, or defaults when it has no selection rows. This
+  // keeps one group's personal sources out of every other group.
+  const [{ data: sourceRows, error: sourcesError }, selection] =
+    await Promise.all([
+      db.from("news_sources").select("id, owner_id, active, kind")
+        .eq("kind", "rss"),
+      args.chatDbId
+        ? db.from("chat_sources").select("source_id, enabled")
+            .eq("chat_id", args.chatDbId)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
   if (sourcesError) throw sourcesError;
-  const sourceIds = (sourceRows ?? []).map((row: any) => row.id);
+  if (selection.error) throw selection.error;
+  const sourceIds = resolveAllowedSourceIds(
+    sourceRows ?? [], selection.data ?? []);
   if (!sourceIds.length) return [];
   const cutoff = new Date(Date.now() - 72 * 60 * 60_000).toISOString();
   let query = db.from("news_items")
@@ -713,12 +736,33 @@ async function handleAiRequest(body: any): Promise<Response> {
       !Number.isSafeInteger(telegramUserId) || telegramUserId <= 0) {
     return jsonResponse({ error: "invalid_ai_request" }, 400);
   }
-  const market = typeof request.market === "string" &&
+  const requestedMarket = typeof request.market === "string" &&
       ["crypto", "forex", "commodities", "economy", "stocks", "iranian"].includes(request.market)
     ? request.market
     : undefined;
+  const chatDbId = typeof request.chat_db_id === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+        .test(request.chat_db_id)
+    ? request.chat_db_id
+    : undefined;
+  if (request.chat_db_id !== undefined && request.chat_db_id !== null &&
+      !chatDbId) {
+    return jsonResponse({ error: "invalid_chat_id" }, 400);
+  }
+  let chatRow: any = null;
+  if (chatDbId) {
+    const { data, error } = await db.from("chats")
+      .select("id, language, enabled_markets, is_active, onboarding_status")
+      .eq("id", chatDbId).maybeSingle();
+    if (error || !data || data.is_active === false ||
+        data.onboarding_status === "disabled") {
+      return jsonResponse({ error: "chat_not_available" }, 404);
+    }
+    chatRow = data;
+  }
   let documents: AiSourceDocument[] = [];
   let question: string | undefined;
+  let market = requestedMarket;
   if (task === "why_important") {
     const newsId = typeof request.news_id === "string" ? request.news_id : "";
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(newsId)) {
@@ -741,7 +785,14 @@ async function handleAiRequest(body: any): Promise<Response> {
     if (question.length < 3) {
       return jsonResponse({ error: "invalid_question" }, 400);
     }
-    const pool = await loadDefaultAiDocuments({ market, limit: 80 });
+    const enabled = normalizeEnabledMarkets(chatRow?.enabled_markets);
+    // An explicit asset in the question (e.g. طلا) wins over the private
+    // favorite / group default; otherwise use the group's first market.
+    market = detectQuestionMarket(question) ?? requestedMarket ??
+      enabled[0] ?? undefined;
+    const pool = await loadDefaultAiDocuments({
+      market, limit: 80, chatDbId,
+    });
     documents = rankDocumentsForQuestion(question, pool, 6);
   }
   const input: AiTaskInput = {
@@ -751,16 +802,31 @@ async function handleAiRequest(body: any): Promise<Response> {
     question,
     documents,
   };
-  const result = await aiService.generate({
-    config: await loadAiConfig(),
+  const config = await loadAiConfig();
+  const generated = await aiService.generate({
+    config,
     input,
-    scope: { kind: "telegram_user", telegramUserId },
+    scope: { kind: "telegram_user", telegramUserId, chatDbId },
   });
+  // Authoritative display count: successful generations today only.
+  // Cache and fallback therefore show the current count unchanged.
+  const { count } = await db.from("ai_usage_events")
+    .select("id", { count: "exact", head: true })
+    .eq("day_utc", new Date().toISOString().slice(0, 10))
+    .eq("telegram_user_id", telegramUserId)
+    .eq("status", "succeeded");
+  const result = task === "grounded_qa"
+    ? { ...generated, quota: {
+        used: count ?? generated.quota?.used ?? 0,
+        total: config.perUserDailyLimit,
+      } }
+    : generated;
   return jsonResponse({
     ok: true,
     task,
     origin: result.origin,
     fallback_reason: result.fallbackReason ?? null,
+    quota: result.quota ?? null,
     text: formatAiTelegramMessage({ input, result }),
     source_ids: result.output.sourceIds,
   });

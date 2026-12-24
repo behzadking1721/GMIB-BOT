@@ -70,7 +70,7 @@ const marketNames: Record<string, { fa: string; en: string }> = MARKET_LABELS;
 const messages = {
   fa: {
     start: "سلام! من GMIB هستم، ربات اطلاعات بازار.\n\nمن را به گروه یا کانال خود اضافه کنید و از دستور /settings برای پیکربندی استفاده کنید.",
-    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/timezone — منطقه زمانی گزارش‌ها\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد\nدر چت خصوصی: /price BTC، /news crypto، /calendar، /support، /paysupport، /terms",
+    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/timezone — منطقه زمانی گزارش‌ها\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد\n/ask سؤال — پاسخ هوش مصنوعی با منبع در همین گروه\nدر چت خصوصی: /price BTC، /news crypto، /calendar، /support، /paysupport، /terms",
     settings: (c: string) => `تنظیمات «${c}»`,
     report: "در حال تهیه گزارش...",
     language: "زبان تنظیم شد.",
@@ -1540,6 +1540,74 @@ async function handlePrivateSetup(msg: any, target: string): Promise<void> {
   await renderOnboarding(msg.chat.id, row);
 }
 
+
+/**
+ * Ordinary members may ask in the group; the answer replies to their
+ * question in the same group. Atomic anti-spam lives in Postgres
+ * (30s/user, 5/min/group, 60/day/group). Channels are excluded because
+ * a channel post has no identifiable ordinary user for quota.
+ */
+async function renderGroupAi(args: {
+  msg: any;
+  row: any;
+  lang: "fa" | "en";
+  question?: string;
+}): Promise<void> {
+  const chatId = args.msg.chat.id;
+  const userId = args.msg.from?.id;
+  const reply = (text: string) => tg("sendMessage", {
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+    reply_parameters: { message_id: args.msg.message_id },
+  });
+  if (!userId || !args.row?.id) return;
+  if (!args.question || args.question.trim().length < 3) {
+    await reply(args.lang === "en"
+      ? "🤖 Ask like this:\n<code>/ask Why is gold moving today?</code>"
+      : "🤖 این‌طوری بپرس:\n<code>/ask چرا امروز طلا حرکت کرده؟</code>");
+    return;
+  }
+  const { data: claim, error: claimError } = await db.rpc(
+    "claim_telegram_group_ai_request",
+    { p_telegram_chat_id: chatId, p_telegram_user_id: userId },
+  );
+  if (claimError || !claim?.allowed) {
+    // One short reply for the asker's own cooldown; stay silent on
+    // group-wide caps so the bot itself cannot become the spam.
+    if (!claimError && claim?.reason === "user_cooldown") {
+      await reply(args.lang === "en" ? "🤖 One moment…" : "🤖 یک لحظه…");
+    }
+    return;
+  }
+  const enabled = normalizeEnabledMarkets(args.row.enabled_markets);
+  const response = INTERNAL_SECRET
+    ? await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-gmib-internal-secret": INTERNAL_SECRET,
+        },
+        body: JSON.stringify({
+          ai_request: {
+            task: "grounded_qa",
+            language: args.lang,
+            telegram_user_id: userId,
+            chat_db_id: args.row.id,
+            market: enabled[0] ?? null,
+            question: args.question.trim().slice(0, 500),
+          },
+        }),
+        signal: AbortSignal.timeout(45_000),
+      }).catch(() => null)
+    : null;
+  const result = response?.ok ? await response.json().catch(() => null) : null;
+  await reply(result?.text ?? (args.lang === "en"
+    ? "🤖 AI is temporarily unavailable; your quota was not used."
+    : "🤖 هوش مصنوعی موقتاً در دسترس نیست؛ سهمیه‌ات مصرف نشد."));
+}
+
 async function sendGroupPrivateRedirect(
   chatId: number,
   lang: "fa" | "en",
@@ -1592,7 +1660,14 @@ async function handleCommand(msg: any): Promise<void> {
     await sendGroupPrivateRedirect(chat.id, lang, payload);
     return;
   }
-  if (chat.type !== "channel" && ["/price", "/prices", "/news", "/calendar", "/events", "/ask", "/ai"].includes(command)) {
+  if (chat.type !== "channel" && ["/ask", "/ai"].includes(command)) {
+    await renderGroupAi({
+      msg, row, lang,
+      question: privateCommand.kind === "ask" ? privateCommand.question : undefined,
+    });
+    return;
+  }
+  if (chat.type !== "channel" && ["/price", "/prices", "/news", "/calendar", "/events"].includes(command)) {
     const payload = privateCommand.kind === "price" && privateCommand.asset
       ? `price_${privateCommand.asset.symbol}`
       : privateCommand.kind === "news" && privateCommand.market

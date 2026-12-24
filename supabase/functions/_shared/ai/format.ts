@@ -61,6 +61,7 @@ export function formatAiTelegramMessage(args: {
       ? `${fa ? "منبع" : "Source"}: ${sources.join(" · ")}`
       : "",
     `<i>${originNote} ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش." : "Information only, not buy/sell advice."}</i>`,
+    result.quota ? `🤖 ${result.quota.used}/${result.quota.total}` : "",
     fa ? "#اخبار_بازار #GMIB" : "#MarketNews #GMIB",
   ].filter(Boolean).join("\n\n").slice(0, 3900);
 }

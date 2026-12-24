@@ -41,7 +41,7 @@ function systemPrompt(input: AiTaskInput): string {
     "Never give buy/sell/hold advice, trading signals, entry/exit levels, leverage advice, or certain price predictions.",
     "Distinguish reported facts from possible implications; use cautious wording for implications.",
     "Do not include URLs or HTML. Source links are added by GMIB outside the model output.",
-    "Return ONLY valid JSON with keys: text, headline, source_ids, insufficient_evidence.",
+    "Return ONLY compact valid JSON, no markdown, with keys: text, headline, source_ids, insufficient_evidence. Keep headline under 12 words.",
     "source_ids must contain only supplied document ids that support the text.",
   ].join("\n");
 }
@@ -58,7 +58,7 @@ export function buildAiPrompt(input: AiTaskInput): AiPrompt {
       system: systemPrompt(input),
       user: `${market}Task: translate/summarize the single news document in 1-2 short sentences (max 55 words). ` +
         `headline should be a faithful short headline in the target language. Preserve names, numbers, and uncertainty exactly.\n\n${docs}${facts}`,
-      maxOutputTokens: 220,
+      maxOutputTokens: 320,
       temperature: 0.2,
     };
   }
@@ -67,16 +67,16 @@ export function buildAiPrompt(input: AiTaskInput): AiPrompt {
       system: systemPrompt(input),
       user: `${market}Task: explain why this news may matter to market participants in 2-3 short sentences (max 80 words). ` +
         `Explain the transmission channel cautiously; do not claim a price direction is certain.\n\n${docs}${facts}`,
-      maxOutputTokens: 280,
+      maxOutputTokens: 420,
       temperature: 0.25,
     };
   }
   return {
     system: systemPrompt(input),
     user: `${market}Question: ${clean(input.question, MAX_QUESTION_CHARS)}\n\n` +
-      `Task: answer only from the documents/facts below in max 110 words. ` +
+      `Task: answer only from the documents/facts below in max 85 words. ` +
       `If they do not answer the question, set insufficient_evidence=true and briefly say what is missing.\n\n${docs}${facts}`,
-    maxOutputTokens: 340,
+    maxOutputTokens: 560,
     temperature: 0.2,
   };
 }

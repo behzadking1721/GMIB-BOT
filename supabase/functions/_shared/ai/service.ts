@@ -41,7 +41,12 @@ export class AiService {
     const now = this.deps.now?.() ?? new Date();
     const inputHash = await aiInputHash(input, config.promptVersion);
     const cacheKey = aiCacheKey(inputHash);
-    const fallback = (reason: string, provider = config.provider, model = config.model): AiServiceResult => ({
+    const fallback = (
+      reason: string,
+      provider = config.provider,
+      model = config.model,
+      userUsed?: number,
+    ): AiServiceResult => ({
       output: extractiveFallback(input),
       origin: "fallback",
       provider,
@@ -50,12 +55,21 @@ export class AiService {
       cacheKey,
       usage: ZERO_USAGE,
       fallbackReason: reason,
+      ...(scope.telegramUserId && userUsed !== undefined
+        ? { quota: { used: userUsed, total: config.perUserDailyLimit } }
+        : {}),
     });
+    const currentUserUsed = async (): Promise<number | undefined> => {
+      if (!scope.telegramUserId || !this.deps.quota.userUsage) return undefined;
+      return await this.deps.quota.userUsage({
+        dayUtc: utcDayKey(now), scope,
+      }).catch(() => undefined);
+    };
 
-    if (!config.enabled) return fallback("ai_disabled");
-    if (!config.tasks[input.task]) return fallback("task_disabled");
+    if (!config.enabled) return fallback("ai_disabled", config.provider, config.model, await currentUserUsed());
+    if (!config.tasks[input.task]) return fallback("task_disabled", config.provider, config.model, await currentUserUsed());
     if (!input.documents.length && input.task !== "grounded_qa") {
-      return fallback("no_documents");
+      return fallback("no_documents", config.provider, config.model, await currentUserUsed());
     }
 
     const cached = await this.deps.cache.get(cacheKey).catch(() => null);
@@ -74,22 +88,28 @@ export class AiService {
         promptVersion: cached.promptVersion,
         cacheKey,
         usage: ZERO_USAGE,
+        ...(scope.telegramUserId
+          ? { quota: {
+              used: await currentUserUsed() ?? 0,
+              total: config.perUserDailyLimit,
+            } }
+          : {}),
       };
     }
 
     const provider = this.deps.registry.get(config.provider);
-    if (!provider) return fallback("provider_not_registered");
+    if (!provider) return fallback("provider_not_registered", config.provider, config.model, await currentUserUsed());
     if (!provider.capabilities.tasks.includes(input.task) ||
         !provider.capabilities.languages.includes(input.language)) {
-      return fallback("provider_capability_missing", provider.id);
+      return fallback("provider_capability_missing", provider.id, config.model, await currentUserUsed());
     }
     const model = provider.models.find((item) => item.id === config.model);
-    if (!model) return fallback("model_not_allowed", provider.id);
+    if (!model) return fallback("model_not_allowed", provider.id, config.model, await currentUserUsed());
     if (!provider.isConfigured()) {
-      return fallback("provider_not_configured", provider.id, model.id);
+      return fallback("provider_not_configured", provider.id, model.id, await currentUserUsed());
     }
     if (config.dailyUnitBudget <= 0) {
-      return fallback("daily_budget_zero", provider.id, model.id);
+      return fallback("daily_budget_zero", provider.id, model.id, await currentUserUsed());
     }
 
     const prompt = buildAiPrompt(input);
@@ -110,22 +130,45 @@ export class AiService {
       perUserDailyLimit: config.perUserDailyLimit,
     }).catch(() => ({ allowed: false, reason: "quota_store_unavailable" } as const));
     if (!claim.allowed || !claim.claimId) {
-      return fallback(claim.reason ?? "quota_exhausted", provider.id, model.id);
+      return fallback(claim.reason ?? "quota_exhausted", provider.id, model.id, claim.userUsed ?? await currentUserUsed());
     }
 
     try {
-      const generated = await provider.generate({
+      const generateOnce = (retry: boolean) => provider.generate({
         task: input.task,
         language: input.language,
         model: model.id,
         systemPrompt: prompt.system,
-        userPrompt: prompt.user,
-        maxOutputTokens: prompt.maxOutputTokens,
-        temperature: prompt.temperature,
+        userPrompt: retry
+          ? `${prompt.user}\n\nRETRY: previous output was invalid or truncated. Return ONLY one compact JSON object. Text max 60 words; headline max 8 words; no markdown or prose outside JSON.`
+          : prompt.user,
+        maxOutputTokens: prompt.maxOutputTokens + (retry ? 160 : 0),
+        temperature: retry ? 0 : prompt.temperature,
         scope,
         credentialRef: scope.credentialRef,
       });
-      const output = validateAiOutput(generated.text, input);
+      let generated = await generateOnce(false);
+      let output;
+      try {
+        output = validateAiOutput(generated.text, input);
+      } catch (validationError) {
+        // Live failure 2026-12-24: Persian QA hit the old 340-token cap
+        // and returned truncated JSON. One compact retry under the same
+        // per-user claim fixes transient format/truncation failures;
+        // fallback/cache still do not consume the user's question quota.
+        const retry = await generateOnce(true);
+        generated = {
+          ...retry,
+          usage: {
+            inputTokens: generated.usage.inputTokens + retry.usage.inputTokens,
+            outputTokens: generated.usage.outputTokens + retry.usage.outputTokens,
+            estimatedUnits: generated.usage.estimatedUnits + retry.usage.estimatedUnits,
+            unit: retry.usage.unit,
+          },
+        };
+        output = validateAiOutput(generated.text, input);
+        void validationError;
+      }
       await this.deps.cache.set({
         cacheKey,
         task: input.task,
@@ -150,6 +193,12 @@ export class AiService {
         promptVersion: config.promptVersion,
         cacheKey,
         usage: generated.usage,
+        ...(scope.telegramUserId
+          ? { quota: {
+              used: (claim.userUsed ?? 0) + 1,
+              total: config.perUserDailyLimit,
+            } }
+          : {}),
       };
     } catch (error) {
       const code = String((error as { code?: string })?.code ??
@@ -160,7 +209,7 @@ export class AiService {
         usage: estimated,
         errorCode: code,
       }).catch(() => undefined);
-      return fallback(code, provider.id, model.id);
+      return fallback(code, provider.id, model.id, claim.userUsed ?? await currentUserUsed());
     }
   }
 }

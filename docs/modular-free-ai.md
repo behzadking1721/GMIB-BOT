@@ -95,7 +95,12 @@ per Telegram user per UTC day; cache hits do not consume that limit.
 - `/ask <question>` and longer private free-text questions answer only from
   recent active **global default** GMIB sources. Personal dashboard sources
   are never exposed to ordinary private users.
-- Group `/ask` redirects to private chat to avoid clutter.
+- Group `/ask <question>` answers in the same group as a reply, using
+  that chat's selected sources (or defaults), with atomic anti-spam:
+  30s per user, 5/minute and 60/day per group. Channels are excluded.
+- QA footer is only `🤖 used/total` (e.g. `🤖 1/5`). Only successful
+  generations consume the per-user quota; cache hits and fallbacks show
+  the current count unchanged.
 - Prompts treat feed text as untrusted data, require supplied source IDs,
   forbid invented facts, and forbid buy/sell/signal/leverage advice.
   Validation rejects advice-like or certain-direction output.
