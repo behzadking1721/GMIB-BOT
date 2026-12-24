@@ -1,25 +1,27 @@
-# GMIB Cloudflare Scheduler (local draft)
+# GMIB Cloudflare Scheduler
 
-This Worker is a separate, private Cron Trigger runner for the Supabase Edge Function
-`worker-tick`. It does not contain credentials and has not been deployed.
+This Worker is the private Cron Trigger runner for the Supabase Edge Functions news-collector and worker-tick. It contains no credentials.
 
 ## Runtime
 
-- Cron: every minute (UTC; the Supabase Worker calculates each destination's timezone).
-- Endpoint: the existing GMIB `worker-tick` Edge Function.
-- Authentication: `x-gmib-internal-secret`, stored as a Cloudflare Worker secret.
-- The request body is `{}`; an empty scheduled tick is handled by the Edge Function.
-- The Edge Function's global tick lease prevents overlapping scheduled runs.
-- The secret is never printed in logs or included in this repository.
+- Cron: every minute (UTC).
+- Every five minutes: collect RSS/Atom news first, then run worker-tick.
+- Other minutes: run worker-tick only.
+- Authentication: x-gmib-internal-secret, stored as a Cloudflare Worker secret.
+- The same GMIB_INTERNAL_SECRET value must be configured in both Supabase Edge Functions.
+- The worker never logs the secret or response bodies.
+
+The collector keeps its dashboard authorization: a valid main_admin bearer token is still required for manual dashboard collection. For scheduled collection it accepts only the matching internal secret.
 
 ## Before deployment
 
-1. Confirm the Cloudflare account has room for one additional Cron Trigger.
-2. Confirm `GMIB_INTERNAL_SECRET` is configured in the Supabase Edge Function environment.
-3. Set the exact same secret with Wrangler for this Worker:
-   `wrangler secret put GMIB_INTERNAL_SECRET --config scheduler/wrangler.jsonc`
-4. Validate the Worker locally, then deploy only after an explicit production release decision:
-   `wrangler deploy --config scheduler/wrangler.jsonc`
-5. Verify Cron Trigger propagation and inspect Worker logs plus Supabase `system_logs`.
+1. Confirm GMIB_INTERNAL_SECRET exists in the Supabase Edge Function environment.
+2. Configure the exact same value with Wrangler:
+   wrangler secret put GMIB_INTERNAL_SECRET --config scheduler/wrangler.jsonc
+3. Validate locally:
+   wrangler deploy --dry-run --config scheduler/wrangler.jsonc
+4. Deploy only after validation:
+   wrangler deploy --config scheduler/wrangler.jsonc
+5. Verify Cron Trigger propagation and inspect Worker logs plus Supabase system_logs.
 
-Do not add the secret value to this file, a .env file committed to Git, or chat messages.
+Never put the secret value in this file, a committed .env file, or chat messages.

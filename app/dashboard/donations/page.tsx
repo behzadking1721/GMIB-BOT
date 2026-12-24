@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { supabase, useAuth } from "@/lib/auth";
+import { supabase, isReadOnlyPreview } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -26,6 +26,7 @@ export default function DonationsPage() {
   }, []);
 
   const save = async () => {
+    if (isReadOnlyPreview) return;
     const rows = [
       { key: "donation_text_fa", value: fa },
       { key: "donation_text_en", value: en },
@@ -47,13 +48,13 @@ export default function DonationsPage() {
         <Card className="bg-[#1a1033] border-purple-900/50">
           <CardHeader><CardTitle className="text-sm">Persian message</CardTitle></CardHeader>
           <CardContent>
-            <Textarea value={fa} onChange={(e) => setFa(e.target.value)} dir="rtl" rows={4} className="bg-[#241546] border-purple-800" />
+            <Textarea value={fa} disabled={isReadOnlyPreview} onChange={(e) => setFa(e.target.value)} dir="rtl" rows={4} className="bg-[#241546] border-purple-800" />
           </CardContent>
         </Card>
         <Card className="bg-[#1a1033] border-purple-900/50">
           <CardHeader><CardTitle className="text-sm">English message</CardTitle></CardHeader>
           <CardContent>
-            <Textarea value={en} onChange={(e) => setEn(e.target.value)} rows={4} className="bg-[#241546] border-purple-800" />
+            <Textarea value={en} disabled={isReadOnlyPreview} onChange={(e) => setEn(e.target.value)} rows={4} className="bg-[#241546] border-purple-800" />
           </CardContent>
         </Card>
       </div>
@@ -61,13 +62,14 @@ export default function DonationsPage() {
         <input
           type="checkbox"
           checked={starsEnabled}
+          disabled={isReadOnlyPreview}
           onChange={(e) => setStarsEnabled(e.target.checked)}
           className="w-4 h-4 accent-purple-600"
           id="stars"
         />
         <Label htmlFor="stars">Enable Telegram Stars support link</Label>
       </div>
-      <Button className="mt-6 bg-purple-600 hover:bg-purple-700" onClick={save}>Save</Button>
+      <Button className="mt-6 bg-purple-600 hover:bg-purple-700" onClick={save} disabled={isReadOnlyPreview}>Save</Button>
     </div>
   );
 }
