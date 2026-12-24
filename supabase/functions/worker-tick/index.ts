@@ -3,6 +3,11 @@ import { createClient } from "npm:@supabase/supabase-js@2.58.0";
 import { formatReport, Market, ReportData } from "./report-format.ts";
 import { getZonedParts, localDateTimeToUtc, nextLocalDay } from "./timezone.ts";
 import { resolveAllowedSourceIds } from "../_shared/source-selection.ts";
+import { canRequestManualReport, isMarket, normalizeEnabledMarkets } from "../_shared/chat-settings.ts";
+import {
+  FOREX_FACTORY_WEEKLY_JSON_URL, parseForexFactoryWeeklyJson, selectUpcomingEvents,
+  type EconomicEvent,
+} from "../_shared/economic-calendar.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -39,15 +44,30 @@ const authClient = AUTH_KEY
   ? createClient(SUPABASE_URL, AUTH_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
   : null;
 
-async function isMainAdminBearer(req: Request): Promise<boolean | null> {
+interface BearerUser { userId: string; isMainAdmin: boolean; }
+
+async function getBearerUser(req: Request): Promise<BearerUser | null> {
   const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token || !authClient) return null;
   const { data, error } = await authClient.auth.getUser(token);
   if (error || !data.user) return null;
   const { data: profile, error: profileError } = await db
     .from("profiles").select("role").eq("id", data.user.id).maybeSingle();
-  if (profileError) return false;
-  return profile?.role === "main_admin";
+  if (profileError) return null;
+  return { userId: data.user.id, isMainAdmin: profile?.role === "main_admin" };
+}
+
+async function isChatAdmin(userId: string, chatDbId: string): Promise<boolean> {
+  const { data, error } = await db.from("chat_admins")
+    .select("chat_id").eq("chat_id", chatDbId).eq("user_id", userId).maybeSingle();
+  return !error && !!data;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
 }
 
 function nowStr(lang: string): string {
@@ -298,9 +318,16 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
     return [];
   }
   const visibleNews = includeBreakingNews ? (data ?? []) : (data ?? []).filter((n: any) => n.is_breaking !== true);
+  const sourceIds = [...new Set(visibleNews.map((n: any) => n.source_id).filter(Boolean))];
+  const names = new Map<string, string>();
+  if (sourceIds.length) {
+    const { data: sourceRows } = await db.from("news_sources").select("id, name").in("id", sourceIds);
+    for (const row of sourceRows ?? []) names.set(row.id, row.name);
+  }
   return visibleNews.map((n: any) => ({
     title: n.title,
     url: n.url,
+    source_name: names.get(n.source_id),
     published_at: n.published_at,
     importance: n.importance,
   }));
@@ -317,6 +344,41 @@ async function sendTelegram(chatId: number, text: string): Promise<number | null
   });
   const j = await res.json().catch(() => null);
   return j?.result?.message_id ?? null;
+}
+
+/**
+ * Economic calendar (Forex Factory weekly export format).
+ * Disabled by default: Forex Factory has no developer API and its Notices
+ * prohibit redistributing calendar content without written consent. The
+ * operator enables it only with GMIB_FF_CALENDAR_ENABLED=true after
+ * obtaining consent/a lawful basis. Results are cached in
+ * economic_calendar_cache for 6 hours to respect the unofficial export's
+ * rate limits; failures simply omit the calendar section.
+ */
+async function loadEconomicEvents(): Promise<EconomicEvent[]> {
+  if (Deno.env.get("GMIB_FF_CALENDAR_ENABLED") !== "true") return [];
+  const cacheKey = "forex-factory-weekly";
+  const { data: cached } = await db.from("economic_calendar_cache")
+    .select("payload, fetched_at").eq("cache_key", cacheKey).maybeSingle();
+  const fresh = cached && Date.now() - new Date(cached.fetched_at).getTime() < 6 * 60 * 60 * 1000;
+  if (fresh) return selectUpcomingEvents(parseForexFactoryWeeklyJson(cached.payload), new Date());
+  try {
+    const res = await fetch(FOREX_FACTORY_WEEKLY_JSON_URL, {
+      headers: { "User-Agent": "GMIB/1.0 (economic calendar; operator-consented)" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error("calendar export HTTP " + res.status);
+    const payload = await res.json();
+    const events = parseForexFactoryWeeklyJson(payload);
+    await db.from("economic_calendar_cache").upsert({
+      cache_key: cacheKey, payload, fetched_at: new Date().toISOString(),
+    });
+    return selectUpcomingEvents(events, new Date());
+  } catch (e) {
+    await logWorker("warn", "economic calendar unavailable: " + String((e as any)?.message ?? e));
+    if (cached) return selectUpcomingEvents(parseForexFactoryWeeklyJson(cached.payload), new Date());
+    return [];
+  }
 }
 
 const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolean, allowedSourceIds?: string[]) => Promise<ReportData>> = {
@@ -338,10 +400,11 @@ async function logWorker(level: "info" | "warn" | "error", message: string) {
 
 async function processChat(
   chatId: string, telegramChatId: number, lang: "fa" | "en", types: Market[],
+  triggerKind: "scheduled" | "manual" = "scheduled",
 ): Promise<ProcessChatResult> {
   const result: ProcessChatResult = { sentCount: 0, failedCount: 0, messageIds: [], errors: [] };
   const { data: chatPrefs, error: prefsError } = await db.from("chats")
-    .select("breaking_news_enabled").eq("id", chatId).maybeSingle();
+    .select("breaking_news_enabled, timezone").eq("id", chatId).maybeSingle();
   if (prefsError) {
     result.failedCount += types.length;
     result.errors.push("Could not load chat preferences: " + prefsError.message);
@@ -368,6 +431,11 @@ async function processChat(
     if (reportIndex > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
       const data = await REPORTERS[type](lang, includeBreakingNews, allowedSourceIds);
+      data.timeZone = chatPrefs?.timezone || "Asia/Tehran";
+      if (type === "forex" || type === "economy") {
+        const events = await loadEconomicEvents();
+        if (events.length) data.economicEvents = events;
+      }
       const message = formatReport(type, data, lang);
       const messageId = await sendTelegram(telegramChatId, message);
       if (!messageId) throw new Error("Telegram did not confirm delivery (message_id missing)");
@@ -378,6 +446,7 @@ async function processChat(
       const { error: reportError } = await db.from("reports").insert({
         chat_id: chatId, report_type: type, language: lang, content: data as any,
         data_quality: data.dataQuality, telegram_message_id: messageId,
+        trigger_kind: triggerKind,
       });
       if (reportError) await logWorker("warn",
         "Telegram delivery succeeded but report history insert failed (" + type + ", chat " + chatId + "): " + reportError.message);
@@ -396,26 +465,104 @@ Deno.serve(async (req: Request) => {
   const expectedInternal = Deno.env.get("GMIB_INTERNAL_SECRET") ?? "";
   const suppliedInternal = req.headers.get("x-gmib-internal-secret") ?? "";
   const internalAuthorized = safeSecretEqual(suppliedInternal, expectedInternal);
-  if (!internalAuthorized) {
-    const admin = await isMainAdminBearer(req);
-    if (admin === null) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-    if (!admin) return new Response(JSON.stringify({ error: "forbidden" }), { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-  }
 
   try {
     let body: any = {};
     try { body = await req.json(); } catch { /* empty body means scheduled tick */ }
-    const manualChatDbId: string | null = body?.chat_db_id ?? null;
+    const manualChatDbId: string | null =
+      typeof body?.chat_db_id === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.chat_db_id)
+        ? body.chat_db_id
+        : null;
+
+    // Scheduled ticks are internal-only. A dashboard bearer token may only
+    // request a manual report for a chat its user administers (or any chat
+    // for the main admin); it can never trigger the scheduler.
+    let bearer: BearerUser | null = null;
+    if (!internalAuthorized) {
+      bearer = await getBearerUser(req);
+      if (!bearer) return jsonResponse({ error: "unauthorized" }, 401);
+      if (!manualChatDbId) return jsonResponse({ error: "forbidden" }, 403);
+    }
 
     if (manualChatDbId) {
       const { data: chat, error } = await db.from("chats").select("*").eq("id", manualChatDbId).maybeSingle();
       if (error) throw error;
-      if (!chat) return new Response(JSON.stringify({ error: "chat_not_found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-      const types = ((chat.enabled_markets as string[]) ?? []).filter((v): v is Market => Object.prototype.hasOwnProperty.call(REPORTERS, v));
-      const result = await processChat(chat.id, chat.chat_id, chat.language === "en" ? "en" : "fa", types);
-      return new Response(JSON.stringify({ ok: result.failedCount === 0, sent: result.sentCount, failed: result.failedCount, errors: result.errors }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      if (bearer) {
+        const member = bearer.isMainAdmin ? false : await isChatAdmin(bearer.userId, manualChatDbId);
+        if (!canRequestManualReport({ isMainAdmin: bearer.isMainAdmin, isChatAdmin: member })) {
+          // Same response whether or not the chat exists: no enumeration.
+          return jsonResponse({ error: "forbidden" }, 403);
+        }
+      }
+      if (!chat) return jsonResponse({ error: "chat_not_found" }, 404);
+      if (chat.is_active === false) {
+        return jsonResponse({ error: "chat_inactive", message: "This chat is inactive. Activate it in chat settings before sending a test report." }, 409);
+      }
+
+      const enabledMarkets = normalizeEnabledMarkets(chat.enabled_markets);
+      const requestedType: unknown = body?.report_type;
+      let types: Market[];
+      if (bearer) {
+        // Dashboard test reports are always exactly one enabled market.
+        if (!isMarket(requestedType)) {
+          return jsonResponse({ error: "invalid_report_type", message: "Choose one enabled market for the test report." }, 400);
+        }
+        if (!enabledMarkets.includes(requestedType)) {
+          return jsonResponse({ error: "market_not_enabled", message: "That market is not enabled for this chat." }, 400);
+        }
+        types = [requestedType];
+      } else if (requestedType !== undefined && requestedType !== null) {
+        if (!isMarket(requestedType) || !enabledMarkets.includes(requestedType)) {
+          return jsonResponse({ error: "invalid_report_type" }, 400);
+        }
+        types = [requestedType];
+      } else {
+        // Telegram /report (internal secret): every enabled market.
+        types = enabledMarkets;
+      }
+      if (types.length === 0) {
+        return jsonResponse({ error: "no_enabled_markets", message: "No markets are enabled for this chat." }, 400);
+      }
+
+      // Server-side rate limit, claimed atomically before sending so a
+      // failed or concurrent request still counts against the limit.
+      const { data: claim, error: claimError } = await db.rpc("claim_manual_report", {
+        p_chat_id: chat.id,
+        p_user_id: bearer?.userId ?? null,
+        p_report_type: types.length === 1 ? types[0] : "all",
       });
+      if (claimError) {
+        await logWorker("error", "manual report claim failed for chat " + chat.id + ": " + claimError.message);
+        return jsonResponse({ error: "manual_unavailable", message: "Manual reports are temporarily unavailable." }, 503);
+      }
+      if (!claim?.allowed) {
+        return jsonResponse({
+          error: "rate_limited",
+          reason: claim?.reason ?? "too-soon",
+          retry_after_seconds: claim?.retry_after_seconds ?? 300,
+          message: "Please wait before sending another test report to this chat.",
+        }, 429);
+      }
+
+      const result = await processChat(chat.id, chat.chat_id, chat.language === "en" ? "en" : "fa", types, "manual");
+      const { error: finishError } = await db.from("manual_report_requests").update({
+        status: result.sentCount > 0 ? "succeeded" : "failed",
+        telegram_message_id: result.messageIds[0] ?? null,
+        error: result.errors.length ? result.errors.join(" | ").slice(0, 2000) : null,
+        finished_at: new Date().toISOString(),
+      }).eq("id", claim.request_id);
+      if (finishError) {
+        await logWorker("warn", "manual report delivered/failed but request finish update failed: " + finishError.message);
+      }
+      return jsonResponse({
+        ok: result.failedCount === 0,
+        sent: result.sentCount,
+        failed: result.failedCount,
+        errors: result.errors,
+        manual: true,
+        report_types: types,
+      }, result.sentCount > 0 ? 200 : 502);
     }
 
     const tickOwnerToken = crypto.randomUUID();
@@ -452,6 +599,7 @@ Deno.serve(async (req: Request) => {
       for (const schedule of dueSchedules ?? []) {
         const chat = schedule.chats;
         if (!chat) { await logWorker("error", "schedule " + schedule.id + " has no associated chat"); continue; }
+        if (chat.is_active === false) continue;
         const reportType = schedule.report_type as Market;
         if (!Object.prototype.hasOwnProperty.call(REPORTERS, reportType) || !((chat.enabled_markets as string[] ?? []).includes(reportType))) continue;
 

@@ -44,6 +44,14 @@ export default function LoginPage() {
           <CardTitle className="text-2xl font-bold">GMIB</CardTitle>
           <CardDescription className="text-purple-200">
             Global Market Intelligence Bot — Admin Dashboard
+            <span className="mt-1 block text-purple-300" dir="rtl" lang="fa">
+              ربات هوشمند بازارهای جهانی — پنل مدیریت
+            </span>
+            <span className="mt-3 flex items-center justify-center gap-1.5" aria-hidden="true">
+              {["#fb923c", "#38bdf8", "#4ade80", "#2dd4bf", "#c084fc", "#facc15"].map((hex) => (
+                <span key={hex} className="h-2 w-2 rounded-[3px]" style={{ backgroundColor: hex }} />
+              ))}
+            </span>
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -62,26 +70,26 @@ export default function LoginPage() {
             <TabsContent value="signin" className="space-y-4 mt-4">
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
-                <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
+                <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="password">Password</Label>
-                <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignIn()} className="bg-white/10 border-purple-700/50" />
+                <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignIn()} className="bg-white/10 border-purple-700/50" />
               </div>
-              <Button onClick={doSignIn} disabled={busy} className="w-full bg-purple-600 hover:bg-purple-700">
+              <Button onClick={doSignIn} disabled={busy} className="w-full min-h-11 bg-purple-600 hover:bg-purple-500 text-white font-semibold">
                 {busy ? "Signing in..." : "Sign in"}
               </Button>
             </TabsContent>
             {!isDemoMode && <TabsContent value="signup" className="space-y-4 mt-4">
               <div className="space-y-2">
                 <Label htmlFor="semail">Email</Label>
-                <Input id="semail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
+                <Input id="semail" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="spassword">Password (min 6 chars)</Label>
-                <Input id="spassword" type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignUp()} className="bg-white/10 border-purple-700/50" />
+                <Input id="spassword" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignUp()} className="bg-white/10 border-purple-700/50" />
               </div>
-              <Button onClick={doSignUp} disabled={busy} className="w-full bg-purple-600 hover:bg-purple-700">
+              <Button onClick={doSignUp} disabled={busy} className="w-full min-h-11 bg-purple-600 hover:bg-purple-500 text-white font-semibold">
                 {busy ? "Creating account..." : "Create account"}
               </Button>
               <p className="text-xs text-purple-300 text-center">
@@ -89,7 +97,7 @@ export default function LoginPage() {
               </p>
             </TabsContent>}
           </Tabs>
-          {error && <p className="mt-4 text-sm text-red-300 text-center">{error}</p>}
+          {error && <p role="alert" className="mt-4 rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-sm text-red-200 text-center">{error}</p>}
         </CardContent>
       </Card>
     </div>

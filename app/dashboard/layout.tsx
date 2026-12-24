@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
 import { resetDemoDatabase } from "@/lib/demo-supabase";
@@ -27,6 +27,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { session, loading, role, signOut } = useAuth();
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!loading && !session) router.replace("/login");
@@ -34,14 +35,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   if (loading || !session) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0f0a1f] text-purple-200">
-        Loading...
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-purple-200" role="status" aria-live="polite">
+        <div className="h-9 w-9 animate-spin rounded-full border-2 border-purple-700 border-t-purple-200" aria-hidden="true" />
+        <p className="text-sm">Loading your dashboard…</p>
+        <p className="text-xs text-purple-400" dir="rtl" lang="fa">در حال بارگذاری داشبورد…</p>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#0f0a1f] text-purple-50 flex">
+    <div className="min-h-screen text-purple-50 flex">
       <aside className="hidden md:flex flex-col w-64 shrink-0 border-r border-purple-900/50 bg-[#150d2b]">
         <div className="flex items-center gap-2 px-6 py-5 border-b border-purple-900/50">
           <div className="w-9 h-9 rounded-lg bg-purple-600 flex items-center justify-center">
@@ -53,16 +56,26 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </div>
         <nav className="flex-1 px-3 py-4 space-y-1">
-          {NAV.map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-purple-200 hover:bg-purple-800/40 hover:text-white transition-colors"
-            >
-              <n.icon className="w-4 h-4" />
-              {n.label}
-            </Link>
-          ))}
+          {NAV.map((n) => {
+            const active = n.href === "/dashboard"
+              ? pathname === "/dashboard"
+              : pathname?.startsWith(n.href);
+            return (
+              <Link
+                key={n.href}
+                href={n.href}
+                aria-current={active ? "page" : undefined}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+                  active
+                    ? "bg-purple-600/35 text-white font-semibold shadow-inner"
+                    : "text-purple-200 hover:bg-purple-800/40 hover:text-white"
+                }`}
+              >
+                <n.icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {n.label}
+              </Link>
+            );
+          })}
         </nav>
         <div className="px-3 py-4 border-t border-purple-900/50">
           <div className="text-xs text-purple-400 mb-2 truncate">{session.user?.email}</div>
@@ -89,11 +102,24 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       <div className="flex-1 min-w-0">
         <header className="md:hidden flex items-center gap-2 px-4 py-3 border-b border-purple-900/50 bg-[#150d2b] overflow-x-auto">
-          {NAV.map((n) => (
-            <Link key={n.href} href={n.href} className="p-2 rounded-lg hover:bg-purple-800/40 shrink-0" aria-label={n.label}>
-              <n.icon className="w-4 h-4" />
-            </Link>
-          ))}
+          {NAV.map((n) => {
+            const active = n.href === "/dashboard"
+              ? pathname === "/dashboard"
+              : pathname?.startsWith(n.href);
+            return (
+              <Link
+                key={n.href}
+                href={n.href}
+                aria-current={active ? "page" : undefined}
+                className={`flex shrink-0 flex-col items-center gap-1 rounded-lg px-2.5 py-2 text-[10px] leading-none ${
+                  active ? "bg-purple-600/35 text-white font-semibold" : "text-purple-200 hover:bg-purple-800/40"
+                }`}
+              >
+                <n.icon className="w-4 h-4" aria-hidden="true" />
+                {n.label.split(" ")[0]}
+              </Link>
+            );
+          })}
         </header>
 
         {isReadOnlyPreview && (

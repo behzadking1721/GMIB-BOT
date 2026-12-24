@@ -4,6 +4,7 @@ import { supabase, useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { MARKET_IDENTITY, type Market } from "@/lib/market-theme";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -236,7 +237,11 @@ export default function SourcesPage() {
       <div key={source.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
         <Badge className={`border ${STATUS_COLORS[source.status] ?? ""}`}>{source.status}</Badge>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium truncate">{source.name}</div>
+          <div className="text-sm font-medium truncate" dir="auto">
+            {MARKET_IDENTITY[source.category as Market]
+              ? <span aria-hidden="true">{MARKET_IDENTITY[source.category as Market].square} </span> : null}
+            {source.name}
+          </div>
           <div className="text-xs text-purple-400 truncate">
             {source.category} · {source.language ?? "en"} · {source.kind} · reliability {source.reliability}/5
             {h ? ` · last check ${h.ok ? "ok" : "failed"} ${new Date(h.checked_at).toLocaleString()}` : ""}
