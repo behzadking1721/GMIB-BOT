@@ -18,6 +18,15 @@ import {
   privateMenuKeyboard, privateMenuText as privateUserMenuText, PRIVATE_MARKET_LABELS,
   type PrivateMarket, type PrivatePreferences, type PrivateView,
 } from "../_shared/private-chat.ts";
+import {
+  buildDonationInvoice, donationCustomAmountKeyboard, donationCustomAmountText,
+  donationPaySupportKeyboard, donationPaySupportText, donationPreCheckoutError,
+  donationSupportAvailable, donationSupportKeyboard, donationSupportText,
+  donationTermsText, donationThanksText, DONATION_CUSTOM_AMOUNT_TTL_MS,
+  DONATION_SETTING_KEYS, isValidDonationAmount, normalizeDonationConfig,
+  parseCustomDonationAmount, parseDonationCallback,
+  type DonationConfig, type DonationPaymentSummary,
+} from "../_shared/donations.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -60,7 +69,7 @@ const marketNames: Record<string, { fa: string; en: string }> = MARKET_LABELS;
 const messages = {
   fa: {
     start: "سلام! من GMIB هستم، ربات اطلاعات بازار.\n\nمن را به گروه یا کانال خود اضافه کنید و از دستور /settings برای پیکربندی استفاده کنید.",
-    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/timezone — منطقه زمانی گزارش‌ها\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد\nدر چت خصوصی: /price BTC، /news crypto، /calendar",
+    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/timezone — منطقه زمانی گزارش‌ها\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد\nدر چت خصوصی: /price BTC، /news crypto، /calendar، /support، /paysupport، /terms",
     settings: (c: string) => `تنظیمات «${c}»`,
     report: "در حال تهیه گزارش...",
     language: "زبان تنظیم شد.",
@@ -86,7 +95,7 @@ const messages = {
   },
   en: {
     start: "Hello! I am GMIB, the market intelligence bot.\n\nAdd me to your group or channel and use /settings to configure.",
-    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/timezone — report timezone\n/markets — view and select markets\n/claim CODE — connect this group to your dashboard account\nIn private chat: /price BTC, /news crypto, /calendar",
+    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/timezone — report timezone\n/markets — view and select markets\n/claim CODE — connect this group to your dashboard account\nIn private chat: /price BTC, /news crypto, /calendar, /support, /paysupport, /terms",
     settings: (c: string) => `Settings for "${c}"`,
     report: "Preparing report...",
     language: "Language updated.",
@@ -487,20 +496,76 @@ async function handleChannelClaim(msg: any, code: string, target: string): Promi
 
 const privateResponseCache = new Map<string, { expiresAt: number; value: any }>();
 
-async function loadPrivatePreferences(msg: any): Promise<PrivatePreferences> {
+interface PrivateState {
+  prefs: PrivatePreferences;
+  pendingDonationRequestedAt: string | null;
+}
+
+async function loadPrivateState(msg: any): Promise<PrivateState> {
   const userId = msg?.from?.id;
-  if (!userId) return normalizePrivatePreferences(null, msg?.from?.language_code);
+  if (!userId) {
+    return {
+      prefs: normalizePrivatePreferences(null, msg?.from?.language_code),
+      pendingDonationRequestedAt: null,
+    };
+  }
   const { data, error } = await db.from("telegram_user_preferences")
-    .select("language,timezone,favorite_market")
+    .select("language,timezone,favorite_market,pending_donation_requested_at")
     .eq("telegram_user_id", userId)
     .maybeSingle();
   if (error) {
     // Activation order applies the migration before this webhook. If the
     // table is temporarily unavailable, defaults keep the menu usable;
     // data requests still fail closed at the rate-limit RPC.
-    return normalizePrivatePreferences(null, msg?.from?.language_code);
+    return {
+      prefs: normalizePrivatePreferences(null, msg?.from?.language_code),
+      pendingDonationRequestedAt: null,
+    };
   }
-  return normalizePrivatePreferences(data, msg?.from?.language_code);
+  return {
+    prefs: normalizePrivatePreferences(data, msg?.from?.language_code),
+    pendingDonationRequestedAt: data?.pending_donation_requested_at ?? null,
+  };
+}
+
+async function loadPrivatePreferences(msg: any): Promise<PrivatePreferences> {
+  return (await loadPrivateState(msg)).prefs;
+}
+
+async function setPendingDonationAmount(
+  userId: number,
+  prefs: PrivatePreferences,
+  pending: boolean,
+): Promise<boolean> {
+  const { error } = await db.from("telegram_user_preferences").upsert({
+    telegram_user_id: userId,
+    language: prefs.language,
+    timezone: prefs.timezone,
+    favorite_market: prefs.favoriteMarket,
+    pending_donation_requested_at: pending ? new Date().toISOString() : null,
+  }, { onConflict: "telegram_user_id" });
+  return !error;
+}
+
+let donationConfigCache: { expiresAt: number; value: DonationConfig } | null = null;
+
+async function loadDonationConfig(forceRefresh = false): Promise<DonationConfig> {
+  if (!forceRefresh && donationConfigCache && donationConfigCache.expiresAt > Date.now()) {
+    return donationConfigCache.value;
+  }
+  const env = {
+    GMIB_DONATION_STARS_ENABLED: Deno.env.get("GMIB_DONATION_STARS_ENABLED"),
+    GMIB_DONATION_SUGGESTED_STARS: Deno.env.get("GMIB_DONATION_SUGGESTED_STARS"),
+    GMIB_DONATION_EXTERNAL_URL: Deno.env.get("GMIB_DONATION_EXTERNAL_URL"),
+  };
+  const { data, error } = await db.from("app_settings")
+    .select("key,value")
+    .in("key", [...DONATION_SETTING_KEYS]);
+  // On a settings read failure, env/default config applies and Stars stay
+  // off unless the deployment explicitly enabled the env fallback.
+  const value = normalizeDonationConfig(error ? [] : data ?? [], env);
+  donationConfigCache = { expiresAt: Date.now() + 30_000, value };
+  return value;
 }
 
 async function savePrivatePreferences(
@@ -543,14 +608,19 @@ async function renderPrivateMenu(
   messageId?: number,
   notice?: string,
 ): Promise<void> {
-  const links = await botLinks(prefs.language);
+  const [links, donationConfig] = await Promise.all([
+    botLinks(prefs.language),
+    loadDonationConfig(),
+  ]);
   const setup = prefs.language === "en"
     ? "\n\nChannel setup: /setup @yourchannel\nConnect a channel to the dashboard: /claimchannel CODE @yourchannel"
     : "\n\nراه‌اندازی کانال: /setup @yourchannel\nاتصال کانال به داشبورد: /claimchannel CODE @yourchannel";
   await sendPrivateMessage(
     chatId,
     `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${privateUserMenuText(prefs.language, prefs.favoriteMarket)}${setup}`,
-    privateMenuKeyboard(prefs.language, links, DASHBOARD_URL),
+    privateMenuKeyboard(prefs.language, links, DASHBOARD_URL, {
+      supportAvailable: donationSupportAvailable(donationConfig),
+    }),
     messageId,
   );
 }
@@ -757,12 +827,356 @@ async function renderPrivateMarketChoice(
   );
 }
 
+
+async function renderDonationSupport(
+  chatId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+  notice?: string,
+): Promise<void> {
+  const config = await loadDonationConfig();
+  await sendPrivateMessage(
+    chatId,
+    donationSupportText(config, prefs.language, notice),
+    donationSupportKeyboard(config, prefs.language),
+    messageId,
+  );
+}
+
+async function renderDonationTerms(
+  chatId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+): Promise<void> {
+  const config = await loadDonationConfig();
+  await sendPrivateMessage(
+    chatId,
+    donationTermsText(prefs.language),
+    donationSupportKeyboard(config, prefs.language),
+    messageId,
+  );
+}
+
+async function loadOwnDonationPayments(userId: number): Promise<DonationPaymentSummary[]> {
+  const { data, error } = await db.from("donation_payments")
+    .select("id,amount_stars,status,paid_at,created_at,refund_requested_at,refunded_at")
+    .eq("telegram_user_id", userId)
+    .in("status", ["paid", "refund_requested", "refund_processing", "refunded"])
+    .order("created_at", { ascending: false })
+    .limit(5);
+  return error ? [] : (data ?? []) as DonationPaymentSummary[];
+}
+
+async function renderDonationPaySupport(
+  chatId: number,
+  userId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+  notice?: string,
+): Promise<void> {
+  const payments = await loadOwnDonationPayments(userId);
+  await sendPrivateMessage(
+    chatId,
+    donationPaySupportText({
+      lang: prefs.language,
+      timezone: prefs.timezone,
+      payments,
+      notice,
+    }),
+    donationPaySupportKeyboard(prefs.language, payments),
+    messageId,
+  );
+}
+
+async function createDonationInvoice(args: {
+  chatId: number;
+  userId: number;
+  prefs: PrivatePreferences;
+  amount: number;
+  messageId?: number;
+}): Promise<void> {
+  const { chatId, userId, prefs, amount, messageId } = args;
+  const fa = prefs.language === "fa";
+  const config = await loadDonationConfig(true);
+  if (!config.starsEnabled || !isValidDonationAmount(amount)) {
+    await renderDonationSupport(chatId, prefs, messageId,
+      fa ? "حمایت با Stars فعلاً فعال نیست." : "Stars support is not enabled right now.");
+    return;
+  }
+
+  const { data: intent, error: intentError } = await db.rpc("create_donation_intent", {
+    p_telegram_user_id: userId,
+    p_private_chat_id: chatId,
+    p_amount_stars: amount,
+    p_language: prefs.language,
+  });
+  if (intentError || !intent?.allowed || !intent?.id) {
+    await renderDonationSupport(chatId, prefs, messageId,
+      intent?.reason === "rate_limited"
+        ? (fa
+            ? "درخواست صورت‌حساب زیاد شده؛ کمی بعد دوباره تلاش کن."
+            : "Too many invoice requests; please try again shortly.")
+        : (fa
+            ? "ساخت صورت‌حساب موقتاً ممکن نیست؛ کمی بعد دوباره تلاش کن."
+            : "Invoices are temporarily unavailable; please try again shortly."));
+    return;
+  }
+
+  const invoice = buildDonationInvoice({
+    chatId,
+    paymentId: intent.id,
+    amount,
+    lang: prefs.language,
+  });
+  const sent = await tg("sendInvoice", invoice);
+  if (!sent?.ok) {
+    await db.from("donation_payments").update({
+      status: "failed",
+      last_error: String(sent?.description ?? "sendInvoice failed").slice(0, 1000),
+    }).eq("id", intent.id);
+    await renderDonationSupport(chatId, prefs, messageId,
+      fa
+        ? "ارسال صورت‌حساب ناموفق بود؛ مبلغی پرداخت نشده است. دوباره تلاش کن."
+        : "The invoice could not be sent; nothing was paid. Please try again.");
+    return;
+  }
+
+  const { error: updateError } = await db.from("donation_payments").update({
+    status: "invoice_sent",
+    telegram_invoice_message_id: sent.result?.message_id ?? null,
+    invoice_sent_at: new Date().toISOString(),
+  }).eq("id", intent.id).eq("status", "created");
+  if (updateError) {
+    // The intent row already exists and pre-checkout accepts status
+    // 'created', so a failed bookkeeping update must not block payment.
+    await db.from("system_logs").insert({
+      scope: "donations",
+      level: "warn",
+      message: `Donation invoice sent but status update failed for payment ${intent.id}`,
+    });
+  }
+}
+
+async function handleDonationCallback(q: any): Promise<boolean> {
+  const parsed = parseDonationCallback(q.data);
+  if (!parsed) return false;
+  const callbackChat = q.message?.chat;
+  const messageId = q.message?.message_id;
+  const userId = q.from?.id;
+  if (!callbackChat || !userId) return true;
+  if (callbackChat.type !== "private") {
+    const username = await getBotUsername();
+    await tg("answerCallbackQuery", {
+      callback_query_id: q.id,
+      text: username
+        ? `حمایت فقط در چت خصوصی انجام می‌شود: t.me/${username}?start=support`
+        : "حمایت فقط در چت خصوصی GMIB انجام می‌شود.",
+      show_alert: true,
+    });
+    return true;
+  }
+
+  const prefs = await loadPrivatePreferences({ from: q.from });
+  await tg("answerCallbackQuery", { callback_query_id: q.id });
+  const fa = prefs.language === "fa";
+
+  switch (parsed.action) {
+    case "menu":
+    case "back":
+      await setPendingDonationAmount(userId, prefs, false);
+      await renderDonationSupport(callbackChat.id, prefs, messageId);
+      return true;
+    case "custom": {
+      const config = await loadDonationConfig();
+      if (!config.starsEnabled) {
+        await renderDonationSupport(callbackChat.id, prefs, messageId);
+        return true;
+      }
+      await setPendingDonationAmount(userId, prefs, true);
+      await sendPrivateMessage(
+        callbackChat.id,
+        donationCustomAmountText(prefs.language),
+        donationCustomAmountKeyboard(prefs.language),
+        messageId,
+      );
+      return true;
+    }
+    case "cancel":
+      await setPendingDonationAmount(userId, prefs, false);
+      await renderDonationSupport(callbackChat.id, prefs, messageId,
+        fa ? "مبلغ دلخواه لغو شد." : "Custom amount cancelled.");
+      return true;
+    case "terms":
+      await renderDonationTerms(callbackChat.id, prefs, messageId);
+      return true;
+    case "paysupport":
+      await renderDonationPaySupport(callbackChat.id, userId, prefs, messageId);
+      return true;
+    case "amount": {
+      const config = await loadDonationConfig();
+      if (!config.suggestedAmounts.includes(parsed.amount)) {
+        await renderDonationSupport(callbackChat.id, prefs, messageId,
+          fa ? "این مبلغ دیگر در پیشنهادها نیست؛ یک مبلغ تازه انتخاب کن." : "That amount is no longer suggested; choose a fresh amount.");
+        return true;
+      }
+      await setPendingDonationAmount(userId, prefs, false);
+      await createDonationInvoice({
+        chatId: callbackChat.id, userId, prefs, amount: parsed.amount, messageId,
+      });
+      return true;
+    }
+    case "refund": {
+      const { data, error } = await db.rpc("request_donation_refund", {
+        p_payment_id: parsed.paymentId,
+        p_telegram_user_id: userId,
+      });
+      const notice = error
+        ? (fa ? "ثبت درخواست بازپرداخت موقتاً ممکن نیست." : "The refund request could not be recorded right now.")
+        : data?.outcome === "requested" || data?.outcome === "already_requested"
+          ? (fa
+              ? "درخواست بررسی بازپرداخت ثبت شد. نتیجه همین‌جا در /paysupport دیده می‌شود."
+              : "Your refund review request was recorded. Check /paysupport for its status.")
+          : data?.outcome === "already_refunded"
+            ? (fa ? "این پرداخت قبلاً بازپرداخت شده است." : "This payment was already refunded.")
+            : data?.outcome === "too_old"
+              ? (fa ? "مهلت ۳۰ روزه درخواست بازپرداخت این پرداخت گذشته است." : "The 30-day refund-request window for this payment has passed.")
+              : (fa ? "این پرداخت قابل بازپرداخت نیست." : "This payment is not refundable.");
+      await renderDonationPaySupport(callbackChat.id, userId, prefs, messageId, notice);
+      return true;
+    }
+  }
+}
+
+async function handlePreCheckoutQuery(query: any): Promise<void> {
+  const userId = query?.from?.id;
+  const [prefs, config] = await Promise.all([
+    loadPrivatePreferences({ from: query?.from }),
+    loadDonationConfig(true),
+  ]);
+  let approved = false;
+  let reason = "invalid_query";
+  if (userId && query?.id) {
+    const { data, error } = await db.rpc("approve_donation_pre_checkout", {
+      p_invoice_payload: query.invoice_payload ?? "",
+      p_telegram_user_id: userId,
+      p_amount_stars: query.total_amount ?? null,
+      p_currency: query.currency ?? "",
+      p_pre_checkout_query_id: query.id,
+      p_stars_enabled: config.starsEnabled,
+    });
+    if (!error && data?.approved) {
+      approved = true;
+    } else {
+      reason = String(data?.reason ?? "database_unavailable");
+      if (error) {
+        await db.from("system_logs").insert({
+          scope: "donations",
+          level: "error",
+          message: `Donation pre-checkout rejected because ledger check failed: ${error.message}`,
+        });
+      }
+    }
+  }
+  // Telegram cancels the transaction if this answer takes over 10 seconds,
+  // so this handler intentionally does no other work before answering.
+  await tg("answerPreCheckoutQuery", approved
+    ? { pre_checkout_query_id: query.id, ok: true }
+    : {
+        pre_checkout_query_id: query.id,
+        ok: false,
+        error_message: donationPreCheckoutError(prefs.language, reason),
+      });
+}
+
+async function handleSuccessfulDonationPayment(msg: any): Promise<boolean> {
+  const payment = msg?.successful_payment;
+  if (!payment) return false;
+  const chatId = msg.chat?.id;
+  const userId = msg.from?.id;
+  if (!chatId || !userId || msg.chat?.type !== "private") {
+    await db.from("system_logs").insert({
+      scope: "donations",
+      level: "error",
+      message: "Successful payment received outside private chat; not recorded as a GMIB donation",
+    });
+    return true;
+  }
+  const prefs = await loadPrivatePreferences(msg);
+  const { data, error } = await db.rpc("record_donation_success", {
+    p_invoice_payload: payment.invoice_payload ?? "",
+    p_telegram_user_id: userId,
+    p_private_chat_id: chatId,
+    p_amount_stars: payment.total_amount ?? null,
+    p_currency: payment.currency ?? "",
+    p_telegram_payment_charge_id: payment.telegram_payment_charge_id ?? "",
+    p_provider_payment_charge_id: payment.provider_payment_charge_id ?? null,
+    p_language: prefs.language,
+  });
+
+  if (!error && data?.outcome === "recorded") {
+    const lang = data.language === "en" ? "en" : "fa";
+    await sendPrivateMessage(
+      chatId,
+      donationThanksText(Number(data.amount_stars ?? payment.total_amount), lang),
+      [[
+        { text: lang === "fa" ? "⭐ حمایت" : "⭐ Support", callback_data: "dn:menu" },
+        { text: lang === "fa" ? "⬅️ منوی اصلی" : "⬅️ Main menu", callback_data: "pv:menu" },
+      ]],
+    );
+    return true;
+  }
+  if (!error && data?.outcome === "duplicate") {
+    // Telegram may redeliver updates. The ledger already has this charge;
+    // do not send a second thank-you or create another record.
+    return true;
+  }
+
+  await db.from("system_logs").insert({
+    scope: "donations",
+    level: "error",
+    message: `Successful payment could not be reconciled: ${error?.message ?? data?.reason ?? "conflict"}`,
+  });
+  await renderDonationPaySupport(chatId, userId, prefs, undefined,
+    prefs.language === "fa"
+      ? "پرداختت از تلگرام رسیده ولی ثبتش نیاز به بررسی دارد؛ همین‌جا درخواست پشتیبانی را پیگیری کن."
+      : "Telegram delivered your payment but recording it needs review; follow up here in payment support.");
+  return true;
+}
+
 async function handlePrivateUserCommand(msg: any): Promise<void> {
   const chatId = msg.chat.id;
   const userId = msg.from?.id;
   if (!userId) return;
-  let prefs = await loadPrivatePreferences(msg);
-  const command = parsePrivateCommand(msg.text ?? "");
+  const state = await loadPrivateState(msg);
+  let prefs = state.prefs;
+  const text = String(msg.text ?? "");
+  const command = parsePrivateCommand(text);
+
+  if (state.pendingDonationRequestedAt) {
+    const requestedAt = new Date(state.pendingDonationRequestedAt).getTime();
+    const pendingFresh = Number.isFinite(requestedAt) &&
+      Date.now() - requestedAt <= DONATION_CUSTOM_AMOUNT_TTL_MS;
+    if (!pendingFresh) {
+      await setPendingDonationAmount(userId, prefs, false);
+    } else if (!text.trim().startsWith("/")) {
+      const amount = parseCustomDonationAmount(text);
+      if (amount === null) {
+        await sendPrivateMessage(
+          chatId,
+          `${prefs.language === "fa"
+            ? "مبلغ معتبر نیست. فقط یک عدد صحیح بین ۱ تا ۱۰٬۰۰۰ استارز بفرست."
+            : "That amount is not valid. Send one whole number from 1 to 10,000 Stars."}\n\n${donationCustomAmountText(prefs.language)}`,
+          donationCustomAmountKeyboard(prefs.language),
+        );
+        return;
+      }
+      await setPendingDonationAmount(userId, prefs, false);
+      await createDonationInvoice({ chatId, userId, prefs, amount });
+      return;
+    } else if (command.kind !== "support") {
+      await setPendingDonationAmount(userId, prefs, false);
+    }
+  }
 
   if (command.kind === "menu" && command.payload) {
     const payload = command.payload;
@@ -790,6 +1204,17 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         await renderPrivateData({ chatId, userId, prefs, view: "market", market });
         return;
       }
+    } else if (payload === "support" || payload.startsWith("donate_")) {
+      // Forwarded single-chat invoices deep-link here. Never recreate an
+      // invoice automatically; the user chooses an amount again privately.
+      await renderDonationSupport(chatId, prefs);
+      return;
+    } else if (payload === "paysupport") {
+      await renderDonationPaySupport(chatId, userId, prefs);
+      return;
+    } else if (payload === "terms") {
+      await renderDonationTerms(chatId, prefs);
+      return;
     }
   }
 
@@ -873,6 +1298,20 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         );
       }
       return;
+    case "support":
+      await renderDonationSupport(chatId, prefs);
+      return;
+    case "paysupport":
+      await renderDonationPaySupport(chatId, userId, prefs);
+      return;
+    case "terms":
+      await renderDonationTerms(chatId, prefs);
+      return;
+    case "cancel":
+      await setPendingDonationAmount(userId, prefs, false);
+      await renderPrivateMenu(chatId, prefs, undefined,
+        prefs.language === "fa" ? "لغو شد." : "Cancelled.");
+      return;
     case "add":
     case "share":
       await renderPrivateMenu(chatId, prefs);
@@ -886,6 +1325,7 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
 }
 
 async function handlePrivateCallback(q: any): Promise<boolean> {
+  if (await handleDonationCallback(q)) return true;
   const parsed = parsePrivateCallback(q.data);
   if (!parsed) return false;
   const callbackChat = q.message?.chat;
@@ -1055,6 +1495,12 @@ async function handleCommand(msg: any): Promise<void> {
     return;
   }
   const privateCommand = parsePrivateCommand(text);
+  if (chat.type !== "channel" && ["/support", "/donate", "/paysupport", "/terms"].includes(command)) {
+    const payload = command === "/paysupport" ? "paysupport"
+      : command === "/terms" ? "terms" : "support";
+    await sendGroupPrivateRedirect(chat.id, lang, payload);
+    return;
+  }
   if (chat.type !== "channel" && ["/price", "/prices", "/news", "/calendar", "/events"].includes(command)) {
     const payload = privateCommand.kind === "price" && privateCommand.asset
       ? `price_${privateCommand.asset.symbol}`
@@ -1617,6 +2063,10 @@ Deno.serve(async (req: Request) => {
   if (!safeEqual(provided, expected)) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   try {
     const update = await req.json();
+    if (update.pre_checkout_query) {
+      await handlePreCheckoutQuery(update.pre_checkout_query);
+      return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+    }
     if (update.callback_query) {
       if (!(await handlePrivateCallback(update.callback_query)) &&
           !(await handleOnboardingCallback(update.callback_query))) {
@@ -1625,7 +2075,11 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
     }
     const message = update.message ?? update.channel_post;
-    if (message) await handleCommand(message);
+    if (message?.successful_payment) {
+      await handleSuccessfulDonationPayment(message);
+    } else if (message) {
+      await handleCommand(message);
+    }
     if (update.my_chat_member) {
       const u = update.my_chat_member, status = u.new_chat_member?.status;
       if (u.chat && status) {

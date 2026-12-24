@@ -32,6 +32,9 @@ import {
   ONBOARDING_TIMEOUT_MS, settingsFromChoices, shouldAutoEnableOnTimeout,
   type CommodityAsset,
 } from "../_shared/onboarding.ts";
+import {
+  donationRefundDoneText, isAlreadyRefundedTelegramError, isDonationPaymentId,
+} from "../_shared/donations.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1334,6 +1337,101 @@ async function privatePreview(body: any): Promise<Response> {
   });
 }
 
+
+/**
+ * Main-admin Stars refund. The browser never sees the bot token or charge id:
+ * it sends only the ledger payment id with its Supabase bearer token. The
+ * ledger claim is atomic, so concurrent dashboard clicks cannot both call
+ * refundStarPayment. Internal-secret callers cannot refund; a real main-admin
+ * dashboard session is required.
+ */
+async function handleDonationRefund(
+  body: any,
+  bearer: BearerUser | null,
+): Promise<Response> {
+  if (!bearer?.isMainAdmin) return jsonResponse({ error: "forbidden" }, 403);
+  const paymentId = body?.donation_refund?.payment_id;
+  if (!isDonationPaymentId(paymentId)) {
+    return jsonResponse({ error: "invalid_payment_id" }, 400);
+  }
+
+  const { data: claim, error: claimError } = await db.rpc("claim_donation_refund", {
+    p_payment_id: paymentId,
+    p_admin_user_id: bearer.userId,
+  });
+  if (claimError) {
+    await logWorker("error", "donation refund claim failed: " + claimError.message);
+    return jsonResponse({ error: "refund_unavailable", message: "Refund is temporarily unavailable." }, 503);
+  }
+  if (claim?.outcome === "already_refunded") {
+    return jsonResponse({ ok: true, already_refunded: true, payment_id: paymentId });
+  }
+  if (claim?.outcome === "processing") {
+    return jsonResponse({
+      error: "refund_processing",
+      message: "This refund is already being processed. Wait a few minutes before retrying.",
+    }, 409);
+  }
+  if (claim?.outcome !== "claimed") {
+    return jsonResponse({
+      error: "not_refundable",
+      message: "This payment is not refundable.",
+      status: claim?.status ?? claim?.outcome ?? null,
+    }, 409);
+  }
+
+  const result = await telegramApi("refundStarPayment", {
+    user_id: claim.telegram_user_id,
+    telegram_payment_charge_id: claim.telegram_payment_charge_id,
+  });
+
+  if (result?.ok || isAlreadyRefundedTelegramError(result?.description)) {
+    const { data: completed, error: completeError } = await db.rpc("complete_donation_refund", {
+      p_payment_id: paymentId,
+      p_admin_user_id: bearer.userId,
+    });
+    if (completeError || !["refunded", "already_refunded"].includes(completed?.outcome)) {
+      // Telegram refunded but local completion failed. Leave the claim in
+      // refund_processing; a later retry reconciles Telegram's
+      // already-refunded response instead of refunding twice.
+      await logWorker("error", "donation refund completed in Telegram but ledger completion failed for payment " + paymentId);
+      return jsonResponse({
+        error: "refund_reconciliation_needed",
+        message: "Telegram accepted the refund, but the ledger needs reconciliation. Do not refund again immediately.",
+      }, 502);
+    }
+
+    const lang = claim.language === "en" ? "en" : "fa";
+    await telegramApi("sendMessage", {
+      chat_id: claim.telegram_user_id,
+      text: donationRefundDoneText(Number(claim.amount_stars), lang),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: {
+        inline_keyboard: [[
+          { text: lang === "fa" ? "🧾 پشتیبانی پرداخت" : "🧾 Payment support", callback_data: "dn:paysupport" },
+          { text: lang === "fa" ? "⬅️ منوی اصلی" : "⬅️ Main menu", callback_data: "pv:menu" },
+        ]],
+      },
+    });
+    return jsonResponse({ ok: true, refunded: true, payment_id: paymentId });
+  }
+
+  const description = String(result?.description ?? "refundStarPayment failed").slice(0, 1000);
+  const { error: failError } = await db.rpc("fail_donation_refund", {
+    p_payment_id: paymentId,
+    p_error: description,
+  });
+  if (failError) {
+    await logWorker("error", "donation refund failed and ledger release failed for payment " + paymentId + ": " + failError.message);
+  }
+  await logWorker("warn", "donation refund failed for payment " + paymentId + ": " + description);
+  return jsonResponse({
+    error: "refund_failed",
+    message: "Telegram could not complete this refund. The request remains in the refund queue.",
+  }, 502);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   const expectedInternal = Deno.env.get("GMIB_INTERNAL_SECRET") ?? "";
@@ -1352,11 +1450,18 @@ Deno.serve(async (req: Request) => {
     // Scheduled ticks are internal-only. A dashboard bearer token may only
     // request a manual report for a chat its user administers (or any chat
     // for the main admin); it can never trigger the scheduler.
+    const isDonationRefund = body?.donation_refund !== undefined;
     let bearer: BearerUser | null = null;
-    if (!internalAuthorized) {
+    if (!internalAuthorized || isDonationRefund) {
       bearer = await getBearerUser(req);
       if (!bearer) return jsonResponse({ error: "unauthorized" }, 401);
-      if (!manualChatDbId) return jsonResponse({ error: "forbidden" }, 403);
+      if (!manualChatDbId && !isDonationRefund) {
+        return jsonResponse({ error: "forbidden" }, 403);
+      }
+    }
+
+    if (isDonationRefund) {
+      return await handleDonationRefund(body, bearer);
     }
 
     if (body?.private_preview !== undefined) {

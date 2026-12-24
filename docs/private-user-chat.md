@@ -4,7 +4,8 @@
 
 - Private `/start` is now a full ordinary-user menu in Persian and English:
   prices, headlines, official economic calendar, markets, add to group,
-  add to channel, share, language/timezone, help, and the admin dashboard.
+  add to channel, share, language/timezone, help, voluntary support (when
+  enabled), and the admin dashboard.
 - Commands:
   - `/price BTC`, `/price EUR/USD`, `/price gold`, `/price crypto`
   - `/news crypto|forex|gold|oil|economy`
@@ -12,6 +13,7 @@
   - `/markets [crypto|forex|gold|oil|economy]`
   - `/language fa|en`
   - `/timezone Asia/Tehran`
+  - `/support`, `/paysupport`, `/terms` (slice 8; see `docs/donations.md`)
   - Plain asset names such as `BTC`, `طلا`, and `EUR/USD` also work.
 - Supported price assets reuse the existing report data layer:
   BTC, ETH, SOL, XRP, BNB, DOGE, ADA, LINK, AVAX, DOT;

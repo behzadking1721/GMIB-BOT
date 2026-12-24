@@ -33,6 +33,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     if (!loading && !session) router.replace("/login");
   }, [loading, session, router]);
 
+  const visibleNav = NAV.filter((item) =>
+    item.href !== "/dashboard/donations" || role === "main_admin");
+
   if (loading || !session) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-purple-200" role="status" aria-live="polite">
@@ -56,7 +59,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </div>
         <nav className="flex-1 px-3 py-4 space-y-1">
-          {NAV.map((n) => {
+          {visibleNav.map((n) => {
             const active = n.href === "/dashboard"
               ? pathname === "/dashboard"
               : pathname?.startsWith(n.href);
@@ -102,7 +105,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       <div className="flex-1 min-w-0">
         <header className="md:hidden flex items-center gap-2 px-4 py-3 border-b border-purple-900/50 bg-[#150d2b] overflow-x-auto">
-          {NAV.map((n) => {
+          {visibleNav.map((n) => {
             const active = n.href === "/dashboard"
               ? pathname === "/dashboard"
               : pathname?.startsWith(n.href);

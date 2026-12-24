@@ -24,7 +24,8 @@ to their account (RLS from slices 1–2); the main admin sees all chats.
 - **Next run** — computed from the schedule time and chat timezone and
   shown in the dashboard; `schedules.next_run_at` is refreshed on save and
   after each delivered run.
-- **Breaking news / donation banner** — existing per-chat toggles.
+- **Breaking news** — per-chat toggle. Donations are private-chat only and
+  are never added as a banner/button under reports; see `docs/donations.md`.
 - **News sources** — summary of the slice-2 selection (defaults vs
   explicit), a link to **News Sources**, and reset-to-defaults. Selection
   itself is still edited on the sources page.

@@ -150,7 +150,10 @@ function makeSeedData(): TableData {
       { key: "donation_text_fa", value: "اگر GMIB برای شما مفید است، می‌توانید به‌صورت داوطلبانه از آن حمایت کنید. حمایت هیچ قابلیتی را باز نمی‌کند.", updated_at: iso(24) },
       { key: "donation_text_en", value: "You can support GMIB voluntarily. Donations never unlock features.", updated_at: iso(24) },
       { key: "donation_stars_enabled", value: false, updated_at: iso(24) },
+      { key: "donation_suggested_amounts", value: [25, 50, 100, 250], updated_at: iso(24) },
+      { key: "donation_external_url", value: "", updated_at: iso(24) },
     ],
+    donation_payments: [],
   };
 }
 

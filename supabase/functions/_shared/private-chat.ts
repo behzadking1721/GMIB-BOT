@@ -149,6 +149,10 @@ export type PrivateCommand =
   | { kind: "timezone"; timezone?: string }
   | { kind: "add" }
   | { kind: "share" }
+  | { kind: "support" }
+  | { kind: "paysupport" }
+  | { kind: "terms" }
+  | { kind: "cancel" }
   | { kind: "unknown"; text: string };
 
 export function parsePrivateCommand(text: string): PrivateCommand {
@@ -204,6 +208,15 @@ export function parsePrivateCommand(text: string): PrivateCommand {
       return { kind: "add" };
     case "share":
       return { kind: "share" };
+    case "support":
+    case "donate":
+      return { kind: "support" };
+    case "paysupport":
+      return { kind: "paysupport" };
+    case "terms":
+      return { kind: "terms" };
+    case "cancel":
+      return { kind: "cancel" };
     default:
       return { kind: "unknown", text: trimmed };
   }
@@ -301,6 +314,7 @@ export function privateMenuKeyboard(
   lang: PrivateLang,
   links: BotLinks | null,
   dashboardUrl: string,
+  options: { supportAvailable?: boolean } = {},
 ): PrivateButton[][] {
   const fa = lang === "fa";
   const keyboard: PrivateButton[][] = [
@@ -329,6 +343,12 @@ export function privateMenuKeyboard(
     button(fa ? "🌐 زبان و ساعت" : "🌐 Language & time", { action: "language" }),
     button(fa ? "❓ راهنما" : "❓ Help", { action: "help" }),
   ]);
+  if (options.supportAvailable !== false) {
+    keyboard.push([{
+      text: fa ? "⭐ حمایت داوطلبانه از GMIB" : "⭐ Support GMIB voluntarily",
+      callback_data: "dn:menu",
+    }]);
+  }
   keyboard.push([{ text: fa ? "⚙️ داشبورد مدیرها" : "⚙️ Admin dashboard", url: dashboardUrl }]);
   return keyboard;
 }
@@ -392,14 +412,14 @@ export function privateHelpText(lang: PrivateLang): string {
   return lang === "en"
     ? [
         "<b>❓ GMIB help</b>",
-        "<blockquote>/price BTC — one price\n/price crypto — market prices\n/news forex — top headlines\n/calendar — upcoming official events\n/markets — choose a market\n/language fa|en — language\n/timezone Asia/Tehran — timezone</blockquote>",
+        "<blockquote>/price BTC — one price\n/price crypto — market prices\n/news forex — top headlines\n/calendar — upcoming official events\n/markets — choose a market\n/language fa|en — language\n/timezone Asia/Tehran — timezone\n/support — voluntary support\n/paysupport — payment help and refunds\n/terms — support terms</blockquote>",
         "You can also send an asset name such as <b>BTC</b>, <b>gold</b>, or <b>EUR/USD</b>.",
         "Group/channel admins configure automatic reports from the setup message or dashboard. Ordinary members use this private chat so groups stay uncluttered.",
         "<i>No signals or buy/sell advice.</i>",
       ].join("\n\n")
     : [
         "<b>❓ راهنمای GMIB</b>",
-        "<blockquote>/price BTC — قیمت یک دارایی\n/price crypto — قیمت‌های بازار\n/news forex — مهم‌ترین خبرها\n/calendar — رویدادهای رسمی پیش‌رو\n/markets — انتخاب بازار\n/language fa|en — زبان\n/timezone Asia/Tehran — منطقه زمانی</blockquote>",
+        "<blockquote>/price BTC — قیمت یک دارایی\n/price crypto — قیمت‌های بازار\n/news forex — مهم‌ترین خبرها\n/calendar — رویدادهای رسمی پیش‌رو\n/markets — انتخاب بازار\n/language fa|en — زبان\n/timezone Asia/Tehran — منطقه زمانی\n/support — حمایت داوطلبانه\n/paysupport — پشتیبانی پرداخت و بازپرداخت\n/terms — شرایط حمایت</blockquote>",
         "می‌توانی فقط اسم دارایی را هم بفرستی؛ مثل <b>BTC</b>، <b>طلا</b> یا <b>EUR/USD</b>.",
         "مدیر گروه/کانال گزارش خودکار را از پیام راه‌اندازی یا داشبورد تنظیم می‌کند. اعضای عادی از همین چت خصوصی استفاده می‌کنند تا گروه شلوغ نشود.",
         "<i>سیگنال یا توصیه خرید و فروش نمی‌دهیم.</i>",

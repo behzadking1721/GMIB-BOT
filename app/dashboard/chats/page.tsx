@@ -633,11 +633,6 @@ export default function ChatsPage() {
                     <span className="text-sm">Breaking news</span>
                   </div>
                   <div className="flex items-center gap-2 pb-2">
-                    <Switch checked={chat.donation_banner_enabled} disabled={disabled}
-                      onCheckedChange={(v) => updateChat(chat, { donation_banner_enabled: v })} />
-                    <span className="text-sm">Donation banner</span>
-                  </div>
-                  <div className="flex items-center gap-2 pb-2">
                     <Switch checked={chat.is_active} disabled={disabled}
                       onCheckedChange={(v) => updateChat(chat, { is_active: v }, v ? "Chat activated" : "Chat deactivated — no reports will be sent")} />
                     <span className="text-sm">Chat active</span>
