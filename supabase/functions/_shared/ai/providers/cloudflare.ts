@@ -39,17 +39,54 @@ export interface CloudflareAiOptions {
   timeoutMs?: number;
 }
 
+function visibleText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  // Reasoning traces are never user-visible GMIB output. If a model ignores
+  // enable_thinking=false and wraps its trace in <think>, keep only the
+  // answer after it; an unfinished trace is treated as empty output.
+  const closedThink = value.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  if (/<think>/i.test(closedThink)) return "";
+  return closedThink.trim();
+}
+
+function contentPartsText(value: unknown): string {
+  if (typeof value === "string") return visibleText(value);
+  if (!Array.isArray(value)) return "";
+  return visibleText(value.map((part: any) =>
+    typeof part === "string"
+      ? part
+      : part?.type === "text" || part?.type === "output_text"
+        ? part?.text ?? part?.content ?? ""
+        : ""
+  ).join(""));
+}
+
 function responseText(payload: any): string {
   const result = payload?.result ?? payload;
-  if (typeof result?.response === "string") return result.response;
-  if (typeof result?.text === "string") return result.text;
-  const choice = result?.choices?.[0]?.message?.content ??
-    payload?.choices?.[0]?.message?.content;
-  if (typeof choice === "string") return choice;
-  if (Array.isArray(choice)) {
-    return choice.map((part: any) => part?.text ?? "").join("");
+  for (const candidate of [
+    result?.response,
+    result?.text,
+    result?.output_text,
+    payload?.output_text,
+  ]) {
+    const text = contentPartsText(candidate);
+    if (text) return text;
   }
-  return "";
+  const message = result?.choices?.[0]?.message ??
+    payload?.choices?.[0]?.message;
+  // Deliberately ignore reasoning/reasoning_content: it is not the answer
+  // and must not be cached or shown to Telegram users.
+  return contentPartsText(message?.content);
+}
+
+function finishReason(payload: any): string {
+  const result = payload?.result ?? payload;
+  return String(
+    result?.choices?.[0]?.finish_reason ??
+      payload?.choices?.[0]?.finish_reason ??
+      result?.finish_reason ??
+      "",
+  );
 }
 
 function responseUsage(payload: any): { input: number; output: number } {
@@ -111,6 +148,12 @@ export function createCloudflareAiProvider(
             ],
             max_tokens: request.maxOutputTokens,
             temperature: request.temperature,
+            // Both allowlisted models are reasoning models. GMIB tasks are
+            // short, grounded transformations, so disable thinking;
+            // otherwise reasoning can consume the entire small output
+            // budget and Cloudflare returns empty visible content.
+            reasoning_effort: "low",
+            chat_template_kwargs: { enable_thinking: false },
           }),
           signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
         });
@@ -140,7 +183,15 @@ export function createCloudflareAiProvider(
       }
       const text = responseText(payload);
       if (!text.trim()) {
-        throw new AiProviderError("provider_empty_output", "Cloudflare returned no text");
+        const reason = finishReason(payload);
+        throw new AiProviderError(
+          reason === "length"
+            ? "provider_empty_output_length"
+            : "provider_empty_output",
+          reason
+            ? `Cloudflare returned no visible text (finish_reason=${reason})`
+            : "Cloudflare returned no visible text",
+        );
       }
       const estimated = estimateUsage({
         model,

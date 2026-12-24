@@ -71,6 +71,13 @@ Allowlisted models:
 Deprecated models are rejected by the adapter allowlist. In particular, do
 not reintroduce `@cf/qwen/qwen3-30b-a3b-fp8`, deprecated 2026-11-20.
 
+Both allowlisted models support reasoning. GMIB sends
+`chat_template_kwargs: { enable_thinking: false }` (and low reasoning effort)
+because its short grounded tasks do not need chain-of-thought; otherwise
+reasoning can consume the whole output-token budget and return empty visible
+content. The adapter also ignores reasoning fields and strips any `<think>`
+trace before validation/cache.
+
 A typical short summary is roughly 16 Neurons with the default model, so the
 8,000 budget is on the order of hundreds of generations/day before cache
 hits. The same news summary is cached and shared across chats for seven
