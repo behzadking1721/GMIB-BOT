@@ -61,12 +61,12 @@ export const MARKETS = [
 export type Market = (typeof MARKETS)[number];
 
 export const MARKET_LABELS: Record<Market, { fa: string; en: string }> = {
-  crypto: { fa: "رمزارزها", en: "Cryptocurrency" },
+  crypto: { fa: "کریپتو", en: "Crypto" },
   forex: { fa: "فارکس", en: "Forex" },
   stocks: { fa: "سهام", en: "Stocks" },
-  iranian: { fa: "بازارهای ایران", en: "Iran markets" },
-  economy: { fa: "اقتصاد جهانی", en: "Global economy" },
-  commodities: { fa: "کالاها (طلا، نفت و ...)", en: "Commodities (gold, oil, etc.)" },
+  iranian: { fa: "بازار ایران", en: "Iran market" },
+  economy: { fa: "اقتصاد", en: "Economy" },
+  commodities: { fa: "طلا و نفت", en: "Gold & oil" },
 };
 
 export const LANGUAGES = ["fa", "en"] as const;

@@ -65,15 +65,24 @@ describe("private commands and aliases", () => {
 });
 
 describe("private menu and preferences", () => {
-  it("shows prices, news, calendar, markets, add, share, language, and help", () => {
+  it("shows the decluttered Phase A main menu", () => {
     const links = buildBotLinks("gmib_bot", "fa");
-    const keyboard = privateMenuKeyboard("fa", links, "https://example.com/dashboard");
+    const keyboard = privateMenuKeyboard("fa", links, "https://example.com/dashboard", {
+      favoriteMarket: "gold",
+    });
+    expect(keyboard).toHaveLength(5);
     const labels = keyboard.flat().map((button) => button.text).join(" ");
-    for (const label of ["قیمت‌ها", "خبرها", "تقویم اقتصادی", "بازارها", "افزودن به گروه", "افزودن به کانال", "اشتراک‌گذاری", "زبان و ساعت", "راهنما"]) {
+    for (const label of ["قیمت‌ها", "خبرها", "از GMIB بپرس", "تقویم اقتصادی", "بازار محبوب", "افزودن GMIB", "راهنما", "تنظیمات من"]) {
       expect(labels).toContain(label);
     }
-    expect(privateMenuText("fa", "gold")).toContain("بازار محبوبت");
-    expect(privateMenuText("en", "gold")).toContain("not buy/sell advice");
+    for (const hidden of ["افزودن به گروه", "افزودن به کانال", "اشتراک‌گذاری", "زبان و ساعت", "حمایت", "داشبورد"]) {
+      expect(labels).not.toContain(hidden);
+    }
+    expect(keyboard.flat().find((button) => button.text.includes("بازار محبوب"))?.callback_data)
+      .toBe("pv:market:gold");
+    expect(privateMenuText("fa", "gold")).toContain("قیمت، خبر مهم و تقویم اقتصادی");
+    expect(privateMenuText("en", "gold")).not.toContain("not buy/sell advice");
+    expect(parsePrivateCommand("/settings")).toEqual({ kind: "settings" });
   });
 
   it("normalizes stored preferences and Telegram language safely", () => {

@@ -116,3 +116,17 @@ drop `claim_telegram_private_request`, `telegram_private_requests`, and
 - CoinGecko keyless access remains shared-IP and not production-grade; the
   optional Demo key and licence review from slice 5 still apply before a
   public launch.
+
+
+## UX Phase A (2026-12-24)
+
+The private main menu is five rows: Prices/News, Ask GMIB, Economic
+calendar/Favorite market, Add GMIB/Help, and My settings. Add-to-group,
+add-to-channel, share, and channel setup/claim guidance live under **Add
+GMIB**. Language & time, favorite-market choice, voluntary support, terms,
+payment support, and the admin dashboard live under **My settings**.
+Subpages return to their parent page and also offer Main menu. Telegram
+command menus are scoped: private users see start/price/news/ask/calendar/
+support/help, ordinary group members see ask/help, and group administrators
+see settings/report/ask/help. Technical commands still work when typed or
+reached from help/submenus.

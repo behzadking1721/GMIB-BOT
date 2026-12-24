@@ -24,6 +24,7 @@ import {
   parsePrivateCommand,
   privateHelpText,
   privateMenuKeyboard,
+  privateSettingsKeyboard,
 } from "../supabase/functions/_shared/private-chat";
 import { buildBotLinks } from "../supabase/functions/_shared/onboarding";
 
@@ -242,16 +243,20 @@ describe("fa/en support presentation and policy", () => {
 });
 
 describe("private menu and commands", () => {
-  it("adds support button only when support is available", () => {
+  it("keeps support under My settings, not the main menu", () => {
     const links = buildBotLinks("gmib_bot", "fa");
-    const withSupport = privateMenuKeyboard("fa", links, "https://example.com", {
+    const main = privateMenuKeyboard("fa", links, "https://example.com", {
+      supportAvailable: true,
+    }).flat();
+    expect(main.some((button) => button.callback_data === "dn:menu")).toBe(false);
+
+    const withSupport = privateSettingsKeyboard("fa", "https://example.com", {
       supportAvailable: true,
     }).flat();
     expect(withSupport.some((button) => button.callback_data === "dn:menu")).toBe(true);
-    expect(withSupport.map((button) => button.text).join(" "))
-      .toContain("حمایت داوطلبانه از GMIB");
+    expect(withSupport.map((button) => button.text).join(" ")).toContain("حمایت از GMIB");
 
-    const withoutSupport = privateMenuKeyboard("fa", links, "https://example.com", {
+    const withoutSupport = privateSettingsKeyboard("fa", "https://example.com", {
       supportAvailable: false,
     }).flat();
     expect(withoutSupport.some((button) => button.callback_data === "dn:menu")).toBe(false);
@@ -263,8 +268,10 @@ describe("private menu and commands", () => {
     expect(parsePrivateCommand("/paysupport")).toEqual({ kind: "paysupport" });
     expect(parsePrivateCommand("/terms")).toEqual({ kind: "terms" });
     expect(parsePrivateCommand("/cancel")).toEqual({ kind: "cancel" });
-    expect(privateHelpText("fa")).toContain("/paysupport");
-    expect(privateHelpText("en")).toContain("/terms");
+    expect(privateHelpText("fa")).toContain("پشتیبانی پرداخت");
+    expect(privateHelpText("fa")).toContain("/support");
+    expect(privateHelpText("en")).toContain("Terms & refunds".split(" & ")[0].toLowerCase());
+    expect(privateHelpText("en")).toContain("/support");
   });
 });
 

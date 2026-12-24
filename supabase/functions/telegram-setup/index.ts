@@ -1,5 +1,6 @@
 // GMIB Telegram webhook setup endpoint
 // Protected by GMIB_INTERNAL_SECRET. Never expose this secret to Telegram or clients.
+import { telegramCommandSets } from "../_shared/telegram-commands.ts";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const TELEGRAM_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const TELEGRAM_WEBHOOK_SECRET = Deno.env.get("TELEGRAM_WEBHOOK_SECRET") ?? "";
@@ -13,34 +14,6 @@ const ALLOWED_UPDATES = [
   // Required for Telegram Stars: without this update type Telegram will not
   // deliver pre-checkout queries to the webhook and payments cannot complete.
   "pre_checkout_query",
-] as const;
-
-const COMMANDS_FA = [
-  { command: "start", description: "منوی اصلی GMIB" },
-  { command: "price", description: "قیمت بازار" },
-  { command: "news", description: "مهم‌ترین خبرها" },
-  { command: "calendar", description: "تقویم اقتصادی رسمی" },
-  { command: "ask", description: "از GMIB درباره خبرها بپرس" },
-  { command: "markets", description: "انتخاب بازار" },
-  { command: "support", description: "حمایت داوطلبانه از GMIB" },
-  { command: "paysupport", description: "پشتیبانی پرداخت و بازپرداخت" },
-  { command: "terms", description: "شرایط حمایت" },
-  { command: "language", description: "زبان و منطقه زمانی" },
-  { command: "help", description: "راهنما" },
-] as const;
-
-const COMMANDS_EN = [
-  { command: "start", description: "GMIB main menu" },
-  { command: "price", description: "Market prices" },
-  { command: "news", description: "Top headlines" },
-  { command: "calendar", description: "Official economic calendar" },
-  { command: "ask", description: "Ask GMIB about the news" },
-  { command: "markets", description: "Choose a market" },
-  { command: "support", description: "Support GMIB voluntarily" },
-  { command: "paysupport", description: "Payment help and refunds" },
-  { command: "terms", description: "Support terms" },
-  { command: "language", description: "Language and timezone" },
-  { command: "help", description: "Help" },
 ] as const;
 
 function safeSecretEqual(provided: string, expected: string): boolean {
@@ -95,15 +68,22 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  const commandsFa = await telegramApi("setMyCommands", { commands: [...COMMANDS_FA] });
-  const commandsEn = await telegramApi("setMyCommands", {
-    commands: [...COMMANDS_EN],
-    language_code: "en",
-  });
-  const commandsConfigured = Boolean(
-    commandsFa.response.ok && commandsFa.result?.ok &&
-      commandsEn.response.ok && commandsEn.result?.ok,
-  );
+  const commandSets = telegramCommandSets();
+  const commandResults = [];
+  for (const set of commandSets) {
+    const result = await telegramApi("setMyCommands", {
+      commands: set.commands,
+      scope: set.scope,
+      ...(set.languageCode ? { language_code: set.languageCode } : {}),
+    });
+    commandResults.push({
+      scope: set.scope.type,
+      language: set.languageCode ?? "fa-default",
+      commands: set.commands.map((command) => command.command),
+      ok: Boolean(result.response.ok && result.result?.ok),
+    });
+  }
+  const commandsConfigured = commandResults.every((result) => result.ok);
 
   const info = await telegramApi("getWebhookInfo", {});
   const webhookInfo = info.result?.result ?? {};
@@ -113,5 +93,6 @@ Deno.serve(async (req: Request) => {
     allowed_updates: webhookInfo.allowed_updates ?? [...ALLOWED_UPDATES],
     pending_update_count: webhookInfo.pending_update_count ?? null,
     commands_configured: commandsConfigured,
+    command_scopes: commandResults,
   });
 });

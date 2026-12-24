@@ -397,9 +397,18 @@ export function donationSupportKeyboard(
     donationButton(fa ? "🧾 پشتیبانی پرداخت" : "🧾 Payment support", { action: "paysupport" }),
   ]);
   rows.push([
-    { text: fa ? "⬅️ منوی اصلی" : "⬅️ Main menu", callback_data: "pv:menu" },
+    { text: fa ? "⬅️ بازگشت" : "⬅️ Back", callback_data: "pv:settings" },
+    { text: fa ? "🏠 منوی اصلی" : "🏠 Main menu", callback_data: "pv:menu" },
   ]);
   return rows;
+}
+
+export function donationTermsKeyboard(lang: DonationLang): DonationButton[][] {
+  const fa = lang === "fa";
+  return [[
+    donationButton(fa ? "⬅️ بازگشت" : "⬅️ Back", { action: "menu" }),
+    { text: fa ? "🏠 منوی اصلی" : "🏠 Main menu", callback_data: "pv:menu" },
+  ]];
 }
 
 export function donationCustomAmountText(lang: DonationLang): string {
@@ -420,8 +429,10 @@ export function donationCustomAmountText(lang: DonationLang): string {
 
 export function donationCustomAmountKeyboard(lang: DonationLang): DonationButton[][] {
   return [[
-    donationButton(lang === "fa" ? "لغو" : "Cancel", { action: "cancel" }),
-    donationButton(lang === "fa" ? "⬅️ بازگشت" : "⬅️ Back", { action: "menu" }),
+    donationButton(
+      lang === "fa" ? "✖️ لغو و بازگشت" : "✖️ Cancel and go back",
+      { action: "cancel" },
+    ),
   ]];
 }
 
@@ -549,7 +560,7 @@ export function donationPaySupportKeyboard(
     donationButton(fa ? "📜 شرایط" : "📜 Terms", { action: "terms" }),
   ]);
   rows.push([
-    { text: fa ? "⬅️ منوی اصلی" : "⬅️ Main menu", callback_data: "pv:menu" },
+    { text: fa ? "🏠 منوی اصلی" : "🏠 Main menu", callback_data: "pv:menu" },
   ]);
   return rows;
 }

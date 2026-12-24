@@ -30,8 +30,9 @@ import {
   buildDefaultScheduleRows, buildOnboardingCallback, escapeTelegramHtml,
   inferOnboardingChoices, normalizeCommodityAssets, ONBOARDING_CHOICE_LABELS,
   ONBOARDING_TIMEOUT_MS, settingsFromChoices, shouldAutoEnableOnTimeout,
-  type CommodityAsset,
+  timezoneLabel, type CommodityAsset,
 } from "../_shared/onboarding.ts";
+import { marketHolidayStatus } from "../_shared/market-holiday.ts";
 import {
   donationRefundDoneText, isAlreadyRefundedTelegramError, isDonationPaymentId,
 } from "../_shared/donations.ts";
@@ -1397,6 +1398,25 @@ async function logWorker(level: "info" | "warn" | "error", message: string) {
   if (error) console.error("worker log insert failed", error.message);
 }
 
+function applyMarketHoliday(
+  data: ReportData,
+  market: Market | PrivateMarket,
+  timezone: string,
+  now = new Date(),
+): void {
+  const holiday = marketHolidayStatus(market, now, timezone);
+  data.generatedAt = now.toISOString();
+  data.marketHoliday = holiday;
+  if (!holiday.closed) return;
+  if (data.dataQuality === "live") data.dataQuality = "delayed";
+  for (const point of data.dataPoints ?? []) {
+    if (point.quality === "live") point.quality = "delayed";
+  }
+  for (const metric of data.metrics) {
+    if (metric.quality === "live") metric.quality = "delayed";
+  }
+}
+
 async function processChat(
   chatId: string, telegramChatId: number, lang: "fa" | "en", types: Market[],
   triggerKind: "scheduled" | "manual" = "scheduled",
@@ -1431,6 +1451,7 @@ async function processChat(
     try {
       const data = await REPORTERS[type](lang, includeBreakingNews, allowedSourceIds, chatPrefs?.asset_preferences);
       data.timeZone = chatPrefs?.timezone || "Asia/Tehran";
+      applyMarketHoliday(data, type, data.timeZone);
       await enrichReportNewsWithAi({
         data, market: type, lang,
         scope: { kind: "chat", chatDbId: chatId },
@@ -1531,14 +1552,15 @@ async function sweepPendingOnboarding(now = new Date()): Promise<void> {
       const names = inference.choices
         .map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`)
         .join(lang === "fa" ? "، " : ", ");
+      const zone = escapeTelegramHtml(timezoneLabel(chat.timezone ?? "Asia/Tehran", lang));
       const text = lang === "en"
-        ? `<b>🧭 GMIB setup</b>\n\nNo market was chosen for <b>${escapeTelegramHtml(chat.title)}</b>, so based on its name I enabled <b>${names}</b> with reports at <b>08:00 and 20:00</b> (${escapeTelegramHtml(chat.timezone ?? "Asia/Tehran")}). Admins can confirm, change, or turn this off below.`
-        : `<b>🧭 راه‌اندازی GMIB</b>\n\nبرای <b>${escapeTelegramHtml(chat.title)}</b> بازاری انتخاب نشده بود؛ بر اساس نام گروه، <b>${names}</b> را با گزارش ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> (${escapeTelegramHtml(chat.timezone ?? "Asia/Tehran")}) فعال کردم. مدیرها می‌توانند تأیید، تغییر یا خاموشش کنند.`;
+        ? `<b>🧭 GMIB setup</b>\n\nNo market was chosen for <b>${escapeTelegramHtml(chat.title)}</b>, so based on its name I enabled <b>${names}</b> with reports at <b>08:00 and 20:00</b> (${zone}). Keep these markets, change them, or set up later.`
+        : `<b>🧭 راه‌اندازی GMIB</b>\n\nبرای <b>${escapeTelegramHtml(chat.title)}</b> بازاری انتخاب نشده بود؛ بر اساس نام گروه، <b>${names}</b> را با گزارش ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> (${zone}) فعال کردم. با همین بازارها ادامه بده، تغییرشان بده یا بعداً تنظیم کن.`;
       const messageId = await sendTelegramWithKeyboard(chat.chat_id, text, [
         [
-          { text: lang === "en" ? "✅ Confirm" : "✅ تأیید", callback_data: buildOnboardingCallback("confirm", chat.chat_id) },
-          { text: lang === "en" ? "✏️ Change" : "✏️ تغییر", callback_data: buildOnboardingCallback("change", chat.chat_id) },
-          { text: lang === "en" ? "⏸️ Turn off" : "⏸️ خاموش", callback_data: buildOnboardingCallback("disable", chat.chat_id) },
+          { text: lang === "en" ? "🚀 Start with these" : "🚀 شروع با همین بازارها", callback_data: buildOnboardingCallback("confirm", chat.chat_id) },
+          { text: lang === "en" ? "✏️ Change markets" : "✏️ تغییر بازارها", callback_data: buildOnboardingCallback("change", chat.chat_id) },
+          { text: lang === "en" ? "⏸️ Set up later" : "⏸️ بعداً تنظیم می‌کنم", callback_data: buildOnboardingCallback("disable", chat.chat_id) },
         ],
       ]);
       if (!messageId) {
@@ -1661,6 +1683,7 @@ async function privatePreview(body: any): Promise<Response> {
     assetPreferences,
   );
   data.timeZone = timezone;
+  applyMarketHoliday(data, market, timezone);
 
   if (view === "price") {
     const points = asset
@@ -1675,6 +1698,7 @@ async function privatePreview(body: any): Promise<Response> {
       data_quality: data.dataQuality,
       last_updated: data.lastUpdated,
       attributions: data.attributions ?? [],
+      market_holiday: data.marketHoliday,
     });
   }
 
@@ -1689,6 +1713,7 @@ async function privatePreview(body: any): Promise<Response> {
     text: formatReport(reportMarket, data, lang),
     data_quality: data.dataQuality,
     last_updated: data.lastUpdated,
+    market_holiday: data.marketHoliday,
   });
 }
 

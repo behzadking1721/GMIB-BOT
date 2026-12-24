@@ -5,7 +5,7 @@
 - Every GMIB feature is free for everyone.
 - Donations are voluntary support only. They unlock **no** feature, priority,
   badge, signal, or other perk.
-- The support button appears in the ordinary-user **private** menu and in
+- The support button appears under **My settings** in ordinary-user private chat and in
   private help/terms/payment-support screens.
 - Donation prompts are never inserted under scheduled/manual reports,
   breaking-news alerts, calendar alerts, or sharp-move alerts.
@@ -313,3 +313,12 @@ Rollback:
   rules are controlled by Telegram and may vary by user/region.
 - Donation income may have tax/accounting obligations outside GMIB; the bot
   owner remains responsible for legal and platform compliance.
+
+
+## UX Phase A (2026-12-24)
+
+Support is no longer on the private main menu; it lives under **My
+settings**. Terms has Back + Main menu and does not repeat amount buttons.
+Custom-amount entry has one **Cancel and go back** action that clears the
+pending state. After a successful payment, GMIB offers Payment support +
+Main menu rather than asking for support again.
