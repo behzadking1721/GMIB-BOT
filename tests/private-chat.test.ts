@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildPrivateCallback,
+  displayPrivateSourceName,
+  formatPrivateCalendar,
+  formatPrivateNews,
+  formatPrivatePrices,
+  normalizePrivatePreferences,
+  parsePrivateAsset,
+  parsePrivateCallback,
+  parsePrivateCommand,
+  privateCacheKey,
+  privateMenuKeyboard,
+  privateMenuText,
+  privateRateLimitDecision,
+} from "../supabase/functions/_shared/private-chat";
+import { buildBotLinks } from "../supabase/functions/_shared/onboarding";
+
+describe("private commands and aliases", () => {
+  it("parses price, news, calendar, markets, language, and timezone", () => {
+    expect(parsePrivateCommand("/price BTC")).toMatchObject({
+      kind: "price", asset: { symbol: "BTC", market: "crypto" },
+    });
+    expect(parsePrivateCommand("/price EUR/USD")).toMatchObject({
+      kind: "price", asset: { symbol: "EURUSD", market: "forex" },
+    });
+    expect(parsePrivateCommand("/price gold")).toMatchObject({
+      kind: "price", asset: { symbol: "XAUUSD", market: "gold" },
+    });
+    expect(parsePrivateCommand("/news forex")).toEqual({ kind: "news", market: "forex" });
+    expect(parsePrivateCommand("/calendar")).toEqual({ kind: "calendar" });
+    expect(parsePrivateCommand("/markets oil")).toEqual({ kind: "markets", market: "oil" });
+    expect(parsePrivateCommand("/language en")).toEqual({ kind: "language", language: "en" });
+    expect(parsePrivateCommand("/timezone Asia/Tehran")).toEqual({
+      kind: "timezone", timezone: "Asia/Tehran",
+    });
+  });
+
+  it("accepts plain asset names but does not pretend to answer free-form questions", () => {
+    expect(parsePrivateCommand("BTC")).toMatchObject({ kind: "price", asset: { symbol: "BTC" } });
+    expect(parsePrivateCommand("طلا")).toMatchObject({ kind: "price", asset: { symbol: "XAUUSD" } });
+    expect(parsePrivateCommand("should I buy bitcoin now?").kind).toBe("unknown");
+    expect(parsePrivateAsset("not-a-real-asset")).toBeNull();
+  });
+
+  it("round-trips bounded callbacks and rejects malformed or unsafe values", () => {
+    const callbacks = [
+      { action: "menu" },
+      { action: "prices", market: "crypto" },
+      { action: "news", market: "gold" },
+      { action: "price", asset: "EURUSD" },
+      { action: "favorite", market: "oil" },
+      { action: "setlang", language: "en" },
+      { action: "settz", timezone: "America/New_York" },
+    ] as const;
+    for (const callback of callbacks) {
+      const data = buildPrivateCallback(callback);
+      expect(data.length).toBeLessThanOrEqual(64);
+      expect(parsePrivateCallback(data)).toEqual(callback);
+    }
+    expect(parsePrivateCallback("pv:price:../../etc")).toBeNull();
+    expect(parsePrivateCallback("pv:settz:Not/AZone")).toBeNull();
+    expect(parsePrivateCallback("gmib:menu")).toBeNull();
+  });
+});
+
+describe("private menu and preferences", () => {
+  it("shows prices, news, calendar, markets, add, share, language, and help", () => {
+    const links = buildBotLinks("gmib_bot", "fa");
+    const keyboard = privateMenuKeyboard("fa", links, "https://example.com/dashboard");
+    const labels = keyboard.flat().map((button) => button.text).join(" ");
+    for (const label of ["قیمت‌ها", "خبرها", "تقویم اقتصادی", "بازارها", "افزودن به گروه", "افزودن به کانال", "اشتراک‌گذاری", "زبان و ساعت", "راهنما"]) {
+      expect(labels).toContain(label);
+    }
+    expect(privateMenuText("fa", "gold")).toContain("بازار محبوبت");
+    expect(privateMenuText("en", "gold")).toContain("not buy/sell advice");
+  });
+
+  it("normalizes stored preferences and Telegram language safely", () => {
+    expect(normalizePrivatePreferences({
+      language: "en", timezone: "UTC", favorite_market: "oil",
+    })).toEqual({ language: "en", timezone: "UTC", favoriteMarket: "oil" });
+    expect(normalizePrivatePreferences({ language: "xx", favorite_market: "stocks" }, "fa-IR"))
+      .toMatchObject({ language: "fa", favoriteMarket: "crypto" });
+    expect(normalizePrivatePreferences(null, "en-US").language).toBe("en");
+  });
+});
+
+describe("private formatting", () => {
+  it("formats prices in one textbox with source, quality, time, attribution, and hashtags", () => {
+    const text = formatPrivatePrices({
+      market: "crypto",
+      lang: "fa",
+      timezone: "Asia/Tehran",
+      attributions: ["Data provided by CoinGecko"],
+      points: [{
+        symbol: "BTC",
+        label: { fa: "بیت‌کوین BTC", en: "Bitcoin BTC" },
+        value: 48229,
+        changePct: 2.23,
+        unit: "USD",
+        decimals: 2,
+        source: "CoinGecko",
+        asOf: "2026-12-24T12:00:00Z",
+        quality: "live",
+        note: { fa: "تغییر ۲۴ ساعته", en: "24h change" },
+      }],
+    });
+    expect(text).toContain("<blockquote>");
+    expect(text).toContain("🟢 بیت‌کوین BTC 48,229.00 USD ▲ +2.23%");
+    expect(text).toContain("منبع: CoinGecko · 🟢 زنده");
+    expect(text).toContain("Data provided by CoinGecko");
+    expect(text).toContain("#کریپتو #اخبار_بازار #GMIB");
+    expect(text).not.toContain("RSS");
+  });
+
+  it("keeps headlines plain, links only the cleaned source name, and spaces news", () => {
+    const text = formatPrivateNews({
+      market: "forex",
+      lang: "fa",
+      timezone: "Asia/Tehran",
+      now: new Date("2026-12-24T12:00:00Z"),
+      news: [
+        {
+          title: "Dollar steadies before inflation data",
+          url: "https://example.com/a",
+          source_name: "ForexLive RSS",
+          published_at: "2026-12-24T11:00:00Z",
+          importance: 4,
+          market: "forex",
+        },
+        {
+          title: "Euro traders watch ECB speakers",
+          url: "https://example.com/b",
+          source_name: "Investing.com Forex RSS",
+          published_at: "2026-12-24T10:00:00Z",
+          importance: 3,
+          market: "forex",
+        },
+      ],
+    });
+    expect(text).toContain("<blockquote expandable>");
+    expect(text).toContain('<a href="https://example.com/a">ForexLive</a>');
+    expect(text).toContain('<a href="https://example.com/b">Investing.com Forex</a>');
+    expect(text).not.toContain("RSS");
+    expect(text).toContain("\n\n2.");
+    expect(displayPrivateSourceName("Example - Atom Feed")).toBe("Example");
+  });
+
+  it("formats official calendar events without inventing a forecast", () => {
+    const text = formatPrivateCalendar({
+      lang: "fa",
+      timezone: "Asia/Tehran",
+      now: new Date("2026-12-24T12:00:00Z"),
+      active: true,
+      events: [{
+        title: "FOMC rate decision",
+        title_fa: "تصمیم نرخ بهره FOMC",
+        currency: "USD",
+        impact: "critical",
+        starts_at: "2027-01-27T19:00:00Z",
+        source: "Federal Reserve",
+        url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+        previous: "3.50%–3.75%",
+        actual: null,
+      }],
+    });
+    expect(text).toContain("تقویم اقتصادی رسمی");
+    expect(text).toContain("تصمیم نرخ بهره FOMC");
+    expect(text).toContain("قبلی 3.50%–3.75%");
+    expect(text).toContain(">Federal Reserve</a>");
+    expect(text).toContain("بدون پیش‌بینی اجماع بازار");
+    expect(text).not.toContain("پیش‌بینی 3");
+  });
+});
+
+describe("private rate limits and cache keys", () => {
+  it("allows normal tapping and blocks minute/day abuse", () => {
+    const now = new Date("2026-12-24T12:00:00Z");
+    expect(privateRateLimitDecision([], now).allowed).toBe(true);
+    const minute = Array.from({ length: 20 }, (_, i) =>
+      new Date(now.getTime() - i * 1000).toISOString());
+    expect(privateRateLimitDecision(minute, now)).toMatchObject({
+      allowed: false, reason: "minute-limit",
+    });
+    const day = Array.from({ length: 200 }, (_, i) =>
+      new Date(now.getTime() - (i + 2) * 60_000).toISOString());
+    expect(privateRateLimitDecision(day, now)).toMatchObject({
+      allowed: false, reason: "daily-limit",
+    });
+  });
+
+  it("separates cache entries by language, timezone, view, market, and asset", () => {
+    expect(privateCacheKey({
+      lang: "fa", timezone: "Asia/Tehran", view: "price", market: "crypto", asset: "BTC",
+    })).not.toBe(privateCacheKey({
+      lang: "en", timezone: "Asia/Tehran", view: "price", market: "crypto", asset: "BTC",
+    }));
+  });
+});

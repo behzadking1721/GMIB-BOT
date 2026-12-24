@@ -5,11 +5,19 @@ import {
   buildBotLinks, buildDefaultScheduleRows, buildOnboardingCallback, canClaimChannel,
   choicesFromChat, escapeTelegramHtml, inferOnboardingChoices, isTelegramAdminStatus,
   normalizeBotUsername, onboardingWelcomeText, ONBOARDING_CHOICES, ONBOARDING_CHOICE_LABELS,
-  parseChannelClaimCommand, parseOnboardingCallback, privateMenuText, safeDashboardUrl,
+  parseChannelClaimCommand, parseOnboardingCallback, safeDashboardUrl,
   settingsFromChoices, toggleOnboardingChoice, authorizeOnboardingCallback,
   type OnboardingChoice,
 } from "../_shared/onboarding.ts";
 import { alertSettingsToJson, normalizeAlertSettings } from "../_shared/alerts.ts";
+import {
+  buildPrivateCallback, formatPrivateCalendar, formatPrivateNews, formatPrivatePrices,
+  normalizePrivatePreferences, parsePrivateAsset, parsePrivateCallback, parsePrivateCommand,
+  parsePrivateMarket, privateAssetKeyboard, privateBackKeyboard, privateCacheKey,
+  privateGroupRedirectText, privateHelpText, privateLanguageKeyboard, privateMarketKeyboard,
+  privateMenuKeyboard, privateMenuText as privateUserMenuText, PRIVATE_MARKET_LABELS,
+  type PrivateMarket, type PrivatePreferences, type PrivateView,
+} from "../_shared/private-chat.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -52,7 +60,7 @@ const marketNames: Record<string, { fa: string; en: string }> = MARKET_LABELS;
 const messages = {
   fa: {
     start: "سلام! من GMIB هستم، ربات اطلاعات بازار.\n\nمن را به گروه یا کانال خود اضافه کنید و از دستور /settings برای پیکربندی استفاده کنید.",
-    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/timezone — منطقه زمانی گزارش‌ها\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد",
+    help: "دستورات:\n/start — شروع\n/settings — تنظیمات این گروه\n/report — دریافت فوری گزارش\n/language — تغییر زبان\n/timezone — منطقه زمانی گزارش‌ها\n/markets — نمایش و انتخاب بازارها\n/claim CODE — اتصال گروه به حساب داشبورد\nدر چت خصوصی: /price BTC، /news crypto، /calendar",
     settings: (c: string) => `تنظیمات «${c}»`,
     report: "در حال تهیه گزارش...",
     language: "زبان تنظیم شد.",
@@ -78,7 +86,7 @@ const messages = {
   },
   en: {
     start: "Hello! I am GMIB, the market intelligence bot.\n\nAdd me to your group or channel and use /settings to configure.",
-    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/timezone — report timezone\n/markets — view and select markets\n/claim CODE — connect this group to your dashboard account",
+    help: "Commands:\n/start — start\n/settings — settings for this chat\n/report — get a report now\n/language — change language\n/timezone — report timezone\n/markets — view and select markets\n/claim CODE — connect this group to your dashboard account\nIn private chat: /price BTC, /news crypto, /calendar",
     settings: (c: string) => `Settings for "${c}"`,
     report: "Preparing report...",
     language: "Language updated.",
@@ -477,26 +485,503 @@ async function handleChannelClaim(msg: any, code: string, target: string): Promi
   await renderOnboarding(msg.chat.id, row);
 }
 
-async function renderPrivateMenu(chatId: number, lang: "fa" | "en" = "fa"): Promise<void> {
-  const links = await botLinks(lang);
-  const keyboard: any[][] = [];
-  if (links) {
-    keyboard.push([
-      { text: lang === "en" ? "➕ Add to group" : "➕ افزودن به گروه", url: links.addToGroup },
-      { text: lang === "en" ? "📣 Add to channel" : "📣 افزودن به کانال", url: links.addToChannel },
-    ]);
-    keyboard.push([{ text: lang === "en" ? "🔗 Share GMIB" : "🔗 اشتراک‌گذاری GMIB", url: links.share }]);
+const privateResponseCache = new Map<string, { expiresAt: number; value: any }>();
+
+async function loadPrivatePreferences(msg: any): Promise<PrivatePreferences> {
+  const userId = msg?.from?.id;
+  if (!userId) return normalizePrivatePreferences(null, msg?.from?.language_code);
+  const { data, error } = await db.from("telegram_user_preferences")
+    .select("language,timezone,favorite_market")
+    .eq("telegram_user_id", userId)
+    .maybeSingle();
+  if (error) {
+    // Activation order applies the migration before this webhook. If the
+    // table is temporarily unavailable, defaults keep the menu usable;
+    // data requests still fail closed at the rate-limit RPC.
+    return normalizePrivatePreferences(null, msg?.from?.language_code);
   }
-  keyboard.push([{ text: lang === "en" ? "⚙️ Dashboard" : "⚙️ داشبورد", url: DASHBOARD_URL }]);
-  await tg("sendMessage", {
+  return normalizePrivatePreferences(data, msg?.from?.language_code);
+}
+
+async function savePrivatePreferences(
+  userId: number,
+  prefs: PrivatePreferences,
+): Promise<boolean> {
+  const { error } = await db.from("telegram_user_preferences").upsert({
+    telegram_user_id: userId,
+    language: prefs.language,
+    timezone: prefs.timezone,
+    favorite_market: prefs.favoriteMarket,
+  }, { onConflict: "telegram_user_id" });
+  return !error;
+}
+
+async function sendPrivateMessage(
+  chatId: number,
+  text: string,
+  keyboard: any[][],
+  messageId?: number,
+): Promise<boolean> {
+  const payload: any = {
     chat_id: chatId,
-    text: privateMenuText(lang) + (lang === "en"
-      ? "\n\nChannel setup: /setup @yourchannel\nConnect a channel to the dashboard: /claimchannel CODE @yourchannel"
-      : "\n\nراه‌اندازی کانال: /setup @yourchannel\nاتصال کانال به داشبورد: /claimchannel CODE @yourchannel"),
+    text,
     parse_mode: "HTML",
     disable_web_page_preview: true,
     reply_markup: { inline_keyboard: keyboard },
+  };
+  if (messageId) {
+    const edited = await tg("editMessageText", { ...payload, message_id: messageId });
+    if (edited?.ok) return true;
+  }
+  const sent = await tg("sendMessage", payload);
+  return !!sent?.ok;
+}
+
+async function renderPrivateMenu(
+  chatId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+  notice?: string,
+): Promise<void> {
+  const links = await botLinks(prefs.language);
+  const setup = prefs.language === "en"
+    ? "\n\nChannel setup: /setup @yourchannel\nConnect a channel to the dashboard: /claimchannel CODE @yourchannel"
+    : "\n\nراه‌اندازی کانال: /setup @yourchannel\nاتصال کانال به داشبورد: /claimchannel CODE @yourchannel";
+  await sendPrivateMessage(
+    chatId,
+    `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${privateUserMenuText(prefs.language, prefs.favoriteMarket)}${setup}`,
+    privateMenuKeyboard(prefs.language, links, DASHBOARD_URL),
+    messageId,
+  );
+}
+
+async function claimPrivateDataRequest(
+  chatId: number,
+  userId: number,
+  action: PrivateView | "calendar",
+  prefs: PrivatePreferences,
+  messageId?: number,
+): Promise<boolean> {
+  const { data, error } = await db.rpc("claim_telegram_private_request", {
+    p_telegram_user_id: userId,
+    p_action: action,
   });
+  if (!error && data?.allowed) return true;
+  const retry = Number(data?.retry_after_seconds ?? 60);
+  const text = error
+    ? (prefs.language === "en"
+        ? "Market data is temporarily unavailable. Please try again shortly."
+        : "داده بازار موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کن.")
+    : prefs.language === "en"
+      ? `Too many requests. Please wait about ${Math.max(1, Math.ceil(retry / 60))} minute(s).`
+      : `درخواست‌ها زیاد شده؛ حدود ${Math.max(1, Math.ceil(retry / 60))} دقیقه صبر کن.`;
+  await sendPrivateMessage(chatId, text, privateBackKeyboard(prefs.language), messageId);
+  return false;
+}
+
+async function fetchPrivatePreview(args: {
+  view: PrivateView;
+  market: PrivateMarket;
+  asset?: string;
+  prefs: PrivatePreferences;
+}): Promise<any | null> {
+  const key = privateCacheKey({
+    lang: args.prefs.language,
+    timezone: args.prefs.timezone,
+    view: args.view,
+    market: args.market,
+    asset: args.asset,
+  });
+  const cached = privateResponseCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  if (!INTERNAL_SECRET) return null;
+  const response = await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-gmib-internal-secret": INTERNAL_SECRET,
+    },
+    body: JSON.stringify({
+      private_preview: {
+        view: args.view,
+        market: args.market,
+        asset: args.asset ?? null,
+        language: args.prefs.language,
+        timezone: args.prefs.timezone,
+      },
+    }),
+  }).catch(() => null);
+  if (!response?.ok) return null;
+  const value = await response.json().catch(() => null);
+  if (!value?.ok) return null;
+  privateResponseCache.set(key, {
+    expiresAt: Date.now() + (args.view === "news" ? 120_000 : 60_000),
+    value,
+  });
+  return value;
+}
+
+function privateDataKeyboard(
+  prefs: PrivatePreferences,
+  market: PrivateMarket,
+  view: PrivateView | "calendar",
+): any[][] {
+  const fa = prefs.language === "fa";
+  const rows: any[][] = [];
+  if (view !== "calendar") {
+    const actions: any[] = [];
+    if (market !== "economy") {
+      actions.push({
+        text: fa ? "💹 قیمت‌ها" : "💹 Prices",
+        callback_data: buildPrivateCallback({ action: "prices", market }),
+      });
+    }
+    actions.push({
+      text: fa ? "📰 خبرها" : "📰 News",
+      callback_data: buildPrivateCallback({ action: "news", market }),
+    });
+    actions.push({
+      text: prefs.favoriteMarket === market
+        ? (fa ? "⭐ بازار محبوب" : "⭐ Favorite")
+        : (fa ? "☆ محبوب کن" : "☆ Make favorite"),
+      callback_data: buildPrivateCallback({ action: "favorite", market }),
+    });
+    rows.push(actions);
+  }
+  rows.push(privateBackKeyboard(prefs.language)[0]);
+  return rows;
+}
+
+async function renderPrivateData(args: {
+  chatId: number;
+  userId: number;
+  prefs: PrivatePreferences;
+  view: PrivateView;
+  market: PrivateMarket;
+  asset?: string;
+  messageId?: number;
+}): Promise<void> {
+  if (!(await claimPrivateDataRequest(
+    args.chatId, args.userId, args.view, args.prefs, args.messageId,
+  ))) return;
+  const result = await fetchPrivatePreview(args);
+  if (!result) {
+    await sendPrivateMessage(
+      args.chatId,
+      args.prefs.language === "en"
+        ? "Market data is temporarily unavailable. No stale or invented value is shown."
+        : "داده بازار موقتاً در دسترس نیست؛ عدد قدیمی یا ساختگی نمایش نمی‌دهیم.",
+      privateBackKeyboard(args.prefs.language),
+      args.messageId,
+    );
+    return;
+  }
+  const text = args.view === "price"
+    ? formatPrivatePrices({
+        market: args.market,
+        points: result.data_points ?? [],
+        lang: args.prefs.language,
+        timezone: args.prefs.timezone,
+        attributions: result.attributions ?? [],
+      })
+    : args.view === "news"
+      ? formatPrivateNews({
+          market: args.market,
+          news: result.news ?? [],
+          lang: args.prefs.language,
+          timezone: args.prefs.timezone,
+        })
+      : String(result.text ?? "");
+  await sendPrivateMessage(
+    args.chatId,
+    text,
+    privateDataKeyboard(args.prefs, args.market, args.view),
+    args.messageId,
+  );
+}
+
+async function renderPrivateCalendar(args: {
+  chatId: number;
+  userId: number;
+  prefs: PrivatePreferences;
+  messageId?: number;
+}): Promise<void> {
+  if (!(await claimPrivateDataRequest(
+    args.chatId, args.userId, "calendar", args.prefs, args.messageId,
+  ))) return;
+  const key = privateCacheKey({
+    lang: args.prefs.language,
+    timezone: args.prefs.timezone,
+    view: "calendar",
+  });
+  const cached = privateResponseCache.get(key);
+  let status = cached && cached.expiresAt > Date.now() ? cached.value : null;
+  if (!status) {
+    const { data, error } = await db.from("calendar_provider_status")
+      .select("active,next_events,last_success_at")
+      .eq("id", true)
+      .maybeSingle();
+    status = error ? { active: false, next_events: [] } : data ?? { active: false, next_events: [] };
+    privateResponseCache.set(key, { expiresAt: Date.now() + 300_000, value: status });
+  }
+  await sendPrivateMessage(
+    args.chatId,
+    formatPrivateCalendar({
+      events: Array.isArray(status.next_events) ? status.next_events : [],
+      lang: args.prefs.language,
+      timezone: args.prefs.timezone,
+      active: status.active !== false,
+    }),
+    privateDataKeyboard(args.prefs, "economy", "calendar"),
+    args.messageId,
+  );
+}
+
+async function renderPrivateMarketChoice(
+  chatId: number,
+  prefs: PrivatePreferences,
+  action: "prices" | "news" | "market",
+  messageId?: number,
+): Promise<void> {
+  const fa = prefs.language === "fa";
+  const text = action === "prices"
+    ? (fa ? "💹 قیمت کدام بازار را می‌خواهی؟" : "💹 Which market prices?")
+    : action === "news"
+      ? (fa ? "📰 خبرهای کدام بازار؟" : "📰 Headlines for which market?")
+      : (fa ? "📊 یک بازار را انتخاب کن؛ ⭐ بازار محبوب توست." : "📊 Choose a market; ⭐ is your favorite.");
+  await sendPrivateMessage(
+    chatId,
+    text,
+    privateMarketKeyboard(prefs.language, action, prefs.favoriteMarket),
+    messageId,
+  );
+}
+
+async function handlePrivateUserCommand(msg: any): Promise<void> {
+  const chatId = msg.chat.id;
+  const userId = msg.from?.id;
+  if (!userId) return;
+  let prefs = await loadPrivatePreferences(msg);
+  const command = parsePrivateCommand(msg.text ?? "");
+
+  if (command.kind === "menu" && command.payload) {
+    const payload = command.payload;
+    if (payload === "fa" || payload === "en") {
+      prefs = { ...prefs, language: payload };
+      await savePrivatePreferences(userId, prefs);
+    } else if (payload.startsWith("price_")) {
+      const asset = parsePrivateAsset(payload.slice("price_".length));
+      if (asset) {
+        await renderPrivateData({ chatId, userId, prefs, view: "price", market: asset.market, asset: asset.symbol });
+        return;
+      }
+    } else if (payload.startsWith("news_")) {
+      const market = parsePrivateMarket(payload.slice("news_".length));
+      if (market) {
+        await renderPrivateData({ chatId, userId, prefs, view: "news", market });
+        return;
+      }
+    } else if (payload === "calendar") {
+      await renderPrivateCalendar({ chatId, userId, prefs });
+      return;
+    } else if (payload.startsWith("markets_")) {
+      const market = parsePrivateMarket(payload.slice("markets_".length));
+      if (market) {
+        await renderPrivateData({ chatId, userId, prefs, view: "market", market });
+        return;
+      }
+    }
+  }
+
+  switch (command.kind) {
+    case "menu":
+      await renderPrivateMenu(chatId, prefs);
+      return;
+    case "help":
+      await sendPrivateMessage(chatId, privateHelpText(prefs.language), privateBackKeyboard(prefs.language));
+      return;
+    case "price":
+      if (command.invalid) {
+        await renderPrivateMenu(chatId, prefs, undefined,
+          prefs.language === "en"
+            ? `I do not support “${command.invalid}” yet. Try BTC, ETH, EUR/USD, gold, or oil.`
+            : `«${command.invalid}» را هنوز پشتیبانی نمی‌کنم. BTC، ETH، EUR/USD، طلا یا نفت را امتحان کن.`);
+      } else if (command.asset) {
+        await renderPrivateData({
+          chatId, userId, prefs, view: "price",
+          market: command.asset.market, asset: command.asset.symbol,
+        });
+      } else if (command.market) {
+        await renderPrivateData({ chatId, userId, prefs, view: "price", market: command.market });
+      } else if (prefs.favoriteMarket === "economy") {
+        await renderPrivateMarketChoice(chatId, prefs, "prices");
+      } else {
+        await sendPrivateMessage(
+          chatId,
+          prefs.language === "en" ? "💹 Choose an asset or view all prices." : "💹 یک دارایی انتخاب کن یا همه قیمت‌ها را ببین.",
+          privateAssetKeyboard(prefs.language, prefs.favoriteMarket),
+        );
+      }
+      return;
+    case "news":
+      if (command.invalid) {
+        await renderPrivateMenu(chatId, prefs, undefined,
+          prefs.language === "en" ? "Choose crypto, forex, gold, oil, or economy news." : "خبر کریپتو، فارکس، طلا، نفت یا اقتصاد را انتخاب کن.");
+      } else {
+        await renderPrivateData({
+          chatId, userId, prefs, view: "news",
+          market: command.market ?? prefs.favoriteMarket,
+        });
+      }
+      return;
+    case "calendar":
+      await renderPrivateCalendar({ chatId, userId, prefs });
+      return;
+    case "markets":
+      if (command.market) {
+        await renderPrivateData({ chatId, userId, prefs, view: "market", market: command.market });
+      } else {
+        await renderPrivateMarketChoice(chatId, prefs, "market");
+      }
+      return;
+    case "language":
+      if (command.language) {
+        prefs = { ...prefs, language: command.language };
+        await savePrivatePreferences(userId, prefs);
+        await renderPrivateMenu(chatId, prefs);
+      } else {
+        await sendPrivateMessage(
+          chatId,
+          prefs.language === "en" ? "🌐 Language and timezone" : "🌐 زبان و منطقه زمانی",
+          privateLanguageKeyboard(prefs.language, prefs.timezone),
+        );
+      }
+      return;
+    case "timezone":
+      if (command.timezone && isValidTimeZone(command.timezone)) {
+        prefs = { ...prefs, timezone: command.timezone };
+        await savePrivatePreferences(userId, prefs);
+        await renderPrivateMenu(chatId, prefs, undefined,
+          prefs.language === "en" ? `Timezone set to ${command.timezone}.` : `منطقه زمانی ${command.timezone} تنظیم شد.`);
+      } else {
+        await sendPrivateMessage(
+          chatId,
+          prefs.language === "en"
+            ? "Send an IANA timezone, for example /timezone Asia/Tehran, or choose below."
+            : "نام منطقه زمانی را بفرست، مثل /timezone Asia/Tehran، یا پایین انتخاب کن.",
+          privateLanguageKeyboard(prefs.language, prefs.timezone),
+        );
+      }
+      return;
+    case "add":
+    case "share":
+      await renderPrivateMenu(chatId, prefs);
+      return;
+    default:
+      await renderPrivateMenu(chatId, prefs, undefined,
+        prefs.language === "en"
+          ? "I do not answer free-form questions yet. Use the buttons or send BTC, gold, or EUR/USD."
+          : "فعلاً به سؤال آزاد جواب نمی‌دهم. از دکمه‌ها استفاده کن یا BTC، طلا یا EUR/USD بفرست.");
+  }
+}
+
+async function handlePrivateCallback(q: any): Promise<boolean> {
+  const parsed = parsePrivateCallback(q.data);
+  if (!parsed) return false;
+  const callbackChat = q.message?.chat;
+  const messageId = q.message?.message_id;
+  const userId = q.from?.id;
+  if (!callbackChat || !userId) return true;
+  if (callbackChat.type !== "private") {
+    const username = await getBotUsername();
+    await tg("answerCallbackQuery", {
+      callback_query_id: q.id,
+      text: username
+        ? `برای قیمت و خبر وارد چت خصوصی شو: t.me/${username}`
+        : "برای قیمت و خبر وارد چت خصوصی GMIB شو.",
+      show_alert: true,
+    });
+    return true;
+  }
+  let prefs = await loadPrivatePreferences({ from: q.from });
+  const answer = async (text?: string) => {
+    await tg("answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text } : {}) });
+  };
+  await answer();
+
+  switch (parsed.action) {
+    case "menu":
+    case "add":
+    case "share":
+      await renderPrivateMenu(callbackChat.id, prefs, messageId);
+      return true;
+    case "help":
+      await sendPrivateMessage(callbackChat.id, privateHelpText(prefs.language), privateBackKeyboard(prefs.language), messageId);
+      return true;
+    case "calendar":
+      await renderPrivateCalendar({ chatId: callbackChat.id, userId, prefs, messageId });
+      return true;
+    case "language":
+      await sendPrivateMessage(
+        callbackChat.id,
+        prefs.language === "en" ? "🌐 Language and timezone" : "🌐 زبان و منطقه زمانی",
+        privateLanguageKeyboard(prefs.language, prefs.timezone),
+        messageId,
+      );
+      return true;
+    case "markets":
+      await renderPrivateMarketChoice(callbackChat.id, prefs, "market", messageId);
+      return true;
+    case "prices":
+      if (parsed.market) {
+        await renderPrivateData({ chatId: callbackChat.id, userId, prefs, view: "price", market: parsed.market, messageId });
+      } else {
+        await renderPrivateMarketChoice(callbackChat.id, prefs, "prices", messageId);
+      }
+      return true;
+    case "news":
+      if (parsed.market) {
+        await renderPrivateData({ chatId: callbackChat.id, userId, prefs, view: "news", market: parsed.market, messageId });
+      } else {
+        await renderPrivateMarketChoice(callbackChat.id, prefs, "news", messageId);
+      }
+      return true;
+    case "price": {
+      const asset = parsePrivateAsset(parsed.asset);
+      if (asset) {
+        await renderPrivateData({
+          chatId: callbackChat.id, userId, prefs, view: "price",
+          market: asset.market, asset: asset.symbol, messageId,
+        });
+      }
+      return true;
+    }
+    case "market":
+      await renderPrivateData({
+        chatId: callbackChat.id, userId, prefs, view: "market",
+        market: parsed.market, messageId,
+      });
+      return true;
+    case "favorite":
+      prefs = { ...prefs, favoriteMarket: parsed.market };
+      await savePrivatePreferences(userId, prefs);
+      await renderPrivateMenu(callbackChat.id, prefs, messageId,
+        prefs.language === "en"
+          ? `${PRIVATE_MARKET_LABELS[parsed.market].en} is now your favorite market.`
+          : `${PRIVATE_MARKET_LABELS[parsed.market].fa} بازار محبوبت شد.`);
+      return true;
+    case "setlang":
+      prefs = { ...prefs, language: parsed.language };
+      await savePrivatePreferences(userId, prefs);
+      await renderPrivateMenu(callbackChat.id, prefs, messageId);
+      return true;
+    case "settz":
+      prefs = { ...prefs, timezone: parsed.timezone };
+      await savePrivatePreferences(userId, prefs);
+      await renderPrivateMenu(callbackChat.id, prefs, messageId,
+        prefs.language === "en" ? `Timezone set to ${parsed.timezone}.` : `منطقه زمانی ${parsed.timezone} تنظیم شد.`);
+      return true;
+  }
 }
 
 async function handlePrivateSetup(msg: any, target: string): Promise<void> {
@@ -524,6 +1009,23 @@ async function handlePrivateSetup(msg: any, target: string): Promise<void> {
   await renderOnboarding(msg.chat.id, row);
 }
 
+async function sendGroupPrivateRedirect(
+  chatId: number,
+  lang: "fa" | "en",
+  payload = "menu",
+): Promise<void> {
+  const username = await getBotUsername();
+  const keyboard = username ? [[{
+    text: lang === "en" ? "💬 Open GMIB privately" : "💬 چت خصوصی GMIB",
+    url: `https://t.me/${username}?start=${payload}`,
+  }]] : undefined;
+  await tg("sendMessage", {
+    chat_id: chatId,
+    text: privateGroupRedirectText(lang),
+    ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+  });
+}
+
 async function handleCommand(msg: any): Promise<void> {
   const chat = msg.chat;
   if (!chat) return;
@@ -535,12 +1037,10 @@ async function handleCommand(msg: any): Promise<void> {
     if (channelClaim) await handleChannelClaim(msg, channelClaim.code, channelClaim.target);
     else if (startPayload?.startsWith("setup_")) await handlePrivateSetup(msg, startPayload.slice("setup_".length));
     else if (setupMatch) await handlePrivateSetup(msg, setupMatch[1]);
-    else if (text.startsWith("/start") || text.startsWith("/help")) {
-      await renderPrivateMenu(chat.id, startPayload === "en" ? "en" : "fa");
-    } else if (parseClaimCommand(text) !== null) {
+    else if (parseClaimCommand(text) !== null) {
       await tg("sendMessage", { chat_id: chat.id, text: messages.fa.claimPrivate });
     } else {
-      await renderPrivateMenu(chat.id, "fa");
+      await handlePrivateUserCommand(msg);
     }
     return;
   }
@@ -554,10 +1054,38 @@ async function handleCommand(msg: any): Promise<void> {
     if (chat.type !== "channel") await handleClaim(msg, row, lang, claim);
     return;
   }
+  const privateCommand = parsePrivateCommand(text);
+  if (chat.type !== "channel" && ["/price", "/prices", "/news", "/calendar", "/events"].includes(command)) {
+    const payload = privateCommand.kind === "price" && privateCommand.asset
+      ? `price_${privateCommand.asset.symbol}`
+      : privateCommand.kind === "news" && privateCommand.market
+        ? `news_${privateCommand.market}`
+        : privateCommand.kind === "calendar" ? "calendar" : "menu";
+    await sendGroupPrivateRedirect(chat.id, lang, payload);
+    return;
+  }
+  if (chat.type !== "channel" && ["/start", "/help"].includes(command)) {
+    const admin = !!from && await isAdmin(String(chat.id), from.id);
+    if (!admin) {
+      await sendGroupPrivateRedirect(chat.id, lang);
+      return;
+    }
+  }
   const configCommands = ["/settings", "/report", "/language", "/markets", "/timezone"];
   if (chat.type === "channel" && configCommands.includes(command)) return;
   if (configCommands.includes(command) && (!from || !(await isAdmin(String(chat.id), from.id)))) {
-    await tg("sendMessage", { chat_id: chat.id, text: t.notAdmin }); return;
+    const username = await getBotUsername();
+    await tg("sendMessage", {
+      chat_id: chat.id,
+      text: t.notAdmin,
+      ...(username ? {
+        reply_markup: { inline_keyboard: [[{
+          text: lang === "en" ? "💬 Open GMIB privately" : "💬 چت خصوصی GMIB",
+          url: `https://t.me/${username}?start=menu`,
+        }]] },
+      } : {}),
+    });
+    return;
   }
   if (command === "/start") {
     if (row?.onboarding_status === "pending" || row?.onboarding_status === "inferred") {
@@ -1090,7 +1618,8 @@ Deno.serve(async (req: Request) => {
   try {
     const update = await req.json();
     if (update.callback_query) {
-      if (!(await handleOnboardingCallback(update.callback_query))) {
+      if (!(await handlePrivateCallback(update.callback_query)) &&
+          !(await handleOnboardingCallback(update.callback_query))) {
         await handleSettingsCallback(update.callback_query);
       }
       return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
