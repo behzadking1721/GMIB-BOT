@@ -288,10 +288,16 @@ export function parseFomcCalendar(html: string): EconomicEvent[] {
   const parts = text.split(/\b(\d{4}) FOMC Meetings\b/);
   for (let i = 1; i < parts.length; i += 2) {
     const year = Number(parts[i]);
-    const body = parts[i + 1] ?? "";
+    // The page ends a year section with a note naming the first meeting of
+    // the next year (e.g. "January 25-26, 2028" inside the 2027 section).
+    // That note is not a meeting in this section; parsing it created a
+    // phantom decision on the first day of the real January meeting.
+    const body = (parts[i + 1] ?? "").split(/\bNote\s*:/i)[0];
     const re = /\b(January|February|March|April|May|June|July|August|September|October|November|December)\b[,\s]+(\d{1,2})-(\d{1,2})\*?/gi;
     for (const m of Array.from(body.matchAll(re))) {
       const after = body.slice(m.index ?? 0, (m.index ?? 0) + 160);
+      const explicitYear = after.slice(m[0].length).match(/^\s*,\s*(\d{4})\b/);
+      if (explicitYear && Number(explicitYear[1]) !== year) continue;
       if (year === 2027 && m[1] === "October") continue; // strategy meeting, no decision
       if (/^[^A-Za-z]*Monetary Policy Strategy Meeting/i.test(after.slice(m[0].length))) continue;
       const starts = zonedTimeToUtc(year, MONTHS[m[1].toLowerCase()], Number(m[3]), 14, 0, "America/New_York");
