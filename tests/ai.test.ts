@@ -261,7 +261,67 @@ describe("Cloudflare provider adapter", () => {
       expect.stringContaining("/ai/run/@cf/zai-org/glm-4.7-flash"),
       expect.objectContaining({ method: "POST" }),
     );
+    const requestBody = JSON.parse(
+      String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(requestBody).toMatchObject({
+      reasoning_effort: "low",
+      chat_template_kwargs: { enable_thinking: false },
+    });
     expect(JSON.stringify(result)).not.toContain("secret-token");
+  });
+
+  it("parses chat content parts and never exposes reasoning", async () => {
+    const provider = createCloudflareAiProvider({
+      accountId: "account", apiToken: "token",
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({
+        success: true,
+        result: {
+          choices: [{
+            finish_reason: "stop",
+            message: {
+              reasoning_content: "private chain of thought",
+              content: [
+                { type: "reasoning", text: "hidden" },
+                { type: "text", text: "{\"text\":\"ok\"}" },
+              ],
+            },
+          }],
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        },
+      }), { status: 200, headers: { "Content-Type": "application/json" } })),
+    });
+    const result = await provider.generate({
+      task: "grounded_qa", language: "fa",
+      model: "@cf/google/gemma-4-26b-a4b-it",
+      systemPrompt: "system", userPrompt: "user",
+      maxOutputTokens: 220, temperature: 0.2,
+      scope: { kind: "shared" },
+    });
+    expect(result.text).toBe("{\"text\":\"ok\"}");
+    expect(result.text).not.toContain("thought");
+  });
+
+  it("classifies reasoning-budget exhaustion as empty length output", async () => {
+    const provider = createCloudflareAiProvider({
+      accountId: "account", apiToken: "token",
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({
+        success: true,
+        result: {
+          choices: [{
+            finish_reason: "length",
+            message: { content: "", reasoning_content: "unfinished" },
+          }],
+        },
+      }), { status: 200, headers: { "Content-Type": "application/json" } })),
+    });
+    await expect(provider.generate({
+      task: "grounded_qa", language: "fa",
+      model: "@cf/zai-org/glm-4.7-flash",
+      systemPrompt: "system", userPrompt: "user",
+      maxOutputTokens: 220, temperature: 0.2,
+      scope: { kind: "shared" },
+    })).rejects.toMatchObject({ code: "provider_empty_output_length" });
   });
 
   it("rejects deprecated/unlisted models and classifies 429", async () => {
