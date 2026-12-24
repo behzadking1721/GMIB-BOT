@@ -91,8 +91,8 @@ describe("slice 5 report design fixtures", () => {
     expect(text).toContain("بیت‌کوین BTC");
     expect(text).toContain("BNB");
     expect(text).toContain("۶۱ ارز از ۹۴");
-    expect(text).toContain("🟢 ▲");
-    expect(text).toContain("🔴 ▼");
+    expect(text).toContain("🟢 بیت‌کوین BTC\n97,250.00 USD  ·  ▲ +2.40%");
+    expect(text).toContain("🔴 سولانا SOL\n214.50 USD  ·  ▼ -0.70%");
     expect(text).toContain("Data provided by CoinGecko");
   });
 
@@ -100,7 +100,8 @@ describe("slice 5 report design fixtures", () => {
     const text = telegramHtmlToPreviewText(reportPreviewText("forex", "fa"));
     expect(text).toContain("نرخ مرجع روزانه، نه قیمت لحظه‌ای");
     expect(text).toContain("شاخص رسمی ICE نیست");
-    expect(text).toContain("Source: ECB statistics via Frankfurter");
+    expect(text).toContain("منبع: ECB via Frankfurter");
+    expect(text).not.toContain("Source: ECB statistics via Frankfurter");
   });
 
   it("separates gold and oil asset preferences in previews", () => {
@@ -153,5 +154,72 @@ describe("slice 5 report design fixtures", () => {
       "🔎 منبع", "⚙️ تنظیمات", "↗️ اشتراک‌گذاری",
     ]);
     expect(JSON.stringify(buttons)).not.toMatch(/donate|حمایت/i);
+  });
+});
+
+describe("slice 5.1 visual readability", () => {
+  const markets: PreviewMarket[] = ["crypto", "forex", "gold", "oil"];
+
+  it.each(markets)("puts %s key numbers in one non-expandable box in fa/en", (market) => {
+    for (const lang of ["fa", "en"] as const) {
+      const html = reportPreviewText(market, lang);
+      const box = html.match(/<blockquote>([\s\S]*?)<\/blockquote>/)?.[1] ?? "";
+      expect(box).not.toBe("");
+      expect(html).not.toContain("<blockquote expandable><b>📊");
+      expect(box).toContain("<code>");
+      if (market === "crypto" || market === "forex" || market === "oil") {
+        expect(box).toContain("\n\n");
+      }
+    }
+  });
+
+  it("does not repeat the common crypto source, quality, time, or note per asset", () => {
+    const html = reportPreviewText("crypto", "fa");
+    expect(html.match(/CoinGecko/g)).toHaveLength(2); // context + required attribution
+    expect(html.match(/🟢 زنده/g)).toHaveLength(2); // header + one context line
+    expect(html.match(/تغییر ۲۴ ساعته/g)).toHaveLength(1);
+    expect(html).toContain("🟢 <b>بیت‌کوین BTC</b>\n<code>97,250.00 USD</code>");
+    expect(html).toContain("ارزش ۱۰۰ ارز برتر");
+  });
+
+  it("keeps forex exceptions without repeating the daily-reference note", () => {
+    const html = reportPreviewText("forex", "fa");
+    expect(html.match(/نرخ مرجع روزانه، نه قیمت لحظه‌ای/g)).toHaveLength(1);
+    expect(html).toContain("شاخص رسمی ICE نیست");
+    expect(html).toContain("ECB via Frankfurter; GMIB calculation");
+    expect(html).toContain("🟢 <b>یورو / دلار EUR/USD</b>\n<code>1.0842</code>");
+  });
+
+  it("separates every visible headline and folds only extras", () => {
+    const html = reportPreviewText("crypto", "fa");
+    const news = html.split("📰 مهم‌ترین خبرها</b>\n\n")[1];
+    expect(news).toContain("</i>\n\n");
+    expect(html).toContain("<blockquote expandable><b>2 خبر دیگر</b>");
+    expect(html.match(/<blockquote expandable>/g)).toHaveLength(1);
+    expect(html).not.toContain("Spot bitcoin funds recorded another day");
+  });
+
+  it("keeps partial data readable and labels the exception once", () => {
+    const out = formatReport("commodities", {
+      metrics: [],
+      dataPoints: [
+        {
+          symbol: "XAUUSD", label: { fa: "طلای جهانی XAU/USD", en: "Gold XAU/USD" },
+          value: 2648.3, changePct: null, unit: "USD/oz", decimals: 2,
+          source: "Gold-API.com", asOf: "2026-12-24T10:00:00Z", quality: "live",
+        },
+        {
+          symbol: "BRENT", label: { fa: "نفت برنت", en: "Brent crude" },
+          value: null, changePct: null, source: "U.S. EIA",
+          asOf: "2026-12-01T00:00:00Z", dateOnly: true, quality: "unavailable",
+        },
+      ],
+      news: [], summary: "", dataQuality: "delayed",
+      lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
+    }, "fa");
+    expect(out).toContain("<blockquote>⚪ <b>طلای جهانی XAU/USD</b>");
+    expect(out).toContain("\n\n⚪ <b>نفت برنت</b>\nداده تازه در دسترس نیست");
+    expect(out).toContain("U.S. EIA · 🔴 در دسترس نیست");
+    expect(out.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
   });
 });

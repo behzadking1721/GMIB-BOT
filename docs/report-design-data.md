@@ -5,9 +5,13 @@ Status: draft PR only. Nothing in this document activates production by itself.
 ## Product shape
 
 GMIB reports are short Telegram messages for crypto, forex, gold, and oil.
-Each report has a market color square, a factual hook, key numbers with
-source/time/quality, 3–5 ranked headlines in an expandable quote, and
-Source / Settings / Share buttons. There is no donation button under reports.
+Each report has a market color square, a factual hook, key numbers in one
+non-expandable Telegram quote/text box, and Source / Settings / Share buttons.
+Each asset is a two-line card separated by a blank line. Common
+source/time/quality/note metadata appears once below the box; only genuine
+per-asset exceptions stay with that asset. Three headlines are visible with
+blank lines between them, and any remaining headlines are in an expandable
+quote. There is no donation button under reports.
 Normal reports target at most about 2,500 characters; the hard Telegram
 safety limit remains 3,900 characters.
 
@@ -73,9 +77,9 @@ live futures, and the report labels them that way.
 
 Candidate news from the chat's allowed sources is ranked by importance,
 breaking flag, recency, and source quality. Near-identical headlines are
-removed with token similarity, then at most five are shown. Summaries are
-extractive first sentences only. English summaries are omitted from Persian
-reports to avoid a long untranslated block.
+removed with token similarity, then at most five are shown. Headlines are
+linked directly and source/time sits on a separate muted line; summaries are
+not dumped into the message, keeping the report scannable.
 
 ## Dashboard preview
 

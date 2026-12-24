@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import {
-  reportPreviewText, telegramHtmlToPreviewText, type PreviewMarket,
+  reportPreviewText, type PreviewMarket,
 } from "@/lib/report-preview";
 
 interface NewsItem {
@@ -101,13 +101,16 @@ export default function MarketsPage() {
         </CardHeader>
         <CardContent>
           <div className="mx-auto max-w-xl rounded-3xl border border-purple-800/70 bg-[#0e1621] p-4 shadow-xl">
-            <pre
+            <div
               dir={previewLang === "fa" ? "rtl" : "ltr"}
               lang={previewLang}
-              className="whitespace-pre-wrap break-words font-sans text-[13px] leading-6 text-slate-100"
-            >
-              {telegramHtmlToPreviewText(reportPreviewText(previewMarket, previewLang))}
-            </pre>
+              className="whitespace-pre-wrap break-words font-sans text-[13px] leading-7 text-slate-100 [&_a]:text-sky-300 [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:rounded-xl [&_blockquote]:border-s-4 [&_blockquote]:border-amber-400/70 [&_blockquote]:bg-white/[0.04] [&_blockquote]:px-3 [&_blockquote]:py-2 [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_i]:text-slate-400"
+              // Fixture-only preview. reportPreviewText escapes all dynamic
+              // fixture text before adding Telegram's structural tags.
+              dangerouslySetInnerHTML={{
+                __html: reportPreviewText(previewMarket, previewLang),
+              }}
+            />
             <div className="mt-4 grid grid-cols-3 gap-2 text-center text-xs text-sky-300">
               <span className="rounded-lg bg-white/5 px-2 py-2">🔎 {previewLang === "fa" ? "منبع" : "Source"}</span>
               <span className="rounded-lg bg-white/5 px-2 py-2">⚙️ {previewLang === "fa" ? "تنظیمات" : "Settings"}</span>

@@ -1,5 +1,5 @@
 import {
-  cleanHeadline, extractiveSummary, formatNumber, headlineTopicFa, rankAndDedupeNews,
+  cleanHeadline, formatNumber, headlineTopicFa, rankAndDedupeNews,
   type DataQuality, type MarketDatum,
 } from "../_shared/market-data.ts";
 
@@ -16,6 +16,7 @@ export interface NewsItem {
 }
 export interface Metric {
   label: string;
+  labelFa?: string;
   value: string;
   change?: string;
   quality?: DataQuality;
@@ -143,40 +144,134 @@ export const REPORT_TARGET_CHARS = 2500;
 
 function direction(changePct: number | null | undefined): string {
   if (changePct === null || changePct === undefined || !Number.isFinite(changePct)) return "⚪";
-  if (changePct > 0.005) return "🟢 ▲";
-  if (changePct < -0.005) return "🔴 ▼";
-  return "⚪ ●";
+  if (changePct > 0.005) return "🟢";
+  if (changePct < -0.005) return "🔴";
+  return "⚪";
+}
+function directionArrow(changePct: number | null | undefined): string {
+  if (changePct === null || changePct === undefined || !Number.isFinite(changePct)) return "";
+  if (changePct > 0.005) return "▲ ";
+  if (changePct < -0.005) return "▼ ";
+  return "● ";
 }
 function changeText(changePct: number | null | undefined): string {
   if (changePct === null || changePct === undefined || !Number.isFinite(changePct)) return "";
-  return ` ${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%`;
+  return `${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%`;
 }
-function datumLine(datum: MarketDatum, lang: "fa" | "en", timeZone: string): string {
+function dominant<T>(values: T[]): T | undefined {
+  const counts = new Map<T, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  let best: T | undefined;
+  let bestCount = 0;
+  counts.forEach((count, value) => {
+    if (count > bestCount) { best = value; bestCount = count; }
+  });
+  return best;
+}
+function datumAsOf(datum: MarketDatum, lang: "fa" | "en", timeZone: string): string {
+  if (!datum.asOf) return "";
+  if (!datum.dateOnly) return dateTime(datum.asOf, lang, timeZone);
+  const parsed = new Date(datum.asOf);
+  if (Number.isNaN(parsed.getTime())) return datum.asOf;
+  return new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en-GB", {
+    timeZone: "UTC", day: "numeric", month: "short",
+  }).format(parsed);
+}
+
+interface DataContext {
+  source?: string;
+  quality?: DataQuality;
+  asOf?: string;
+  note?: string;
+}
+
+function dataContext(dataPoints: MarketDatum[], lang: "fa" | "en", timeZone: string): DataContext {
+  if (!dataPoints.length) return {};
+  return {
+    source: dominant(dataPoints.map((datum) => datum.source)),
+    quality: dominant(dataPoints.map((datum) => datum.quality)),
+    asOf: dominant(dataPoints.map((datum) => datumAsOf(datum, lang, timeZone))),
+    note: dominant(dataPoints.map((datum) => datum.note?.[lang] ?? "")),
+  };
+}
+
+function datumCard(
+  datum: MarketDatum,
+  lang: "fa" | "en",
+  timeZone: string,
+  context: DataContext,
+): string {
   const label = datum.label[lang];
+  const exceptions: string[] = [];
+  if (datum.source !== context.source) exceptions.push(datum.source);
+  if (datum.quality !== context.quality) exceptions.push(QUALITY[datum.quality][lang]);
+  const asOf = datumAsOf(datum, lang, timeZone);
+  if (asOf && asOf !== context.asOf) exceptions.push(asOf);
+  const note = datum.note?.[lang] ?? "";
+  if (note && note !== context.note) exceptions.push(note);
+  const exceptionLine = exceptions.length
+    ? `\n<i>${escapeHtml(exceptions.join(" · "))}</i>`
+    : "";
+
   if (datum.value === null || datum.quality === "unavailable") {
-    return `⚪ <b>${escapeHtml(label)}</b> — ${lang === "fa" ? "داده تازه در دسترس نیست" : "fresh data unavailable"}`;
+    return `⚪ <b>${escapeHtml(label)}</b>\n` +
+      `${lang === "fa" ? "داده تازه در دسترس نیست" : "Fresh data unavailable"}${exceptionLine}`;
   }
   const unit = datum.unit ? ` ${datum.unit}` : "";
-  const asOf = datum.asOf
-    ? ` · ${datum.dateOnly ? dateTime(datum.asOf, lang, "UTC").replace(/،?\s*\d{1,2}:\d{2}.*$/, "") : dateTime(datum.asOf, lang, timeZone)}`
+  const change = changeText(datum.changePct);
+  const changePart = change
+    ? `  ·  ${directionArrow(datum.changePct)}<b>${escapeHtml(change)}</b>`
     : "";
-  const note = datum.note ? ` · ${datum.note[lang]}` : "";
-  return `${direction(datum.changePct)} <b>${escapeHtml(label)}</b>  <code>${escapeHtml(formatNumber(datum.value, datum.decimals ?? 2) + unit + changeText(datum.changePct))}</code>\n` +
-    `   <i>${escapeHtml(datum.source)} · ${QUALITY[datum.quality][lang]}${escapeHtml(asOf + note)}</i>`;
+  return `${direction(datum.changePct)} <b>${escapeHtml(label)}</b>\n` +
+    `<code>${escapeHtml(formatNumber(datum.value, datum.decimals ?? 2) + unit)}</code>${changePart}${exceptionLine}`;
 }
-function metricLine(metric: Metric, lang: "fa" | "en", timeZone: string): string {
+
+function metricCard(metric: Metric, lang: "fa" | "en"): string {
   const numericChange = metric.change ? Number(metric.change.replace("%", "")) : null;
-  const mark = numericChange !== null && Number.isFinite(numericChange)
+  const hasChange = numericChange !== null && Number.isFinite(numericChange);
+  const mark = hasChange
     ? direction(numericChange)
     : metric.quality === "unavailable" ? "⚪" : "🟡";
-  const suffix = metric.change ? ` ${metric.change}` : "";
-  const source = metric.source
-    ? `\n   <i>${escapeHtml(metric.source)}${metric.asOf ? ` · ${escapeHtml(dateTime(metric.asOf, lang, timeZone))}` : ""}</i>`
+  const label = lang === "fa" && metric.labelFa ? metric.labelFa : metric.label;
+  const changePart = metric.change
+    ? `  ·  ${hasChange ? directionArrow(numericChange) : ""}<b>${escapeHtml(metric.change)}</b>`
     : "";
-  return `${mark} <b>${escapeHtml(metric.label)}</b>  <code>${escapeHtml((metric.value || "—") + suffix)}</code>${source}`;
+  return `${mark} <b>${escapeHtml(label)}</b>\n` +
+    `<code>${escapeHtml(metric.value || "—")}</code>${changePart}`;
 }
+
+function dataContextLine(
+  dataPoints: MarketDatum[],
+  metrics: Metric[],
+  lang: "fa" | "en",
+  timeZone: string,
+  context: DataContext,
+): string {
+  const parts: string[] = [];
+  const metricSources = Array.from(new Set(metrics.map((metric) => metric.source).filter(Boolean)));
+  const source = context.source ?? (metricSources.length === 1 ? metricSources[0] : undefined);
+  if (source) parts.push(`${lang === "fa" ? "منبع" : "Source"}: ${source}`);
+  if (context.quality) parts.push(QUALITY[context.quality][lang]);
+  if (context.asOf) parts.push(context.asOf);
+  if (context.note) parts.push(context.note);
+  if (!dataPoints.length && metrics.length) {
+    const qualities = Array.from(new Set(metrics.map((metric) => metric.quality).filter(Boolean)));
+    if (qualities.length === 1) parts.push(QUALITY[qualities[0] as DataQuality][lang]);
+    const times = Array.from(new Set(metrics
+      .map((metric) => metric.asOf ? dateTime(metric.asOf, lang, timeZone) : "")
+      .filter(Boolean)));
+    if (times.length === 1) parts.push(times[0]);
+  }
+  return parts.length ? `<i>${escapeHtml(parts.join(" · "))}</i>` : "";
+}
+
 function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: number): string {
   if (data.mood) return data.mood[lang];
+  if (type === "forex") {
+    return lang === "fa"
+      ? "نرخ مرجع روزانه بانک مرکزی اروپا؛ برای نگاه کلی بازار است، نه قیمت لحظه‌ای معامله."
+      : "Daily ECB reference rates for a market overview, not live tradable quotes.";
+  }
   const available = (data.dataPoints ?? []).filter((datum) => datum.value !== null);
   const movers = available.filter((datum) => datum.changePct !== null);
   if (movers.length) {
@@ -188,11 +283,6 @@ function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: numb
     return lang === "fa"
       ? `${strongest.label.fa} با ${Math.abs(strongest.changePct ?? 0).toFixed(2)}٪ ${sign}، پرتحرک‌ترین بخش این گزارش است؛ ${newsCount} خبر مهم هم پایین آمده.`
       : `${strongest.label.en} is the biggest mover here, ${sign} ${Math.abs(strongest.changePct ?? 0).toFixed(2)}%; ${newsCount} key headlines follow.`;
-  }
-  if (type === "forex") {
-    return lang === "fa"
-      ? "این‌ها نرخ مرجع روزانه‌اند، نه قیمت لحظه‌ای معامله؛ تاریخ هر نرخ کنارش آمده."
-      : "These are daily reference rates, not live tradable quotes; each rate shows its date.";
   }
   return lang === "fa"
     ? "عددهای اصلی و مهم‌ترین خبرها، کوتاه و بدون شلوغی."
@@ -216,9 +306,7 @@ export function formatReport(type: Market, data: ReportData, lang: "fa" | "en"):
 function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimit: number): string {
   const identity = MARKET_IDENTITY[type];
   const timeZone = data.timeZone || "Asia/Tehran";
-  const lines: string[] = [];
   const shownNews = data.news.slice(0, newsLimit);
-
   const symbols = new Set((data.dataPoints ?? []).map((point) => point.symbol));
   const title = type === "commodities" && symbols.has("XAUUSD") && !symbols.has("BRENT")
     ? (lang === "fa" ? "طلا | نگاه سریع بازار" : "Gold | Market snapshot")
@@ -227,86 +315,106 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       : TITLES[type][lang];
   const icon = type === "commodities" && !symbols.has("XAUUSD") ? "🛢️" : identity.icon;
   const square = type === "commodities" && !symbols.has("XAUUSD") ? "🟫" : identity.square;
-  lines.push(`${square} ${icon} <b><u>${escapeHtml(title)}</u></b>`);
-  lines.push(`📅 ${escapeHtml(dateTime(data.lastUpdated, lang, timeZone))} · <code>${escapeHtml(timeZone)}</code> · ${QUALITY[data.dataQuality][lang]}`);
-  lines.push(`<blockquote>${escapeHtml(hook(type, data, lang, shownNews.length))}</blockquote>`);
-  lines.push("");
-  lines.push(`<b>${lang === "fa" ? "📊 عددهای مهم" : "📊 Key numbers"}</b>`);
+  const zoneLabel = timeZone === "Asia/Tehran"
+    ? (lang === "fa" ? "تهران" : "Tehran")
+    : timeZone;
 
-  if (data.dataPoints?.length) {
-    lines.push(...data.dataPoints.map((datum) => datumLine(datum, lang, timeZone)));
-    if (data.metrics.length) {
-      lines.push(...data.metrics.map((metric) => metricLine(metric, lang, timeZone)));
-    }
-  } else if (data.metrics.length) {
-    lines.push(...data.metrics.map((metric) => metricLine(metric, lang, timeZone)));
-  } else {
-    lines.push(lang === "fa" ? "داده قابل اتکایی در دسترس نیست." : "No reliable market data is available.");
-  }
+  const sections: string[] = [
+    `${square} ${icon} <b><u>${escapeHtml(title)}</u></b>\n` +
+      `📅 ${escapeHtml(dateTime(data.lastUpdated, lang, timeZone))} · ${escapeHtml(zoneLabel)} · ${QUALITY[data.dataQuality][lang]}`,
+    `<i>${escapeHtml(hook(type, data, lang, shownNews.length))}</i>`,
+  ];
+
+  const dataPoints = data.dataPoints ?? [];
+  const context = dataContext(dataPoints, lang, timeZone);
+  const cards = [
+    ...dataPoints.map((datum) => datumCard(datum, lang, timeZone, context)),
+    ...data.metrics.map((metric) => metricCard(metric, lang)),
+  ];
+  const contextLine = dataContextLine(dataPoints, data.metrics, lang, timeZone, context);
+  sections.push(
+    `<b>${lang === "fa" ? "📊 عددهای مهم" : "📊 Key numbers"}</b>\n\n` +
+      (cards.length
+        ? `<blockquote>${cards.join("\n\n")}</blockquote>${contextLine ? `\n${contextLine}` : ""}`
+        : (lang === "fa" ? "داده قابل اتکایی در دسترس نیست." : "No reliable market data is available.")),
+  );
 
   if (data.economicEvents?.length) {
-    lines.push("", `<b>${lang === "fa" ? "🗓 رویدادهای پیش‌رو" : "🗓 Upcoming events"}</b>`);
-    for (const event of data.economicEvents.slice(0, 4)) {
+    const eventCards = data.economicEvents.slice(0, 4).map((event) => {
       const name = lang === "fa" && event.titleFa ? event.titleFa : event.title;
       const url = safeUrl(event.url);
       const nameText = url ? `<a href="${escapeHtml(url)}">${escapeHtml(name)}</a>` : escapeHtml(name);
-      lines.push(`${IMPACT_LABEL[event.impact][lang]} · ${flag(event.currency)} <b>${escapeHtml(event.currency)}</b> · <code>${escapeHtml(shortTime(event.startsAt, lang, timeZone))}</code>`);
-      lines.push(`   ${nameText}`);
       const figures: string[] = [];
       if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"} <code>${escapeHtml(event.actual)}</code>`);
       if (event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"} <code>${escapeHtml(event.forecast)}</code>`);
       if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"} <code>${escapeHtml(event.previous)}</code>`);
-      if (figures.length) lines.push(`   ${figures.join(" · ")}`);
-    }
+      return `${IMPACT_LABEL[event.impact][lang]} · ${flag(event.currency)} <b>${escapeHtml(event.currency)}</b> · <code>${escapeHtml(shortTime(event.startsAt, lang, timeZone))}</code>\n` +
+        `${nameText}${figures.length ? `\n<i>${figures.join(" · ")}</i>` : ""}`;
+    });
     const provider = data.economicEvents[0]?.sourceName;
-    if (provider) {
-      lines.push(`<i>${lang === "fa" ? "منبع تقویم" : "Calendar source"}: ${escapeHtml(provider)}</i>`);
-    }
+    sections.push(
+      `<b>${lang === "fa" ? "🗓 رویدادهای پیش‌رو" : "🗓 Upcoming events"}</b>\n\n` +
+        eventCards.join("\n\n") +
+        (provider ? `\n\n<i>${lang === "fa" ? "منبع تقویم" : "Calendar source"}: ${escapeHtml(provider)}</i>` : ""),
+    );
   }
 
   if (data.summary) {
-    lines.push("", `<b>${lang === "fa" ? "📌 جمع‌بندی" : "📌 Overview"}</b>`, escapeHtml(data.summary));
+    sections.push(
+      `<b>${lang === "fa" ? "📌 جمع‌بندی" : "📌 Overview"}</b>\n\n${escapeHtml(data.summary)}`,
+    );
   }
 
-  lines.push("", `<b>${lang === "fa" ? "📰 مهم‌ترین خبرها" : "📰 Top headlines"}</b>`);
+  const newsCard = (item: NewsItem, index: number): string => {
+    const headline = cleanHeadline(item.title, lang);
+    const url = safeUrl(item.url);
+    const topic = lang === "fa" && !/[\u0600-\u06ff]/.test(headline)
+      ? `[${headlineTopicFa(item.title)}] `
+      : "";
+    const headlineText = escapeHtml(topic + headline);
+    const linkedHeadline = url
+      ? `<a href="${escapeHtml(url)}">${headlineText}</a>`
+      : headlineText;
+    const importance = (item.importance ?? 0) >= 5 || item.is_breaking ? "🔴 " : "";
+    const source = item.source_name || sourceLabel(item.url);
+    const time = item.published_at ? shortTime(item.published_at, lang, timeZone) : "";
+    const meta = [source, time].filter(Boolean).join(" · ");
+    return `${importance}<b>${index + 1}.</b> ${linkedHeadline}` +
+      (meta ? `\n<i>${escapeHtml(meta)}</i>` : "");
+  };
+
   if (shownNews.length) {
-    const newsLines: string[] = [];
-    shownNews.forEach((item, index) => {
-      const title = cleanHeadline(item.title, lang);
-      const url = safeUrl(item.url);
-      const source = item.source_name || sourceLabel(item.url);
-      const sourceText = source && url
-        ? `<a href="${escapeHtml(url)}">${escapeHtml(source)}</a>`
-        : escapeHtml(source);
-      const time = item.published_at ? ` · ${shortTime(item.published_at, lang, timeZone)}` : "";
-      const importance = (item.importance ?? 0) >= 5 || item.is_breaking
-        ? "🔴"
-        : (item.importance ?? 0) >= 4 ? "🟠" : "•";
-      const topic = lang === "fa" && !/[\u0600-\u06ff]/.test(title)
-        ? `[${headlineTopicFa(item.title)}] `
-        : "";
-      newsLines.push(`${importance} <b>${index + 1}. ${escapeHtml(topic + title)}</b>`);
-      const summary = extractiveSummary(item.summary, 150);
-      // Persian reports do not dump a long English summary. The original
-      // headline stays linked; only Persian summaries are shown in fa mode.
-      if (summary && (lang === "en" || /[\u0600-\u06ff]/.test(summary))) {
-        newsLines.push(`   ${escapeHtml(summary)}`);
-      }
-      if (sourceText || time) newsLines.push(`   <i>${sourceText}${escapeHtml(time)}</i>`);
-    });
-    lines.push(`<blockquote expandable>${newsLines.join("\n")}</blockquote>`);
+    const visible = shownNews.slice(0, 3).map(newsCard).join("\n\n");
+    const extra = shownNews.slice(3);
+    const extraBlock = extra.length
+      ? `\n\n<blockquote expandable><b>${lang === "fa" ? `${extra.length} خبر دیگر` : `${extra.length} more headlines`}</b>\n\n` +
+        `${extra.map((item, index) => newsCard(item, index + 3)).join("\n\n")}</blockquote>`
+      : "";
+    sections.push(
+      `<b>${lang === "fa" ? "📰 مهم‌ترین خبرها" : "📰 Top headlines"}</b>\n\n${visible}${extraBlock}`,
+    );
   } else {
-    lines.push(lang === "fa" ? "خبر تازه و مرتبطی پیدا نشد." : "No fresh relevant headlines were found.");
+    sections.push(
+      `<b>${lang === "fa" ? "📰 مهم‌ترین خبرها" : "📰 Top headlines"}</b>\n\n` +
+        (lang === "fa" ? "خبر تازه و مرتبطی پیدا نشد." : "No fresh relevant headlines were found."),
+    );
   }
 
-  const attributions = Array.from(new Set(data.attributions ?? [])).filter(Boolean);
-  lines.push("");
-  lines.push(`<i>${lang === "fa"
-    ? "این گزارش اطلاع‌رسانی است، نه توصیه خرید یا فروش."
-    : "For information only — not buy or sell advice."}</i>`);
-  if (attributions.length) lines.push(`<i>${escapeHtml(attributions.join(" · "))}</i>`);
-  lines.push(`${square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b>`);
-  return lines.join("\n");
+  const attributions = Array.from(new Set(data.attributions ?? [])).filter((attribution) => {
+    const normalized = attribution.toLowerCase();
+    if (normalized.includes("data provided by")) return true;
+    if (!context.source) return true;
+    const sourceTokens = context.source.toLowerCase().split(/[^a-z0-9.]+/).filter((token) => token.length > 2);
+    return !sourceTokens.every((token) => normalized.includes(token));
+  });
+  const footer = [
+    ...attributions.map((attribution) => `<i>${escapeHtml(attribution)}</i>`),
+    `${square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · <i>${lang === "fa"
+      ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش"
+      : "Information only, not buy/sell advice"}</i>`,
+  ].join("\n");
+  sections.push(footer);
+  return sections.join("\n\n");
 }
 
 export interface ReportButton { text: string; url?: string; callback_data?: string; }
