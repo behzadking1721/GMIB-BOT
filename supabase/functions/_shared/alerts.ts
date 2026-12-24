@@ -429,6 +429,7 @@ export function formatCalendarAlert(args: {
   title: string; titleFa?: string; currency: string; timeText: string;
   forecast?: string; previous?: string; actual?: string;
   sourceName: string; url?: string; market?: string;
+  impact?: string; resultNote?: string; official?: boolean;
 }): string {
   const fa = args.lang === "fa";
   const market = args.market ?? "forex";
@@ -443,19 +444,23 @@ export function formatCalendarAlert(args: {
     `${escapeAlertHtml(title)} · ${escapeAlertHtml(args.currency)}`,
     "",
     `${fa ? "زمان انتشار" : "Release time"}: ${escapeAlertHtml(args.timeText)}`,
+    ...(args.impact ? [`${fa ? "اثر مورد انتظار GMIB" : "GMIB expected impact"}: ${escapeAlertHtml(args.impact)}`] : []),
   ];
   if (args.kind === "result") {
     if (args.actual) rows.push(`${fa ? "عدد واقعی" : "Actual"}: <b>${escapeAlertHtml(args.actual)}</b>`);
-    if (args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
+    if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
     if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${escapeAlertHtml(args.previous)}`);
-    if (args.actual && args.forecast) {
+    if (args.official) rows.push(fa ? "بدون پیش‌بینی اجماع؛ مقایسه فقط با مقدار قبلی رسمی است." : "No consensus forecast; comparison is with the official previous value only.");
+    if (args.actual && args.forecast && !args.official) {
       rows.push("", fa
         ? "مقایسه با پیش‌بینی در بالا آمده است؛ جهت اثر به بازار و جزئیات گزارش بستگی دارد."
         : "Compare actual with forecast above; market impact depends on the full release.");
     }
   } else {
-    if (args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
+    if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
     if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${escapeAlertHtml(args.previous)}`);
+    if (args.official) rows.push(fa ? "پیش‌بینی اجماع بازار نمایش داده نمی‌شود؛ فقط داده رسمی منبع." : "No consensus forecast is shown; official source data only.");
+    if (args.resultNote) rows.push(escapeAlertHtml(args.resultNote));
     rows.push("", fa
       ? "برای نوسان کوتاه‌مدت آماده باشید؛ این هشدار توصیه معاملاتی نیست."
       : "Expect possible short-term volatility; this is not trading advice.");

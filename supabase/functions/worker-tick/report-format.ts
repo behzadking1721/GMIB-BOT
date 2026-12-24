@@ -34,6 +34,7 @@ export interface EconomicEventItem {
   actual?: string;
   url?: string;
   sourceName: string;
+  provider?: string;
 }
 export interface ReportData {
   metrics: Metric[];
@@ -376,19 +377,20 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const eventCards = data.economicEvents.slice(0, 4).map((event) => {
       const name = lang === "fa" && event.titleFa ? event.titleFa : event.title;
       const url = safeUrl(event.url);
-      const nameText = url ? `<a href="${escapeHtml(url)}">${escapeHtml(name)}</a>` : escapeHtml(name);
+      const source = displaySourceName(event.sourceName) || event.sourceName;
+      const sourceText = url ? `<a href="${escapeHtml(url)}">${escapeHtml(source)}</a>` : escapeHtml(source);
       const figures: string[] = [];
-      if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"} <code>${escapeHtml(event.actual)}</code>`);
-      if (event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"} <code>${escapeHtml(event.forecast)}</code>`);
-      if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"} <code>${escapeHtml(event.previous)}</code>`);
-      return `${IMPACT_LABEL[event.impact][lang]} · ${flag(event.currency)} <b>${escapeHtml(event.currency)}</b> · <code>${escapeHtml(shortTime(event.startsAt, lang, timeZone))}</code>\n` +
-        `${nameText}${figures.length ? `\n<i>${figures.join(" · ")}</i>` : ""}`;
+      if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"} ${escapeHtml(event.actual)}`);
+      if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"} ${escapeHtml(event.forecast)}`);
+      if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"} ${escapeHtml(event.previous)}`);
+      return `${IMPACT_LABEL[event.impact][lang]} · ${flag(event.currency)} ${escapeHtml(event.currency)} · ${escapeHtml(shortTime(event.startsAt, lang, timeZone))}\n` +
+        `${escapeHtml(name)}${figures.length ? `\n${figures.join(" · ")}` : ""}\n${sourceText}`;
     });
-    const provider = data.economicEvents[0]?.sourceName;
+    const official = data.economicEvents.some((e) => e.provider === "official");
     sections.push(
       `<b>${lang === "fa" ? "🗓 رویدادهای پیش‌رو" : "🗓 Upcoming events"}</b>\n\n` +
-        eventCards.join("\n\n") +
-        (provider ? `\n\n<i>${lang === "fa" ? "منبع تقویم" : "Calendar source"}: ${escapeHtml(provider)}</i>` : ""),
+        `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>` +
+        (official ? `\n<i>${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی اجماع بازار" : "Official calendar; no consensus forecast"}</i>` : ""),
     );
   }
 

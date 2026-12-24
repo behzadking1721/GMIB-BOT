@@ -1,7 +1,8 @@
 # Slice 6 — breaking news, economic calendar, sharp moves
 
-Status: draft PR only. Nothing in this slice is live until the activation
-order below is explicitly approved and executed.
+Status: slice 6 was merged/activated separately. Slice 6.1 adds the
+official free calendar provider; see docs/official-economic-calendar.md.
+That follow-up is draft-only until its own activation is approved.
 
 ## What alerts, and what never does
 
@@ -49,8 +50,9 @@ recorded as `unpin_failed`.
 
 ## Economic calendar: lawful provider gate
 
-No calendar provider is active by default, and no unlawful feed is
-enabled by this slice:
+Slice 6 originally had no active provider by default. Slice 6.1 makes
+the official agency/central-bank provider the default (no forecast), while
+no unlawful feed is enabled:
 
 - `GMIB_CALENDAR_PROVIDER=licensed-api` + `GMIB_CALENDAR_API_URL` +
   `GMIB_CALENDAR_API_KEY`: supported route. The endpoint must return

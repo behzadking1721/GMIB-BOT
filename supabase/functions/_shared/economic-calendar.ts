@@ -15,6 +15,13 @@
 export type CalendarImpact = "high" | "medium" | "low" | "holiday" | "unknown";
 
 export interface EconomicEvent {
+  id?: string;
+  provider?: string;
+  sourceId?: string;
+  referencePeriod?: string;
+  veryImportant?: boolean;
+  resultStatus?: "official" | "pending-official-api" | "delayed-official-api" | "pending-official-release" | "key-required" | "unverified";
+  resultNote?: string;
   title: string;
   /** Persian label when a known indicator translation exists. */
   titleFa?: string;
@@ -148,7 +155,7 @@ export function selectUpcomingEvents(
 
 // ---- Slice 6 provider interface + alert classification ----
 
-export type CalendarProviderId = "none" | "forex-factory-consented" | "licensed-api";
+export type CalendarProviderId = "official" | "none" | "forex-factory-consented" | "licensed-api";
 export interface CalendarProviderStatus {
   provider: CalendarProviderId;
   active: boolean;
@@ -171,7 +178,19 @@ export interface CalendarProvider {
 export function calendarProviderStatus(
   env: Record<string, string | undefined>,
 ): CalendarProviderStatus {
-  const selected = (env.GMIB_CALENDAR_PROVIDER ?? "").trim().toLowerCase();
+  const selected = (env.GMIB_CALENDAR_PROVIDER ?? (env.GMIB_FF_CALENDAR_ENABLED === "true" ? "forex-factory-consented" : "official")).trim().toLowerCase();
+  if (selected === "official" || selected === "") {
+    return {
+      provider: "official",
+      active: true,
+      reason: "Official free calendar active: Federal Reserve, BLS, BEA, ECB, Census and EIA. GMIB impact; no consensus forecast. BEA/EIA results need free API keys; Census/PPI results are warning-only until verified.",
+      supportsActual: true,
+      cacheTtlMinutes: 30,
+    };
+  }
+  if (selected === "none") {
+    return { provider: "none", active: false, reason: "Calendar disabled by operator (GMIB_CALENDAR_PROVIDER=none).", supportsActual: false, cacheTtlMinutes: 360 };
+  }
   if (selected === "licensed-api") {
     const hasKey = Boolean(env.GMIB_CALENDAR_API_KEY);
     return {
@@ -236,6 +255,7 @@ export function parseLicensedCalendarPayload(payload: unknown): EconomicEvent[] 
 }
 
 export function isVeryImportantEvent(event: EconomicEvent): boolean {
+  if (typeof event.veryImportant === "boolean") return event.veryImportant;
   return /\b(non-?farm payrolls?|nfp|federal funds rate|interest rate decision|rate decision|fomc|monetary policy decision)\b/i.test(event.title) ||
     (event.impact === "high" && /\b(cpi|core pce|gdp)\b/i.test(event.title) && event.currency === "USD");
 }
@@ -243,6 +263,7 @@ export function isMajorCalendarEvent(event: EconomicEvent): boolean {
   return event.impact === "high" || isVeryImportantEvent(event);
 }
 export function calendarEventKey(event: EconomicEvent): string {
+  if (event.id) return `calendar:${event.id}`;
   const slug = event.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
   return `calendar:${event.currency}:${slug}:${event.startsAt}`;
 }
@@ -252,11 +273,11 @@ export function calendarAlertPhase(event: EconomicEvent, now = new Date()): Cale
   const minutes = (new Date(event.startsAt).getTime() - now.getTime()) / 60_000;
   if (minutes <= 35 && minutes > 20) return "warning30";
   if (minutes <= 20 && minutes > 5) return isVeryImportantEvent(event) ? "warning15" : null;
-  if (minutes <= 5 && minutes >= -120) return event.actual ? "result" : null;
+  if (minutes <= 5 && minutes >= -4320) return event.actual ? "result" : null; // BLS API lag: result may arrive next day
   return null;
 }
 export function calendarEventMarket(event: EconomicEvent): string {
-  if (/crude oil inventories|opec/i.test(event.title)) return "commodities";
+  if (/crude oil inventories|opec/i.test(event.title) || event.sourceId === "eia") return "commodities";
   if (event.currency === "USD" && /\b(cpi|nfp|non-?farm|fomc|federal funds|pce|gdp)\b/i.test(event.title)) return "economy";
   return "forex";
 }
@@ -266,7 +287,7 @@ export function calendarRelevantToChat(
   commodityAssets: string[],
 ): boolean {
   if (!isMajorCalendarEvent(event)) return false;
-  if (/crude oil inventories/i.test(event.title)) {
+  if (/crude oil inventories/i.test(event.title) || event.sourceId === "eia") {
     return enabledMarkets.includes("commodities") && commodityAssets.includes("oil");
   }
   const priority = ["crypto", "forex", "commodities", "economy"].some((m) => enabledMarkets.includes(m));

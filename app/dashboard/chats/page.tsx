@@ -58,6 +58,16 @@ interface AlertDelivery {
 interface CalendarStatus {
   provider: string; active: boolean; supports_actual: boolean;
   reason: string; last_checked_at: string | null; last_success_at: string | null;
+  next_events?: Array<{
+    id: string | null; title: string; title_fa: string | null; currency: string;
+    impact: string; starts_at: string; source: string; url: string | null;
+    previous: string | null; actual: string | null; result_status: string | null;
+  }>;
+  source_status?: Array<{
+    source: string; name: string; schedule: string; result: string;
+    detail: string; url: string;
+  }>;
+  notices?: string[];
 }
 interface Schedule {
   id: string;
@@ -740,6 +750,44 @@ export default function ChatsPage() {
                     {calendarStatus?.active && !calendarStatus.supports_actual
                       ? " Result alerts need a provider with actual values."
                       : ""}
+                    {calendarStatus?.provider === "official" && (
+                      <div className="mt-2 space-y-2">
+                        <div>Official sources only · GMIB impact · no consensus forecast.</div>
+                        {!!calendarStatus.source_status?.length && (
+                          <ul className="space-y-1">
+                            {calendarStatus.source_status.map((source) => (
+                              <li key={source.source}>
+                                <a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.name}</a>
+                                {` · schedule ${source.schedule} · result ${source.result} · ${source.detail}`}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {!!calendarStatus.next_events?.length && (
+                          <div>
+                            <div className="font-semibold">Next official events</div>
+                            <ul className="space-y-1">
+                              {calendarStatus.next_events.slice(0, 6).map((event, index) => (
+                                <li key={event.id ?? index}>
+                                  {new Date(event.starts_at).toLocaleString()} · {event.currency} · {event.impact} ·{" "}
+                                  {event.url
+                                    ? <a className="underline" href={event.url} target="_blank" rel="noreferrer">{event.source}</a>
+                                    : event.source}
+                                  {` · ${chat.language === "fa" && event.title_fa ? event.title_fa : event.title}`}
+                                  {event.actual ? ` · actual ${event.actual}` : event.previous ? ` · previous ${event.previous}` : ""}
+                                  {event.result_status ? ` · ${event.result_status}` : ""}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {!!calendarStatus.notices?.length && (
+                          <ul className="list-disc ps-4 opacity-80">
+                            {calendarStatus.notices.map((notice) => <li key={notice}>{notice}</li>)}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-x-6 gap-y-2">
                     {([

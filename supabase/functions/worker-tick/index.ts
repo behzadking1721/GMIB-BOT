@@ -21,6 +21,7 @@ import {
   normalizeAlertSettings, newsRelevantToChat, sharpMoveRelevant,
   type AlertKind, type DeliveryHistoryEntry, type PriceObservation,
 } from "../_shared/alerts.ts";
+import { fetchOfficialCalendar, type OfficialCalendarResult } from "../_shared/official-calendar.ts";
 import {
   buildDefaultScheduleRows, buildOnboardingCallback, escapeTelegramHtml,
   inferOnboardingChoices, normalizeCommodityAssets, ONBOARDING_CHOICE_LABELS,
@@ -530,18 +531,19 @@ function calendarEnv(): Record<string, string | undefined> {
     GMIB_CALENDAR_API_KEY: Deno.env.get("GMIB_CALENDAR_API_KEY"),
     GMIB_CALENDAR_CONSENT_CONFIRMED: Deno.env.get("GMIB_CALENDAR_CONSENT_CONFIRMED"),
     GMIB_FF_CALENDAR_ENABLED: Deno.env.get("GMIB_FF_CALENDAR_ENABLED"),
+    BLS_API_KEY: Deno.env.get("BLS_API_KEY"),
+    BEA_API_KEY: Deno.env.get("BEA_API_KEY"),
+    EIA_API_KEY: Deno.env.get("EIA_API_KEY"),
+    CENSUS_API_KEY: Deno.env.get("CENSUS_API_KEY"),
   };
 }
 
-async function mirrorCalendarStatus(success: boolean): Promise<void> {
+async function mirrorCalendarStatus(
+  success: boolean,
+  official?: OfficialCalendarResult,
+): Promise<void> {
   const status = calendarProviderStatus(calendarEnv());
-  const { data: existing } = await db.from("calendar_provider_status")
-    .select("provider,active,reason,last_checked_at").eq("id", true).maybeSingle();
-  const stale = !existing?.last_checked_at ||
-    Date.now() - new Date(existing.last_checked_at).getTime() > 60 * 60_000;
-  if (existing && existing.provider === status.provider &&
-    existing.active === status.active && existing.reason === status.reason && !stale && !success) return;
-  await db.from("calendar_provider_status").upsert({
+  const base = {
     id: true,
     provider: status.provider,
     active: status.active,
@@ -550,7 +552,27 @@ async function mirrorCalendarStatus(success: boolean): Promise<void> {
     last_checked_at: new Date().toISOString(),
     ...(success ? { last_success_at: new Date().toISOString() } : {}),
     updated_at: new Date().toISOString(),
-  });
+  };
+  const full = official ? {
+    ...base,
+    next_events: official.events
+      .filter((e) => new Date(e.startsAt).getTime() >= Date.now() - 3600_000)
+      .slice(0, 12)
+      .map((e) => ({
+        id: e.id ?? null, title: e.title, title_fa: e.titleFa ?? null,
+        currency: e.currency, impact: e.impact, starts_at: e.startsAt,
+        source: e.sourceName, source_id: e.sourceId ?? null, url: e.url ?? null,
+        previous: e.previous ?? null, actual: e.actual ?? null,
+        result_status: e.resultStatus ?? null,
+      })),
+    source_status: official.sources,
+    notices: official.notices,
+  } : base;
+  const { error } = await db.from("calendar_provider_status").upsert(full);
+  if (error && official) {
+    // Pre-migration safety: keep basic status working until 20261224180000.
+    await db.from("calendar_provider_status").upsert(base);
+  }
 }
 
 async function loadCalendarEvents(): Promise<EconomicEvent[]> {
@@ -559,17 +581,32 @@ async function loadCalendarEvents(): Promise<EconomicEvent[]> {
     await mirrorCalendarStatus(false);
     return [];
   }
-  const cacheKey = status.provider === "licensed-api" ? "licensed-calendar" : "forex-factory-weekly";
+  const cacheKey = status.provider === "official" ? "official-calendar"
+    : status.provider === "licensed-api" ? "licensed-calendar" : "forex-factory-weekly";
   const { data: cached } = await db.from("economic_calendar_cache")
     .select("payload, fetched_at").eq("cache_key", cacheKey).maybeSingle();
-  const parse = status.provider === "licensed-api"
-    ? parseLicensedCalendarPayload : parseForexFactoryWeeklyJson;
+  const parse = status.provider === "official"
+    ? (payload: unknown) => ((payload as OfficialCalendarResult)?.events ?? [])
+    : status.provider === "licensed-api"
+      ? parseLicensedCalendarPayload : parseForexFactoryWeeklyJson;
   const fresh = cached &&
     Date.now() - new Date(cached.fetched_at).getTime() < status.cacheTtlMinutes * 60_000;
-  if (fresh) return parse(cached.payload);
+  if (fresh) {
+    if (status.provider === "official") {
+      await mirrorCalendarStatus(true, cached.payload as OfficialCalendarResult);
+    }
+    return parse(cached.payload);
+  }
   try {
     let payload: unknown;
-    if (status.provider === "licensed-api") {
+    if (status.provider === "official") {
+      payload = await fetchOfficialCalendar(calendarEnv(), new Date());
+      const official = payload as OfficialCalendarResult;
+      if (!official.events.length && cached) {
+        await mirrorCalendarStatus(false, official);
+        return parse(cached.payload);
+      }
+    } else if (status.provider === "licensed-api") {
       const url = Deno.env.get("GMIB_CALENDAR_API_URL") ?? "";
       const key = Deno.env.get("GMIB_CALENDAR_API_KEY") ?? "";
       if (!url.startsWith("https://") || !key) throw new Error("licensed calendar URL/key missing");
@@ -591,7 +628,8 @@ async function loadCalendarEvents(): Promise<EconomicEvent[]> {
     await db.from("economic_calendar_cache").upsert({
       cache_key: cacheKey, payload, fetched_at: new Date().toISOString(),
     });
-    await mirrorCalendarStatus(true);
+    await mirrorCalendarStatus(true,
+      status.provider === "official" ? payload as OfficialCalendarResult : undefined);
     return events;
   } catch (e) {
     await logWorker("warn", "economic calendar unavailable: " + String((e as any)?.message ?? e));
@@ -932,8 +970,11 @@ async function processAlerts(now = new Date()): Promise<void> {
         critical, pinImportant: settings.pinImportant,
         payload: {
           title: event.title, currency: event.currency, starts_at: event.startsAt,
-          forecast: event.forecast ?? null, previous: event.previous ?? null,
+          forecast: event.provider === "official" ? null : event.forecast ?? null,
+          previous: event.previous ?? null,
           actual: event.actual ?? null, source: event.sourceName,
+          source_id: event.sourceId ?? null, reference_period: event.referencePeriod ?? null,
+          result_status: event.resultStatus ?? null,
         },
         text: formatCalendarAlert({
           lang, kind: phase, title: event.title, titleFa: event.titleFa,
@@ -942,6 +983,12 @@ async function processAlerts(now = new Date()): Promise<void> {
           forecast: event.forecast, previous: event.previous, actual: event.actual,
           sourceName: event.sourceName, url: event.url,
           market: calendarEventMarket(event),
+          official: event.provider === "official",
+          impact: event.impact === "high" ? (lang === "fa" ? "🔴 بالا" : "🔴 High")
+            : event.impact === "medium" ? (lang === "fa" ? "🟠 متوسط" : "🟠 Medium") : event.impact,
+          resultNote: event.resultStatus === "delayed-official-api"
+            ? (lang === "fa" ? "نتیجه رسمی BLS با تأخیر API منتشر می‌شود." : "Official BLS API result is delayed.")
+            : undefined,
         }),
       });
       if (sent) recordSent(kind, dedupeKey);
