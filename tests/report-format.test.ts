@@ -52,12 +52,106 @@ describe("formatReport HTML safety", () => {
 
   it("renders Persian output with quality label", () => {
     const out = formatReport("crypto", base, "fa");
-    expect(out).toContain("داده با تأخیر");
+    expect(out).toContain("با تأخیر");
     expect(out).toContain("GMIB");
   });
 
   it("shows the unavailable marker when data is unavailable", () => {
     const out = formatReport("stocks", { ...base, dataQuality: "unavailable", metrics: [] }, "en");
-    expect(out).toContain("Data unavailable");
+    expect(out).toContain("Unavailable");
+  });
+});
+
+import {
+  buildReportButtons,
+  REPORT_TARGET_CHARS,
+} from "../supabase/functions/worker-tick/report-format";
+import {
+  reportPreviewText,
+  telegramHtmlToPreviewText,
+  type PreviewMarket,
+} from "../lib/report-preview";
+
+describe("slice 5 report design fixtures", () => {
+  const markets: PreviewMarket[] = ["crypto", "forex", "gold", "oil"];
+
+  it.each(markets)("renders readable Persian and English %s previews", (market) => {
+    for (const lang of ["fa", "en"] as const) {
+      const html = reportPreviewText(market, lang);
+      const text = telegramHtmlToPreviewText(html);
+      expect(html.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
+      expect(text).toContain("GMIB");
+      expect(text).not.toContain("<b>");
+      expect(text).not.toMatch(/donate|donation|حمایت مالی/i);
+    }
+  });
+
+  it("shows crypto assets, breadth, green/red direction, and attribution", () => {
+    const text = telegramHtmlToPreviewText(reportPreviewText("crypto", "fa"));
+    expect(text).toContain("بیت‌کوین BTC");
+    expect(text).toContain("BNB");
+    expect(text).toContain("۶۱ ارز از ۹۴");
+    expect(text).toContain("🟢 ▲");
+    expect(text).toContain("🔴 ▼");
+    expect(text).toContain("Data provided by CoinGecko");
+  });
+
+  it("labels forex as delayed reference data and DXY as calculated", () => {
+    const text = telegramHtmlToPreviewText(reportPreviewText("forex", "fa"));
+    expect(text).toContain("نرخ مرجع روزانه، نه قیمت لحظه‌ای");
+    expect(text).toContain("شاخص رسمی ICE نیست");
+    expect(text).toContain("Source: ECB statistics via Frankfurter");
+  });
+
+  it("separates gold and oil asset preferences in previews", () => {
+    const gold = telegramHtmlToPreviewText(reportPreviewText("gold", "en"));
+    const oil = telegramHtmlToPreviewText(reportPreviewText("oil", "en"));
+    expect(gold).toContain("Gold XAU/USD");
+    expect(gold).not.toContain("Brent crude");
+    expect(oil).toContain("Brent crude");
+    expect(oil).toContain("WTI crude");
+    expect(oil).not.toContain("Gold XAU/USD");
+    expect(oil).toContain("daily spot price, not live futures");
+  });
+
+  it("does not dump English summaries into Persian reports", () => {
+    const text = telegramHtmlToPreviewText(reportPreviewText("crypto", "fa"));
+    expect(text).not.toContain("Spot bitcoin funds recorded another day");
+    expect(text).toContain("CoinDesk");
+  });
+
+  it("handles missing and stale-looking data without presenting it as live", () => {
+    const out = formatReport("commodities", {
+      metrics: [],
+      dataPoints: [{
+        symbol: "BRENT",
+        label: { fa: "نفت برنت", en: "Brent crude" },
+        value: null,
+        changePct: null,
+        source: "U.S. EIA",
+        asOf: "2026-12-01T00:00:00Z",
+        quality: "unavailable",
+      }],
+      news: [],
+      summary: "",
+      dataQuality: "unavailable",
+      lastUpdated: "2026-12-24T10:00:00Z",
+      timeZone: "Asia/Tehran",
+    }, "fa");
+    expect(out).toContain("داده تازه در دسترس نیست");
+    expect(out).not.toContain("🟢 زنده");
+  });
+
+  it("builds source/settings/share buttons and never a donation button", () => {
+    const buttons = buildReportButtons({
+      lang: "fa",
+      dashboardUrl: "https://example.com/dashboard/chats",
+      botUsername: "@GMIBBot",
+      sourceUrl: "https://example.com/source",
+    }).flat();
+    expect(buttons.map((button) => button.text)).toEqual([
+      "🔎 منبع", "⚙️ تنظیمات", "↗️ اشتراک‌گذاری",
+    ]);
+    expect(JSON.stringify(buttons)).not.toMatch(/donate|حمایت/i);
   });
 });

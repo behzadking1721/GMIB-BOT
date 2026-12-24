@@ -1,6 +1,11 @@
 // GMIB edge function: worker-tick v1
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
-import { formatReport, Market, ReportData } from "./report-format.ts";
+import { buildReportButtons, formatReport, Market, ReportData } from "./report-format.ts";
+import {
+  classifyFreshness, formatCompactUsd, forexPairValue, normalizeAssetPreferences,
+  parseEiaOilPayload, parseFrankfurterSeries, parseOilCsv, percentChange,
+  rankAndDedupeNews, type MarketDatum,
+} from "../_shared/market-data.ts";
 import { getZonedParts, localDateTimeToUtc, nextLocalDay } from "./timezone.ts";
 import { resolveAllowedSourceIds } from "../_shared/source-selection.ts";
 import { canRequestManualReport, isMarket, normalizeEnabledMarkets } from "../_shared/chat-settings.ts";
@@ -76,33 +81,46 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function nowStr(lang: string): string {
-  return new Date().toISOString().slice(0, 16).replace("T", " ") + (lang === "fa" ? " UTC" : " UTC");
-}
-
 // ---- Data fetchers (free public APIs, no key) ----
 
-async function fetchJson(url: string, timeoutMs = 8000): Promise<any | null> {
+const responseCache = new Map<string, { expiresAt: number; value: any }>();
+
+async function fetchJson(
+  url: string,
+  timeoutMs = 8000,
+  options: { headers?: Record<string, string>; cacheMs?: number } = {},
+): Promise<any | null> {
+  const cacheKey = url + JSON.stringify(options.headers ?? {});
+  const cached = responseCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(url, { signal: ctrl.signal });
+    const res = await fetch(url, { signal: ctrl.signal, headers: options.headers });
     clearTimeout(t);
     if (!res.ok) return null;
-    return await res.json();
+    const value = await res.json();
+    if (options.cacheMs) {
+      responseCache.set(cacheKey, { expiresAt: Date.now() + options.cacheMs, value });
+    }
+    return value;
   } catch {
     return null;
   }
 }
 
-async function fetchText(url: string, timeoutMs = 8000): Promise<string | null> {
+async function fetchText(url: string, timeoutMs = 8000, cacheMs = 0): Promise<string | null> {
+  const cached = responseCache.get("text:" + url);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
     const res = await fetch(url, { signal: ctrl.signal });
     clearTimeout(t);
     if (!res.ok) return null;
-    return await res.text();
+    const value = await res.text();
+    if (cacheMs) responseCache.set("text:" + url, { expiresAt: Date.now() + cacheMs, value });
+    return value;
   } catch {
     return null;
   }
@@ -111,136 +129,233 @@ async function fetchText(url: string, timeoutMs = 8000): Promise<string | null> 
 const STABLECOINS = new Set([
   "usdt", "usdc", "dai", "tusd", "usde", "fdusd", "usds", "busd", "usdd", "frax",
 ]);
-const MIN_LIQ_RANK = 70;
 
 interface CoinGeckoCoin {
   id: string; symbol: string; name: string;
   current_price: number; market_cap: number; market_cap_rank: number;
   price_change_percentage_24h: number | null; total_volume: number;
+  last_updated?: string;
 }
 
-async function cryptoReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
-  const g = await fetchJson(
-    "https://api.coingecko.com/api/v3/global"
+const CRYPTO_LABELS: Record<string, { fa: string; en: string }> = {
+  BTC: { fa: "بیت‌کوین BTC", en: "Bitcoin BTC" },
+  ETH: { fa: "اتریوم ETH", en: "Ethereum ETH" },
+  SOL: { fa: "سولانا SOL", en: "Solana SOL" },
+  XRP: { fa: "ریپل XRP", en: "XRP" },
+  BNB: { fa: "BNB", en: "BNB" },
+  DOGE: { fa: "دوج‌کوین DOGE", en: "Dogecoin DOGE" },
+  ADA: { fa: "کاردانو ADA", en: "Cardano ADA" },
+  LINK: { fa: "چین‌لینک LINK", en: "Chainlink LINK" },
+  AVAX: { fa: "آوالانچ AVAX", en: "Avalanche AVAX" },
+  DOT: { fa: "پولکادات DOT", en: "Polkadot DOT" },
+};
+
+function overallQuality(points: MarketDatum[]): ReportData["dataQuality"] {
+  const available = points.filter((point) => point.value !== null);
+  if (!available.length) return "unavailable";
+  return available.every((point) => point.quality === "live") ? "live" : "delayed";
+}
+
+async function cryptoReport(
+  lang: "fa" | "en",
+  includeBreakingNews = true,
+  allowedSourceIds: string[] = [],
+  assetPreferences: unknown = {},
+): Promise<ReportData> {
+  const demoKey = Deno.env.get("COINGECKO_DEMO_API_KEY") ?? "";
+  const headers = demoKey ? { "x-cg-demo-api-key": demoKey } : undefined;
+  // One cached markets call serves selected assets and factual breadth.
+  // Keyless CoinGecko is shared-IP and not production-grade; a free Demo
+  // key can be configured without code changes. Attribution is always shown.
+  const coinsPayload = await fetchJson(
+    "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&price_change_percentage=24h",
+    8000,
+    { headers, cacheMs: 60_000 },
   );
-  const coins = await fetchJson(
-    "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&price_change_percentage=24h"
+  const coins: CoinGeckoCoin[] = Array.isArray(coinsPayload) ? coinsPayload : [];
+  const bySymbol = new Map(coins.map((coin) => [coin.symbol?.toUpperCase(), coin]));
+  const selected = normalizeAssetPreferences(assetPreferences, "crypto");
+  const now = new Date();
+  const dataPoints: MarketDatum[] = selected.map((symbol) => {
+    const coin = bySymbol.get(symbol);
+    const asOf = coin?.last_updated ?? null;
+    const quality = coin ? classifyFreshness(asOf, now, 10 * 60_000, 6 * 60 * 60_000) : "unavailable";
+    return {
+      symbol,
+      label: CRYPTO_LABELS[symbol] ?? { fa: symbol, en: symbol },
+      value: coin && quality !== "unavailable" ? coin.current_price : null,
+      changePct: coin?.price_change_percentage_24h ?? null,
+      unit: "USD",
+      decimals: coin && coin.current_price < 1 ? 4 : 2,
+      source: "CoinGecko",
+      sourceUrl: "https://www.coingecko.com/en/api",
+      asOf,
+      quality,
+      note: { fa: "تغییر ۲۴ ساعته", en: "24h change" },
+    };
+  });
+
+  const eligible = coins.filter((coin) =>
+    !STABLECOINS.has(coin.symbol?.toLowerCase() ?? "") &&
+    Number.isFinite(coin.price_change_percentage_24h)
   );
-
-  const metrics: ReportData["metrics"] = [];
-  let quality: ReportData["dataQuality"] = "live";
-
-  if (g?.data) {
-    const d = g.data;
-    metrics.push({ label: lang === "fa" ? "ارزش کل بازار" : "Total market cap", value: `$${Math.round(d.total_market_cap.usd / 1e9).toLocaleString()}B`, quality: "live" });
-    metrics.push({ label: lang === "fa" ? "غلبه BTC" : "BTC dominance", value: `${d.market_cap_percentage.btc?.toFixed(1)}%`, quality: "live" });
-    metrics.push({ label: lang === "fa" ? "غلبه ETH" : "ETH dominance", value: `${d.market_cap_percentage.eth?.toFixed(1)}%`, quality: "live" });
-    metrics.push({ label: "24h volume", value: `$${Math.round(d.total_volume.usd / 1e9).toLocaleString()}B`, quality: "live" });
-    metrics.push({
-      label: lang === "fa" ? "تغییر ۲۴ ساعته بازار" : "24h market change",
-      value: "",
-      change: `${d.market_cap_change_percentage_24h_usd >= 0 ? "+" : ""}${d.market_cap_change_percentage_24h_usd?.toFixed(2)}%`,
-      quality: "live",
-    });
-  } else {
-    quality = "unavailable";
-  }
-
-  const arr: CoinGeckoCoin[] = Array.isArray(coins) ? coins : [];
-  if (arr.length > 0) {
-    const top10 = arr.slice(0, 10);
-    metrics.push({
-      label: lang === "fa" ? "۱۰ ارز برتر" : "Top 10",
-      value: top10.map((c, i) => `${i + 1}. ${c.symbol.toUpperCase()} ${c.current_price?.toLocaleString?.() ?? "?"} ${c.price_change_percentage_24h == null ? "" : `${c.price_change_percentage_24h >= 0 ? "+" : ""}${c.price_change_percentage_24h.toFixed(2)}%`}`).join(" | "),
-      quality: "live",
-    });
-
-    const eligible = arr.filter(
-      (c) => !STABLECOINS.has(c.symbol?.toLowerCase?.() ?? "") && (c.market_cap_rank ?? 999) <= MIN_LIQ_RANK
-    );
-    const sorted = [...eligible].sort(
-      (a, b) => (b.price_change_percentage_24h ?? 0) - (a.price_change_percentage_24h ?? 0)
-    );
-    const gainers = sorted.slice(0, 3);
-    const losers = sorted.slice(-3).reverse();
-    metrics.push({
-      label: lang === "fa" ? "بیشترین رشد" : "Top gainers",
-      value: gainers.map((c) => `${c.symbol.toUpperCase()} +${c.price_change_percentage_24h?.toFixed(1)}%`).join(" | "),
-      quality: "live",
-    });
-    metrics.push({
-      label: lang === "fa" ? "بیشترین افت" : "Top losers",
-      value: losers.map((c) => `${c.symbol.toUpperCase()} ${c.price_change_percentage_24h?.toFixed(1)}%`).join(" | "),
-      quality: "live",
-    });
-  } else if (quality === "live") {
-    quality = "delayed";
-  }
-
-  const news = await getNews("crypto", 4, includeBreakingNews, allowedSourceIds);
+  const advancing = eligible.filter((coin) => (coin.price_change_percentage_24h ?? 0) > 0).length;
+  const top100Cap = eligible.reduce((sum, coin) => sum + (coin.market_cap || 0), 0);
+  const metrics: ReportData["metrics"] = eligible.length ? [{
+    label: lang === "fa" ? "ارزش ۱۰۰ ارز برتر" : "Top-100 market cap",
+    value: formatCompactUsd(top100Cap),
+    quality: overallQuality(dataPoints),
+    source: "CoinGecko",
+    asOf: coins[0]?.last_updated ?? null,
+  }] : [];
+  const mood = eligible.length ? {
+    fa: `در ۲۴ ساعت گذشته ${advancing} ارز از ${eligible.length} ارز برترِ غیراستیبل‌کوین مثبت بوده‌اند؛ یعنی بازار از نظر پهنا ${advancing > eligible.length / 2 ? "بیشتر سبز" : advancing < eligible.length / 2 ? "بیشتر قرمز" : "تقریباً متعادل"} است.`,
+    en: `${advancing} of the top ${eligible.length} non-stablecoins rose over 24h, so market breadth is ${advancing > eligible.length / 2 ? "mostly green" : advancing < eligible.length / 2 ? "mostly red" : "roughly balanced"}.`,
+  } : undefined;
 
   return {
     metrics,
-    news,
+    dataPoints,
+    mood,
+    news: await getNews("crypto", 12, includeBreakingNews, allowedSourceIds),
     summary: "",
-    dataQuality: quality,
-    lastUpdated: nowStr(lang),
+    dataQuality: overallQuality(dataPoints),
+    lastUpdated: now.toISOString(),
+    attributions: ["Data provided by CoinGecko"],
   };
 }
 
-// Free metal price (gold/silver), no key required
-async function metalPrice(sym: string): Promise<number | null> {
-  const r = await fetchJson(`https://api.gold-api.com/price/${sym}`);
-  return r?.price ?? null;
+async function metalDatum(): Promise<MarketDatum> {
+  const payload = await fetchJson("https://api.gold-api.com/price/XAU", 8000, { cacheMs: 30_000 });
+  const asOf = typeof payload?.updatedAt === "string" ? payload.updatedAt : null;
+  const quality = classifyFreshness(asOf, new Date(), 5 * 60_000, 24 * 60 * 60_000);
+  return {
+    symbol: "XAUUSD",
+    label: { fa: "طلای جهانی XAU/USD", en: "Gold XAU/USD" },
+    value: typeof payload?.price === "number" && quality !== "unavailable" ? payload.price : null,
+    changePct: null,
+    unit: "USD/oz",
+    decimals: 2,
+    source: "Gold-API.com",
+    sourceUrl: "https://gold-api.com",
+    asOf,
+    quality,
+  };
 }
 
-async function forexReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
-  const metrics: ReportData["metrics"] = [];
-  let quality: ReportData["dataQuality"] = "delayed";
+const FOREX_LABELS: Record<string, { fa: string; en: string; decimals: number }> = {
+  EURUSD: { fa: "یورو / دلار EUR/USD", en: "EUR/USD", decimals: 4 },
+  GBPUSD: { fa: "پوند / دلار GBP/USD", en: "GBP/USD", decimals: 4 },
+  USDJPY: { fa: "دلار / ین USD/JPY", en: "USD/JPY", decimals: 2 },
+  DXY: { fa: "شاخص دلار DXY (محاسباتی)", en: "Dollar index DXY (calculated)", decimals: 2 },
+  USDCHF: { fa: "دلار / فرانک USD/CHF", en: "USD/CHF", decimals: 4 },
+  AUDUSD: { fa: "دلار استرالیا / دلار AUD/USD", en: "AUD/USD", decimals: 4 },
+  USDCAD: { fa: "دلار / دلار کانادا USD/CAD", en: "USD/CAD", decimals: 4 },
+  NZDUSD: { fa: "دلار نیوزیلند / دلار NZD/USD", en: "NZD/USD", decimals: 4 },
+};
 
-  const PAIRS: Array<{ label: { fa: string; en: string }; from: string; to: string; flag: string }> = [
-    { label: { fa: "یورو / دلار", en: "EUR/USD" }, from: "EUR", to: "USD", flag: "🇪🇺" },
-    { label: { fa: "پوند / دلار", en: "GBP/USD" }, from: "GBP", to: "USD", flag: "🇬🇧" },
-    { label: { fa: "دلار / یِن", en: "USD/JPY" }, from: "USD", to: "JPY", flag: "🇯🇵" },
-  ];
-
-  for (const p of PAIRS) {
-    const r = await fetchJson(`https://api.frankfurter.app/latest?from=${p.from}&to=${p.to}`);
-    if (r?.rates) {
-      const k = Object.keys(r.rates)[0];
-      metrics.push({
-        label: `${p.flag} ${lang === "fa" ? p.label.fa : p.label.en}`,
-        value: String(r.rates[k]),
-        quality: "delayed",
-      });
-    } else {
-      metrics.push({
-        label: `${p.flag} ${lang === "fa" ? p.label.fa : p.label.en}`,
-        value: lang === "fa" ? "در دسترس نیست" : "unavailable",
-        quality: "unavailable",
-      });
-    }
-  }
-
-  const gold = await metalPrice("XAU");
-  if (gold) {
-    metrics.push({ label: `🥇 ${lang === "fa" ? "طلا (انسی)" : "Gold (XAU/USD)"}`, value: `${gold.toLocaleString()}`, quality: "delayed" });
-  } else {
-    metrics.push({ label: `🥇 ${lang === "fa" ? "طلا (انسی)" : "Gold (XAU/USD)"}`, value: lang === "fa" ? "در دسترس نیست" : "unavailable", quality: "unavailable" });
-  }
-
-  const news = await getNews("forex", 4, includeBreakingNews, allowedSourceIds);
-  return { metrics, news, summary: "", dataQuality: quality, lastUpdated: nowStr(lang) };
+async function forexReport(
+  lang: "fa" | "en",
+  includeBreakingNews = true,
+  allowedSourceIds: string[] = [],
+  assetPreferences: unknown = {},
+): Promise<ReportData> {
+  const end = new Date();
+  const start = new Date(end.getTime() - 10 * 24 * 60 * 60_000);
+  const isoDate = (date: Date) => date.toISOString().slice(0, 10);
+  // ECB reference rates through Frankfurter. One range call gives the
+  // latest fixing and the previous fixing for a factual daily change.
+  const payload = await fetchJson(
+    `https://api.frankfurter.dev/v1/${isoDate(start)}..${isoDate(end)}?base=EUR&symbols=USD,GBP,JPY,CAD,SEK,CHF,AUD,NZD`,
+    8000,
+    { cacheMs: 60 * 60_000 },
+  );
+  const series = parseFrankfurterSeries(payload);
+  const latestDate = series.dates.at(-1) ?? null;
+  const previousDate = series.dates.at(-2) ?? null;
+  const latestRates = latestDate ? series.ratesByDate[latestDate] : {};
+  const previousRates = previousDate ? series.ratesByDate[previousDate] : {};
+  const selected = normalizeAssetPreferences(assetPreferences, "forex");
+  const dataPoints: MarketDatum[] = selected.map((asset) => {
+    const value = forexPairValue(asset, latestRates);
+    const previous = forexPairValue(asset, previousRates);
+    return {
+      symbol: asset,
+      label: FOREX_LABELS[asset] ?? { fa: asset, en: asset },
+      value,
+      changePct: value !== null && previous !== null ? percentChange(value, previous) : null,
+      decimals: FOREX_LABELS[asset]?.decimals ?? 4,
+      source: asset === "DXY" ? "ECB via Frankfurter; GMIB calculation" : "ECB via Frankfurter",
+      sourceUrl: "https://frankfurter.dev",
+      asOf: latestDate ? `${latestDate}T15:00:00Z` : null,
+      quality: value === null ? "unavailable" : "delayed",
+      dateOnly: true,
+      note: {
+        fa: asset === "DXY" ? "فرمول DXY روی نرخ مرجع ECB؛ شاخص رسمی ICE نیست" : "نرخ مرجع روزانه، نه قیمت لحظه‌ای",
+        en: asset === "DXY" ? "DXY formula on ECB reference rates; not official ICE" : "daily reference rate, not a live quote",
+      },
+    };
+  });
+  return {
+    metrics: [],
+    dataPoints,
+    news: await getNews("forex", 12, includeBreakingNews, allowedSourceIds),
+    summary: "",
+    dataQuality: overallQuality(dataPoints),
+    lastUpdated: new Date().toISOString(),
+    attributions: ["Source: ECB statistics via Frankfurter"],
+  };
 }
 
-const COMMODITIES: Array<{ label: { fa: string; en: string }; sym: string; asset?: CommodityAsset }> = [
-  { label: { fa: "طلا", en: "Gold" }, sym: "XAUUSD", asset: "gold" },
-  { label: { fa: "نقره", en: "Silver" }, sym: "XAGUSD" },
-  { label: { fa: "نفت WTI", en: "Crude WTI" }, sym: "WTIUSD", asset: "oil" },
-  { label: { fa: "نفت برنت", en: "Brent" }, sym: "BRENTUSD", asset: "oil" },
-  { label: { fa: "گاز طبیعی", en: "Natural gas" }, sym: "NGUSD" },
-  { label: { fa: "مس", en: "Copper" }, sym: "COPPER" },
-];
+async function oilDatum(asset: "brent" | "wti"): Promise<MarketDatum> {
+  const label = asset === "brent"
+    ? { fa: "نفت برنت", en: "Brent crude" }
+    : { fa: "نفت WTI", en: "WTI crude" };
+  const seriesId = asset === "brent" ? "RBRTE" : "RWTC";
+  const eiaKey = Deno.env.get("EIA_API_KEY") ?? "";
+  let observations: Array<{ date: string; value: number }> = [];
+  let source = "U.S. EIA";
+  if (eiaKey) {
+    const url = "https://api.eia.gov/v2/petroleum/pri/spt/data/" +
+      `?api_key=${encodeURIComponent(eiaKey)}&frequency=daily&data[0]=value` +
+      `&facets[series][]=${seriesId}&sort[0][column]=period&sort[0][direction]=desc&length=10`;
+    observations = parseEiaOilPayload(
+      await fetchJson(url, 8000, { cacheMs: 6 * 60 * 60_000 }),
+      seriesId,
+    );
+  }
+  if (!observations.length) {
+    // Public-domain EIA series republished as CSV. This is a delayed
+    // fallback, never presented as a live futures quote.
+    const csv = await fetchText(
+      `https://raw.githubusercontent.com/datasets/oil-prices/main/data/${asset}-daily.csv`,
+      8000,
+      6 * 60 * 60_000,
+    );
+    observations = csv ? parseOilCsv(csv) : [];
+    source = "U.S. EIA via datasets/oil-prices";
+  }
+  const latest = observations.at(-1);
+  const previous = observations.at(-2);
+  const asOf = latest ? `${latest.date}T00:00:00Z` : null;
+  const quality = latest
+    ? classifyFreshness(asOf, new Date(), 0, 7 * 24 * 60 * 60_000)
+    : "unavailable";
+  return {
+    symbol: asset.toUpperCase(),
+    label,
+    value: latest && quality !== "unavailable" ? latest.value : null,
+    changePct: latest && previous ? percentChange(latest.value, previous.value) : null,
+    unit: "USD/bbl",
+    decimals: 2,
+    source,
+    sourceUrl: "https://www.eia.gov/petroleum/supply/weekly/",
+    asOf,
+    quality: quality === "live" ? "delayed" : quality,
+    dateOnly: true,
+    note: { fa: "قیمت اسپات روزانه، نه فیوچرز لحظه‌ای", en: "daily spot price, not live futures" },
+  };
+}
 
 async function commoditiesReport(
   lang: "fa" | "en",
@@ -248,69 +363,73 @@ async function commoditiesReport(
   allowedSourceIds: string[] = [],
   assetPreferences: unknown = {},
 ): Promise<ReportData> {
-  const metrics: ReportData["metrics"] = [];
-  let anyOk = false;
   const assets = normalizeCommodityAssets(assetPreferences);
-  // Empty preferences are the legacy combined commodities report. Once an
-  // admin chooses gold and/or oil in onboarding, only those assets appear.
-  const visible = assets.length
-    ? COMMODITIES.filter((c) => c.asset && assets.includes(c.asset))
-    : COMMODITIES;
-  for (const c of visible) {
-    if (c.sym === "XAUUSD" || c.sym === "XAGUSD") {
-      const price = await metalPrice(c.sym === "XAUUSD" ? "XAU" : "XAG");
-      if (price) {
-        anyOk = true;
-        metrics.push({
-          label: lang === "fa" ? c.label.fa : c.label.en,
-          value: `${price.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
-          quality: "delayed",
-        });
-        continue;
-      }
-    }
-    metrics.push({
-      label: lang === "fa" ? c.label.fa : c.label.en,
-      value: lang === "fa" ? "در دسترس نیست" : "unavailable",
-      quality: "unavailable",
-    });
+  const visible = assets.length ? assets : ["gold", "oil"] as CommodityAsset[];
+  const dataPoints: MarketDatum[] = [];
+  if (visible.includes("gold")) dataPoints.push(await metalDatum());
+  if (visible.includes("oil")) {
+    dataPoints.push(await oilDatum("brent"), await oilDatum("wti"));
   }
-  const news = await getNews("commodities", 3, includeBreakingNews, allowedSourceIds);
-  return { metrics, news, summary: "", dataQuality: anyOk ? "delayed" : "unavailable", lastUpdated: nowStr(lang) };
+  return {
+    metrics: [],
+    dataPoints,
+    news: await getNews("commodities", 12, includeBreakingNews, allowedSourceIds),
+    summary: "",
+    dataQuality: overallQuality(dataPoints),
+    lastUpdated: new Date().toISOString(),
+    attributions: visible.includes("oil")
+      ? ["Source: U.S. Energy Information Administration"]
+      : ["Gold price: Gold-API.com"],
+  };
 }
 
 async function iranianReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
-  const metrics: ReportData["metrics"] = [];
-  // USD/IRR via free open exchange rates aggregator (no key)
-  const r = await fetchJson("https://open.er-api.com/v6/latest/USD");
-  if (r?.rates?.IRR) {
-    metrics.push({ label: lang === "fa" ? "دلار آمریکا (ریال)" : "USD/IRR", value: `${r.rates.IRR.toLocaleString()} IRR`, quality: "delayed" });
-  } else {
-    metrics.push({ label: lang === "fa" ? "دلار آمریکا (ریال)" : "USD/IRR", value: lang === "fa" ? "در دسترس نیست" : "unavailable", quality: "unavailable" });
-  }
-  const news = await getNews("iranian", 3, includeBreakingNews, allowedSourceIds);
-  return { metrics, news, summary: "", dataQuality: r?.rates?.IRR ? "delayed" : "unavailable", lastUpdated: nowStr(lang) };
+  const r = await fetchJson("https://open.er-api.com/v6/latest/USD", 8000, { cacheMs: 60 * 60_000 });
+  const asOf = typeof r?.time_last_update_utc === "string"
+    ? new Date(r.time_last_update_utc).toISOString()
+    : null;
+  const quality = classifyFreshness(asOf, new Date(), 0, 48 * 60 * 60_000);
+  const dataPoints: MarketDatum[] = [{
+    symbol: "USDIRR",
+    label: { fa: "دلار آمریکا / ریال (مرجع)", en: "USD/IRR reference" },
+    value: typeof r?.rates?.IRR === "number" && quality !== "unavailable" ? r.rates.IRR : null,
+    changePct: null,
+    unit: "IRR",
+    decimals: 0,
+    source: "open.er-api.com",
+    asOf,
+    quality: quality === "live" ? "delayed" : quality,
+    note: { fa: "نرخ مرجع؛ قیمت بازار آزاد ایران نیست", en: "reference rate; not Iran free-market price" },
+  }];
+  return {
+    metrics: [],
+    dataPoints,
+    news: await getNews("iranian", 12, includeBreakingNews, allowedSourceIds),
+    summary: "",
+    dataQuality: overallQuality(dataPoints),
+    lastUpdated: new Date().toISOString(),
+  };
 }
 
 async function stocksReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
-  const news = await getNews("stocks", 4, includeBreakingNews, allowedSourceIds);
   return {
     metrics: [],
-    news,
+    dataPoints: [],
+    news: await getNews("stocks", 12, includeBreakingNews, allowedSourceIds),
     summary: "",
     dataQuality: "unavailable",
-    lastUpdated: nowStr(lang),
+    lastUpdated: new Date().toISOString(),
   };
 }
 
 async function economyReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
-  const news = await getNews("economy", 4, includeBreakingNews, allowedSourceIds);
   return {
     metrics: [],
-    news,
+    dataPoints: [],
+    news: await getNews("economy", 12, includeBreakingNews, allowedSourceIds),
     summary: "",
     dataQuality: "unavailable",
-    lastUpdated: nowStr(lang),
+    lastUpdated: new Date().toISOString(),
   };
 }
 
@@ -323,7 +442,7 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
   const freshnessCutoff = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
   const { data, error } = await db
     .from("news_items")
-    .select("title, url, published_at, importance, is_breaking, source_id")
+    .select("title, url, summary, published_at, importance, is_breaking, source_id")
     .in("source_id", allowedSourceIds)
     .eq("market", market)
     .not("published_at", "is", null)
@@ -341,13 +460,16 @@ async function getNews(market: string, limit: number, includeBreakingNews = true
     const { data: sourceRows } = await db.from("news_sources").select("id, name").in("id", sourceIds);
     for (const row of sourceRows ?? []) names.set(row.id, row.name);
   }
-  return visibleNews.map((n: any) => ({
+  const mapped = visibleNews.map((n: any) => ({
     title: n.title,
     url: n.url,
+    summary: n.summary,
     source_name: names.get(n.source_id),
     published_at: n.published_at,
     importance: n.importance,
+    is_breaking: n.is_breaking,
   }));
+  return rankAndDedupeNews(mapped, new Date(), 5);
 }
 
 // ---- Telegram ----
@@ -475,7 +597,17 @@ async function processChat(
         if (events.length) data.economicEvents = events;
       }
       const message = formatReport(type, data, lang);
-      const messageId = await sendTelegram(telegramChatId, message);
+      const dashboardUrl = Deno.env.get("GMIB_DASHBOARD_URL") ||
+        "https://gmib-bot.behzad-mi63.workers.dev/dashboard/chats";
+      const buttons = buildReportButtons({
+        lang,
+        dashboardUrl,
+        botUsername: Deno.env.get("TELEGRAM_BOT_USERNAME") || undefined,
+        sourceUrl: data.dataPoints?.find((point) => point.sourceUrl)?.sourceUrl,
+      });
+      const messageId = buttons.length
+        ? await sendTelegramWithKeyboard(telegramChatId, message, buttons)
+        : await sendTelegram(telegramChatId, message);
       if (!messageId) throw new Error("Telegram did not confirm delivery (message_id missing)");
       result.sentCount++;
       result.messageIds.push(messageId);
