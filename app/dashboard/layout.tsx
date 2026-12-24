@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useAuth, isDemoMode } from "@/lib/auth";
+import { useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
 import { resetDemoDatabase } from "@/lib/demo-supabase";
 import { Button } from "@/components/ui/button";
 import {
@@ -95,6 +95,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </Link>
           ))}
         </header>
+
+        {isReadOnlyPreview && (
+          <div className="border-b border-sky-500/30 bg-sky-950/70 px-4 py-3 md:px-8">
+            <div className="mx-auto max-w-6xl text-sm font-semibold text-sky-200">
+              READ-ONLY PREVIEW — live Supabase data is visible; all dashboard changes and Telegram actions are disabled.
+            </div>
+          </div>
+        )}
 
         {isDemoMode && (
           <div className="border-b border-amber-500/30 bg-amber-950/70 px-4 py-3 md:px-8">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { supabase } from "@/lib/auth";
+import { supabase, isReadOnlyPreview } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
@@ -52,7 +52,7 @@ export default function SchedulesPage() {
   useEffect(() => { load(); }, [load]);
 
   const add = async () => {
-    if (!sel || saving) return;
+    if (isReadOnlyPreview || !sel || saving) return;
     setSaving(true);
     try {
       const { error } = await supabase.from("schedules").upsert(
@@ -70,6 +70,7 @@ export default function SchedulesPage() {
   };
 
   const toggle = async (s: Schedule) => {
+    if (isReadOnlyPreview) return;
     try {
       const { error } = await supabase.from("schedules").update({ enabled: !s.enabled }).eq("id", s.id);
       if (error) throw new Error(error.message);
@@ -81,6 +82,7 @@ export default function SchedulesPage() {
   };
 
   const setTimeOfDay = async (s: Schedule, time_of_day: string) => {
+    if (isReadOnlyPreview) return;
     try {
       const { error } = await supabase.from("schedules").update({ time_of_day }).eq("id", s.id);
       if (error) throw new Error(error.message);
@@ -108,6 +110,7 @@ export default function SchedulesPage() {
         <CardContent className="grid md:grid-cols-4 gap-3 items-end">
           <select
             value={sel}
+            disabled={isReadOnlyPreview}
             onChange={(e) => setSel(e.target.value)}
             className="bg-[#241546] border border-purple-800 rounded-md px-3 py-2 text-sm"
           >
@@ -115,13 +118,14 @@ export default function SchedulesPage() {
           </select>
           <select
             value={type}
+            disabled={isReadOnlyPreview}
             onChange={(e) => setType(e.target.value)}
             className="bg-[#241546] border border-purple-800 rounded-md px-3 py-2 text-sm"
           >
             {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
-          <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-[#241546] border-purple-800" />
-          <Button onClick={add} disabled={saving || !sel} className="bg-purple-600 hover:bg-purple-700">
+          <Input type="time" value={time} disabled={isReadOnlyPreview} onChange={(e) => setTime(e.target.value)} className="bg-[#241546] border-purple-800" />
+          <Button onClick={add} disabled={isReadOnlyPreview || saving || !sel} className="bg-purple-600 hover:bg-purple-700">
             {saving ? "Saving..." : "Save schedule"}
           </Button>
         </CardContent>
@@ -139,13 +143,14 @@ export default function SchedulesPage() {
                 <Input
                   type="time"
                   value={s.time_of_day}
+                  disabled={isReadOnlyPreview}
                   onChange={(e) => setTimeOfDay(s, e.target.value)}
                   className="w-28 bg-[#241546] border-purple-800"
                 />
                 <div className="text-xs text-purple-400">
                   {s.last_run_at ? `last: ${s.last_run_at.slice(0, 16).replace("T", " ")}` : "never run"}
                 </div>
-                <Switch checked={s.enabled} onCheckedChange={() => toggle(s)} />
+                <Switch checked={s.enabled} disabled={isReadOnlyPreview} onCheckedChange={() => toggle(s)} />
               </div>
             ))}
             {rows.length === 0 && (

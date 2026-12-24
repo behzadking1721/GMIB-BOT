@@ -14,7 +14,7 @@ import {
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey, X-GMIB-Internal-Secret",
 };
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
@@ -43,6 +43,17 @@ type Source = {
   active: boolean;
 };
 
+function safeSecretEqual(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const a = new TextEncoder().encode(provided);
+  const b = new TextEncoder().encode(expected);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 async function isMainAdminBearer(req: Request): Promise<boolean | null> {
   const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token || !authClient) return null;
@@ -52,6 +63,16 @@ async function isMainAdminBearer(req: Request): Promise<boolean | null> {
     .from("profiles").select("role").eq("id", data.user.id).maybeSingle();
   if (profileError) return false;
   return profile?.role === "main_admin";
+}
+
+async function authorizeCollector(req: Request): Promise<boolean | null> {
+  const internalSecret = req.headers.get("x-gmib-internal-secret");
+  if (internalSecret !== null) {
+    return safeSecretEqual(internalSecret, Deno.env.get("GMIB_INTERNAL_SECRET") ?? "")
+      ? true
+      : null;
+  }
+  return isMainAdminBearer(req);
 }
 
 async function hashUrl(url: string): Promise<string> {
@@ -67,6 +88,24 @@ async function recordHealth(sourceId: string, ok: boolean, latencyMs: number, er
     error,
   });
   if (insertError) console.error("source_health insert failed", sourceId, insertError.message);
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index]);
+    }
+  }));
+  return results;
 }
 
 async function fetchFeed(source: Source) {
@@ -169,7 +208,7 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const authorized = await isMainAdminBearer(req);
+  const authorized = await authorizeCollector(req);
   if (authorized === null) return new Response(JSON.stringify({ error: "unauthorized" }), {
     status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
@@ -183,16 +222,9 @@ Deno.serve(async (req: Request) => {
       .eq("active", true).eq("kind", "rss");
     if (sourceError) throw sourceError;
 
-    const results = [];
-    const BATCH_SIZE = 5;
-    const sourceList = (sources ?? []) as Source[];
-    for (let i = 0; i < sourceList.length; i += BATCH_SIZE) {
-      const batch = sourceList.slice(i, i + BATCH_SIZE);
-      // Bounded parallelism: 5 feeds at a time keeps total wall-clock well
-      // inside the edge function limit while staying polite to feed hosts.
-      const batchResults = await Promise.all(batch.map((source) => fetchFeed(source)));
-      results.push(...batchResults);
-    }
+    // Three feeds at a time keeps nine active sources comfortably within the
+    // scheduler request budget without creating an unbounded burst of requests.
+    const results = await mapWithConcurrency((sources ?? []) as Source[], 3, fetchFeed);
 
     const totalInserted = results.reduce((sum, result) => sum + result.inserted, 0);
     const failed = results.filter((result) => result.error).length;

@@ -8,6 +8,7 @@
     "crons": ["* * * * *"]
   },
   "vars": {
-    "SUPABASE_WORKER_TICK_URL": "https://zzrznydgswimtahvqzuw.supabase.co/functions/v1/worker-tick"
+    "SUPABASE_WORKER_TICK_URL": "https://zzrznydgswimtahvqzuw.supabase.co/functions/v1/worker-tick",
+    "NEWS_COLLECTOR_URL": "https://zzrznydgswimtahvqzuw.supabase.co/functions/v1/news-collector"
   }
 }

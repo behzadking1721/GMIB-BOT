@@ -5,6 +5,7 @@ import { createClient, SupabaseClient, Session, User } from "@supabase/supabase-
 import { createDemoSupabaseClient } from "@/lib/demo-supabase";
 
 export const isDemoMode = process.env.NEXT_PUBLIC_GMIB_DEMO_MODE === "true";
+export const isReadOnlyPreview = process.env.NEXT_PUBLIC_GMIB_READ_ONLY_PREVIEW === "true";
 
 let supabaseClient: SupabaseClient | null = null;
 
@@ -25,11 +26,37 @@ function getSupabaseClient(): SupabaseClient {
   return supabaseClient;
 }
 
-// Demo builds use a browser-local mock client. Production builds keep the real Supabase client.
+// Demo builds use a browser-local mock client. Preview builds can enforce read-only
+// access centrally so an overlooked dashboard handler cannot write through Supabase.
 export const supabase: SupabaseClient = new Proxy({} as SupabaseClient, {
   get(_target, property) {
     const client = getSupabaseClient();
     const value = Reflect.get(client, property, client);
+
+    if (isReadOnlyPreview && property === "from" && typeof value === "function") {
+      return (...args: unknown[]) => {
+        const query = (value as (...args: unknown[]) => any).apply(client, args);
+        return new Proxy(query, {
+          get(builder, method) {
+            if (["insert", "upsert", "update", "delete"].includes(String(method))) {
+              return () => {
+                throw new Error("This GMIB Preview is read-only. Supabase changes are disabled.");
+              };
+            }
+            const member = Reflect.get(builder, method, builder);
+            return typeof member === "function" ? member.bind(builder) : member;
+          },
+        });
+      };
+    }
+
+    if (isReadOnlyPreview && property === "rpc" && typeof value === "function") {
+      return async () => ({
+        data: null,
+        error: { message: "This GMIB Preview is read-only. Supabase RPC calls are disabled." },
+      });
+    }
+
     return typeof value === "function" ? value.bind(client) : value;
   },
 });

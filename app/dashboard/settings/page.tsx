@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { supabase, useAuth, isDemoMode } from "@/lib/auth";
+import { supabase, useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,13 +23,14 @@ export default function SettingsPage() {
         return;
       }
       if (data?.value) setDefaultLang(String(data.value));
-      setWebhookUrl(isDemoMode ? "Disabled in isolated demo mode" : `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/telegram-webhook`);
+      setWebhookUrl(isReadOnlyPreview ? "Disabled in read-only Preview" : isDemoMode ? "Disabled in isolated demo mode" : `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/telegram-webhook`);
     })();
   }, []);
 
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
+    if (isReadOnlyPreview) return;
     setSaving(true);
     try {
       const { error } = await supabase.from("app_settings").upsert(
@@ -55,7 +56,7 @@ export default function SettingsPage() {
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label>Default language</Label>
-            <Select value={defaultLang} onValueChange={setDefaultLang} disabled={role !== "main_admin"}>
+            <Select value={defaultLang} onValueChange={setDefaultLang} disabled={isReadOnlyPreview || role !== "main_admin"}>
               <SelectTrigger className="bg-[#241546] border-purple-800 w-48"><SelectValue /></SelectTrigger>
               <SelectContent className="bg-[#241546] border-purple-800">
                 <SelectItem value="fa">فارسی (Persian, default)</SelectItem>
@@ -68,7 +69,7 @@ export default function SettingsPage() {
             <Input readOnly value={webhookUrl} className="bg-[#241546] border-purple-800 text-xs" />
           </div>
           {role === "main_admin" && (
-            <Button className="bg-purple-600 hover:bg-purple-700" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button>
+            <Button className="bg-purple-600 hover:bg-purple-700" onClick={save} disabled={isReadOnlyPreview || saving}>{saving ? "Saving..." : "Save"}</Button>
           )}
         </CardContent>
       </Card>
