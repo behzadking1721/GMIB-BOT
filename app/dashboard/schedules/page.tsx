@@ -17,6 +17,7 @@ import {
   normalizeEnabledMarkets,
   type Market,
 } from "../../../supabase/functions/_shared/chat-settings";
+import { buildDefaultScheduleRows } from "../../../supabase/functions/_shared/onboarding";
 
 interface Chat {
   id: string;
@@ -26,6 +27,8 @@ interface Chat {
   timezone: string;
   enabled_markets: string[];
   is_active: boolean;
+  onboarding_status?: string;
+  asset_preferences?: { commodities?: string[] };
 }
 interface Schedule {
   id: string;
@@ -56,7 +59,7 @@ export default function SchedulesPage() {
     setLoading(true);
     const [chatResult, scheduleResult] = await Promise.all([
       supabase.from("chats")
-        .select("id,title,type,language,timezone,enabled_markets,is_active")
+        .select("id,title,type,language,timezone,enabled_markets,is_active,onboarding_status,asset_preferences")
         .order("created_at", { ascending: false }),
       supabase.from("schedules").select("*").order("report_type"),
     ]);
@@ -71,7 +74,13 @@ export default function SchedulesPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const save = async (chat: Chat, market: Market, enabled: boolean, timeOfDay: string) => {
+  const save = async (
+    chat: Chat,
+    market: Market,
+    enabled: boolean,
+    timeOfDay: string,
+    scheduleId?: string,
+  ) => {
     if (isReadOnlyPreview || busyKey) return;
     if (!isValidTimeOfDay(timeOfDay)) {
       toast({ title: "Invalid time", description: "Time must be HH:MM (24-hour).", variant: "destructive" });
@@ -81,20 +90,39 @@ export default function SchedulesPage() {
     try {
       if (enabled && !normalizeEnabledMarkets(chat.enabled_markets).includes(market)) {
         const { error } = await supabase.from("chats")
-          .update({ enabled_markets: [...normalizeEnabledMarkets(chat.enabled_markets), market] })
+          .update({
+            enabled_markets: [...normalizeEnabledMarkets(chat.enabled_markets), market],
+            ...(market === "commodities" && !chat.asset_preferences
+              ? { asset_preferences: { commodities: ["gold", "oil"] } }
+              : {}),
+          })
           .eq("id", chat.id);
         if (error) throw new Error(error.message);
       }
-      const next = enabled ? nextRunUtc(new Date(), timeOfDay, chat.timezone || "Asia/Tehran") : null;
-      const { error } = await supabase.from("schedules").upsert(
-        {
-          chat_id: chat.id, report_type: market, enabled, time_of_day: timeOfDay,
-          next_run_at: next?.toISOString() ?? null,
-        },
-        { onConflict: "chat_id,report_type" },
-      );
-      if (error) throw new Error(error.message);
-      toast({ title: enabled ? "Daily report scheduled" : "Schedule saved" });
+      const existing = rows.filter((row) => row.chat_id === chat.id && row.report_type === market);
+      if (scheduleId) {
+        const next = enabled ? nextRunUtc(new Date(), timeOfDay, chat.timezone || "Asia/Tehran") : null;
+        const { error } = await supabase.from("schedules")
+          .update({ enabled, time_of_day: timeOfDay, next_run_at: next?.toISOString() ?? null })
+          .eq("id", scheduleId);
+        if (error) throw new Error(error.message);
+      } else if (existing.length) {
+        const { error } = await supabase.from("schedules")
+          .update({ enabled })
+          .eq("chat_id", chat.id).eq("report_type", market);
+        if (error) throw new Error(error.message);
+      } else if (enabled) {
+        const defaults = buildDefaultScheduleRows(chat.id, [market]).map((row) => ({
+          ...row,
+          next_run_at: nextRunUtc(new Date(), row.time_of_day, chat.timezone || "Asia/Tehran")?.toISOString() ?? null,
+        }));
+        const { error } = await supabase.from("schedules").upsert(defaults, {
+          onConflict: "chat_id,report_type,time_of_day",
+          ignoreDuplicates: true,
+        });
+        if (error) throw new Error(error.message);
+      }
+      toast({ title: enabled ? "Daily reports scheduled" : "Schedule saved" });
       await load();
     } catch (error) {
       toast({
@@ -166,39 +194,53 @@ export default function SchedulesPage() {
               <CardContent className="p-0">
                 <div className="divide-y divide-purple-900/40">
                   {MARKETS.map((market) => {
-                    const schedule = rows.find((s) => s.chat_id === chat.id && s.report_type === market);
+                    const marketSchedules = rows
+                      .filter((row) => row.chat_id === chat.id && row.report_type === market)
+                      .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day));
                     const marketOn = enabledMarkets.includes(market);
-                    const timeValue = timeDrafts[`${chat.id}:${market}`] ?? schedule?.time_of_day ?? "07:30";
+                    const anyEnabled = marketSchedules.some((schedule) => schedule.enabled);
+                    const nextSchedule = marketSchedules
+                      .filter((schedule) => schedule.enabled)
+                      .map((schedule) => ({ schedule, next: nextRunUtc(new Date(), schedule.time_of_day, chat.timezone || "Asia/Tehran") }))
+                      .filter((item) => item.next)
+                      .sort((a, b) => a.next!.getTime() - b.next!.getTime())[0]?.schedule;
+                    const lastRun = marketSchedules.map((schedule) => schedule.last_run_at).filter(Boolean).sort().at(-1);
                     return (
                       <div key={market} className="flex flex-wrap items-center gap-4 px-4 py-3">
                         <div className="flex-1 min-w-40">
                           <div className="text-sm font-semibold" style={{ color: MARKET_IDENTITY[market].hex }}>{MARKET_IDENTITY[market].square} {MARKET_LABELS[market].en}</div>
                           <div className="text-xs text-purple-400">
                             {marketOn ? "Market enabled" : "Market off"}
-                            {schedule?.last_run_at
-                              ? ` · Last: ${new Date(schedule.last_run_at).toLocaleString()}`
-                              : " · Never run"}
+                            {lastRun ? ` · Last: ${new Date(lastRun).toLocaleString()}` : " · Never run"}
                           </div>
                         </div>
-                        <Input
-                          type="time"
-                          value={timeValue}
-                          disabled={isReadOnlyPreview || busyKey !== null}
-                          onChange={(e) => setTimeDrafts((d) => ({ ...d, [`${chat.id}:${market}`]: e.target.value }))}
-                          onBlur={() => {
-                            if (schedule && timeValue !== schedule.time_of_day) {
-                              void save(chat, market, schedule.enabled, timeValue);
-                            }
-                          }}
-                          className="w-28 bg-[#241546] border-purple-800"
-                        />
+                        {marketSchedules.length ? marketSchedules.map((schedule) => {
+                          const draftKey = `${chat.id}:${market}:${schedule.id}`;
+                          const timeValue = timeDrafts[draftKey] ?? schedule.time_of_day;
+                          return (
+                            <Input
+                              key={schedule.id}
+                              type="time"
+                              aria-label={`${MARKET_LABELS[market].en} report time`}
+                              value={timeValue}
+                              disabled={isReadOnlyPreview || busyKey !== null}
+                              onChange={(e) => setTimeDrafts((d) => ({ ...d, [draftKey]: e.target.value }))}
+                              onBlur={() => {
+                                if (timeValue !== schedule.time_of_day) {
+                                  void save(chat, market, schedule.enabled, timeValue, schedule.id);
+                                }
+                              }}
+                              className="w-28 bg-[#241546] border-purple-800"
+                            />
+                          );
+                        }) : <span className="text-xs text-purple-400">Default 08:00 & 20:00</span>}
                         <div className="text-xs text-purple-400 min-w-44">
-                          {nextRunText(chat, schedule, marketOn)}
+                          {nextRunText(chat, nextSchedule, marketOn)}
                         </div>
                         <Switch
-                          checked={!!schedule?.enabled && marketOn}
+                          checked={anyEnabled && marketOn}
                           disabled={isReadOnlyPreview || busyKey !== null}
-                          onCheckedChange={(v) => save(chat, market, v, timeValue)}
+                          onCheckedChange={(v) => save(chat, market, v, marketSchedules[0]?.time_of_day ?? "08:00")}
                         />
                       </div>
                     );

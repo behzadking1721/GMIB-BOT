@@ -22,6 +22,14 @@ import {
   normalizeEnabledMarkets,
   type Market,
 } from "../../../supabase/functions/_shared/chat-settings";
+import {
+  buildDefaultScheduleRows,
+  choicesFromChat,
+  inferOnboardingChoices,
+  ONBOARDING_CHOICE_LABELS,
+  settingsFromChoices,
+  type OnboardingChoice,
+} from "../../../supabase/functions/_shared/onboarding";
 
 interface Chat {
   id: string;
@@ -34,6 +42,11 @@ interface Chat {
   breaking_news_enabled: boolean;
   donation_banner_enabled: boolean;
   is_active: boolean;
+  onboarding_status?: string;
+  onboarding_started_at?: string | null;
+  inferred_choices?: string[];
+  asset_preferences?: { commodities?: string[] };
+  bot_status?: string | null;
 }
 interface Schedule {
   id: string;
@@ -81,7 +94,7 @@ export default function ChatsPage() {
   const [sendingChatId, setSendingChatId] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<{ chatId: string; title: string; generatedAt: string; text: string } | null>(null);
 
-  const [claimCode, setClaimCode] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [claimCode, setClaimCode] = useState<{ code: string; expiresAt: string; purpose: "group" | "channel" } | null>(null);
   const [generatingClaim, setGeneratingClaim] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -92,16 +105,18 @@ export default function ChatsPage() {
     return () => clearInterval(timer);
   }, [claimCode]);
 
-  const generateClaimCode = async () => {
+  const generateClaimCode = async (purpose: "group" | "channel" = "group") => {
     if (isReadOnlyPreview || isDemoMode) return;
     setGeneratingClaim(true);
     setClaimError(null);
     try {
-      const { data, error } = await supabase.rpc("create_chat_claim_code");
+      const { data, error } = purpose === "channel"
+        ? await supabase.rpc("create_chat_claim_code", { p_purpose: "channel" })
+        : await supabase.rpc("create_chat_claim_code");
       if (error) throw new Error(error.message);
       const row = Array.isArray(data) ? data[0] : data;
       if (!row?.code || !row?.expires_at) throw new Error("The server did not return a claim code.");
-      setClaimCode({ code: String(row.code), expiresAt: String(row.expires_at) });
+      setClaimCode({ code: String(row.code), expiresAt: String(row.expires_at), purpose });
       setNowMs(Date.now());
     } catch (error) {
       setClaimCode(null);
@@ -114,7 +129,11 @@ export default function ChatsPage() {
   const copyClaimCommand = async () => {
     if (!claimCode) return;
     try {
-      await navigator.clipboard.writeText(`/claim ${claimCode.code}`);
+      await navigator.clipboard.writeText(
+        claimCode.purpose === "channel"
+          ? `/claimchannel ${claimCode.code} @yourchannel`
+          : `/claim ${claimCode.code}`,
+      );
       toast({ title: "Claim command copied" });
     } catch {
       toast({ title: "Copy failed", description: "Copy the code manually.", variant: "destructive" });
@@ -147,9 +166,11 @@ export default function ChatsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const scheduleFor = useCallback(
+  const schedulesFor = useCallback(
     (chatId: string, market: Market) =>
-      schedules.find((s) => s.chat_id === chatId && s.report_type === market),
+      schedules
+        .filter((s) => s.chat_id === chatId && s.report_type === market)
+        .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day)),
     [schedules],
   );
 
@@ -178,34 +199,110 @@ export default function ChatsPage() {
       if (error) throw new Error(error.message);
     }, title);
 
-  const saveSchedule = (chat: Chat, market: Market, enabled: boolean, timeOfDay: string) =>
+  const saveSchedule = (
+    chat: Chat,
+    market: Market,
+    enabled: boolean,
+    timeOfDay: string,
+    scheduleId?: string,
+  ) =>
     runSave(`schedule:${chat.id}:${market}`, async () => {
       if (!isValidTimeOfDay(timeOfDay)) throw new Error("Time must be HH:MM (24-hour).");
       // Enabling a schedule also enables its market, so the two switches
       // can never contradict each other.
       if (enabled && !normalizeEnabledMarkets(chat.enabled_markets).includes(market)) {
         const { error } = await supabase.from("chats")
-          .update({ enabled_markets: [...normalizeEnabledMarkets(chat.enabled_markets), market] })
+          .update({
+            enabled_markets: [...normalizeEnabledMarkets(chat.enabled_markets), market],
+            ...(market === "commodities" && !chat.asset_preferences
+              ? { asset_preferences: { commodities: ["gold", "oil"] } }
+              : {}),
+          })
           .eq("id", chat.id);
         if (error) throw new Error(error.message);
       }
-      const next = enabled ? nextRunUtc(new Date(), timeOfDay, chat.timezone || "Asia/Tehran") : null;
-      const { error } = await supabase.from("schedules").upsert(
-        {
-          chat_id: chat.id, report_type: market, enabled, time_of_day: timeOfDay,
-          next_run_at: next?.toISOString() ?? null,
-        },
-        { onConflict: "chat_id,report_type" },
+      const existing = schedulesFor(chat.id, market);
+      if (scheduleId) {
+        // Editing one of possibly two daily times updates that row only.
+        const next = enabled ? nextRunUtc(new Date(), timeOfDay, chat.timezone || "Asia/Tehran") : null;
+        const { error } = await supabase.from("schedules")
+          .update({ enabled, time_of_day: timeOfDay, next_run_at: next?.toISOString() ?? null })
+          .eq("id", scheduleId);
+        if (error) throw new Error(error.message);
+      } else if (existing.length) {
+        const { error } = await supabase.from("schedules")
+          .update({ enabled })
+          .eq("chat_id", chat.id).eq("report_type", market);
+        if (error) throw new Error(error.message);
+      } else if (enabled) {
+        const rows = buildDefaultScheduleRows(chat.id, [market]).map((row) => ({
+          ...row,
+          next_run_at: nextRunUtc(new Date(), row.time_of_day, chat.timezone || "Asia/Tehran")?.toISOString() ?? null,
+        }));
+        const { error } = await supabase.from("schedules").upsert(rows, {
+          onConflict: "chat_id,report_type,time_of_day",
+          ignoreDuplicates: true,
+        });
+        if (error) throw new Error(error.message);
+      }
+    }, enabled ? "Daily reports scheduled" : "Schedule saved");
+
+  const confirmOnboarding = (chat: Chat) =>
+    runSave(`onboarding:${chat.id}`, async () => {
+      const inferred = (chat.inferred_choices ?? []).filter(
+        (choice): choice is OnboardingChoice =>
+          ["crypto", "forex", "gold", "oil"].includes(choice),
       );
+      const choices = inferred.length
+        ? inferred
+        : inferOnboardingChoices(chat.title).choices;
+      if (!choices.length) throw new Error("Choose a market in Telegram or below first.");
+      const settings = settingsFromChoices(choices);
+      const preserved = normalizeEnabledMarkets(chat.enabled_markets).filter(
+        (market) => !["crypto", "forex", "commodities"].includes(market),
+      );
+      const enabledMarkets = normalizeEnabledMarkets([...settings.enabledMarkets, ...preserved]);
+      const { error } = await supabase.from("chats").update({
+        enabled_markets: enabledMarkets,
+        asset_preferences: settings.assetPreferences,
+        inferred_choices: choices,
+        onboarding_status: "completed",
+        onboarding_completed_at: new Date().toISOString(),
+        is_active: true,
+      }).eq("id", chat.id);
       if (error) throw new Error(error.message);
-    }, enabled ? "Daily report scheduled" : "Schedule saved");
+      const { error: scheduleError } = await supabase.from("schedules").upsert(
+        buildDefaultScheduleRows(chat.id, enabledMarkets),
+        { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: false },
+      );
+      if (scheduleError) throw new Error(scheduleError.message);
+    }, "Onboarding confirmed — reports at 08:00 and 20:00");
+
+  const disableOnboarding = (chat: Chat) =>
+    runSave(`onboarding:${chat.id}`, async () => {
+      const { error } = await supabase.from("chats").update({
+        onboarding_status: "disabled",
+        is_active: false,
+      }).eq("id", chat.id);
+      if (error) throw new Error(error.message);
+      const { error: scheduleError } = await supabase.from("schedules")
+        .update({ enabled: false, next_run_at: null }).eq("chat_id", chat.id);
+      if (scheduleError) throw new Error(scheduleError.message);
+    }, "Reports turned off for this chat");
 
   const toggleMarket = (chat: Chat, market: Market) => {
     const current = normalizeEnabledMarkets(chat.enabled_markets);
     const turningOff = current.includes(market);
     return runSave(`market:${chat.id}:${market}`, async () => {
       const next = turningOff ? current.filter((m) => m !== market) : [...current, market];
-      const { error } = await supabase.from("chats").update({ enabled_markets: next }).eq("id", chat.id);
+      const { error } = await supabase.from("chats").update({
+        enabled_markets: next,
+        ...(market === "commodities" && turningOff
+          ? { asset_preferences: { commodities: [] } }
+          : market === "commodities" && !turningOff && !chat.asset_preferences
+            ? { asset_preferences: { commodities: ["gold", "oil"] } }
+            : {}),
+      }).eq("id", chat.id);
       if (error) throw new Error(error.message);
       // A disabled market never keeps an enabled schedule.
       if (turningOff) {
@@ -326,14 +423,15 @@ export default function ChatsPage() {
       <Card className="bg-[#1a1033] border-purple-900/50 mb-4">
         <CardHeader className="pb-2">
           <CardTitle className="text-base flex items-center gap-2">
-            <Link2 className="w-4 h-4" /> Connect a Telegram group
+            <Link2 className="w-4 h-4" /> Connect a Telegram group or channel
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-purple-300">
-            Add the GMIB bot to your group, generate a one-time code here, then send it in the
-            group as a group admin. The code works once and expires after 15 minutes.
-            Generating a new code cancels the previous one.
+            Groups: add GMIB, generate a group code, and send it in the group as an admin.
+            Channels: add GMIB as a channel admin, generate a channel code, then send the
+            private command to the bot — nothing is posted in the channel. Codes work once
+            and expire after 15 minutes.
           </p>
           {isReadOnlyPreview && (
             <p className="text-sm text-amber-300">Claim codes are disabled in the read-only preview.</p>
@@ -341,20 +439,33 @@ export default function ChatsPage() {
           {isDemoMode && (
             <p className="text-sm text-amber-300">Claim codes are disabled in the isolated demo mode.</p>
           )}
-          <Button
-            size="sm"
-            onClick={generateClaimCode}
-            disabled={isReadOnlyPreview || isDemoMode || generatingClaim}
-            className="bg-purple-600 hover:bg-purple-500 text-white"
-          >
-            {generatingClaim ? "Generating..." : claimCode ? "Generate a new code" : "Generate claim code"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() => generateClaimCode("group")}
+              disabled={isReadOnlyPreview || isDemoMode || generatingClaim}
+              className="bg-[#14264a] hover:bg-[#1b3260] text-amber-100 border border-amber-400/40"
+            >
+              {generatingClaim ? "Generating..." : "Generate group code"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => generateClaimCode("channel")}
+              disabled={isReadOnlyPreview || isDemoMode || generatingClaim}
+              className="border-amber-400/50 text-amber-100"
+            >
+              Generate channel code
+            </Button>
+          </div>
           {claimError && <p role="alert" className="text-sm text-red-300">{claimError}</p>}
           {claimCode && (
             <div className="rounded-md border border-purple-800 bg-[#120b24] p-4 space-y-2">
               <div className="flex flex-wrap items-center gap-3">
                 <code className="text-xl font-bold tracking-widest text-purple-100">
-                  /claim {claimCode.code}
+                  {claimCode.purpose === "channel"
+                    ? `/claimchannel ${claimCode.code} @yourchannel`
+                    : `/claim ${claimCode.code}`}
                 </code>
                 <Button size="sm" variant="outline" onClick={copyClaimCommand} disabled={claimExpired}
                   className="border-purple-700 text-purple-200">
@@ -364,7 +475,9 @@ export default function ChatsPage() {
               <p className="text-sm text-purple-300">
                 {claimExpired
                   ? "This code has expired. Generate a new one."
-                  : `Send this in your Telegram group within ${Math.floor(claimSecondsLeft / 60)}:${String(claimSecondsLeft % 60).padStart(2, "0")} (expires ${new Date(claimCode.expiresAt).toLocaleTimeString()}). Only a group admin can use it.`}
+                  : claimCode.purpose === "channel"
+                    ? `Send this privately to the GMIB bot within ${Math.floor(claimSecondsLeft / 60)}:${String(claimSecondsLeft % 60).padStart(2, "0")}, replacing @yourchannel. Only a creator/admin of that exact channel can use it.`
+                    : `Send this in your Telegram group within ${Math.floor(claimSecondsLeft / 60)}:${String(claimSecondsLeft % 60).padStart(2, "0")} (expires ${new Date(claimCode.expiresAt).toLocaleTimeString()}). Only a group admin can use it.`}
               </p>
             </div>
           )}
@@ -375,7 +488,7 @@ export default function ChatsPage() {
       {!loading && chats.length === 0 && (
         <Card className="bg-[#1a1033] border-purple-900/50">
           <CardContent className="py-8 text-center text-purple-300">
-            No chats connected to your account yet. Add the bot to a Telegram group and connect it with a claim code above.
+            No chats connected to your account yet. Add the bot to a Telegram group or channel and connect it with a claim code above.
           </CardContent>
         </Card>
       )}
@@ -407,6 +520,47 @@ export default function ChatsPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-5">
+                {chat.onboarding_status && chat.onboarding_status !== "legacy" && (
+                  <div className="rounded-md border border-amber-400/40 bg-[#14264a] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <Badge className="border border-amber-400/50 bg-amber-400/10 text-amber-200">
+                        Onboarding: {chat.onboarding_status}
+                      </Badge>
+                      <span className="text-purple-200">
+                        {choicesFromChat(chat.enabled_markets, chat.asset_preferences)
+                          .map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice].en}`)
+                          .join(", ") || "No priority market selected yet"}
+                      </span>
+                    </div>
+                    {(chat.inferred_choices?.length ?? 0) > 0 && (
+                      <p className="text-xs text-purple-300">
+                        Suggested from the title: {chat.inferred_choices!
+                          .filter((choice): choice is OnboardingChoice =>
+                            ["crypto", "forex", "gold", "oil"].includes(choice))
+                          .map((choice) => ONBOARDING_CHOICE_LABELS[choice].en)
+                          .join(", ")}
+                      </p>
+                    )}
+                    {chat.type === "channel" && (
+                      <p className="text-xs text-purple-300">
+                        Channel setup happens privately with the bot or here; GMIB does not post setup messages in the channel.
+                      </p>
+                    )}
+                    {["pending", "inferred"].includes(chat.onboarding_status) && (
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" disabled={disabled} onClick={() => confirmOnboarding(chat)}
+                          className="bg-amber-400 text-[#14264a] hover:bg-amber-300">
+                          Confirm markets · 08:00 & 20:00
+                        </Button>
+                        <Button size="sm" variant="outline" disabled={disabled}
+                          onClick={() => disableOnboarding(chat)}
+                          className="border-purple-700 text-purple-200">
+                          Keep reports off
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-end gap-6">
                   <div>
                     <div className="text-xs text-purple-400 mb-1">Report language</div>
@@ -461,10 +615,20 @@ export default function ChatsPage() {
                   </div>
                   <div className="divide-y divide-purple-900/40">
                     {MARKETS.map((market) => {
-                      const schedule = scheduleFor(chat.id, market);
+                      const marketSchedules = schedulesFor(chat.id, market);
                       const marketOn = enabledMarkets.includes(market);
-                      const timeValue = timeDrafts[`${chat.id}:${market}`] ?? schedule?.time_of_day ?? "07:30";
-                      const nextRun = formatNextRun(chat, schedule);
+                      const anyEnabled = marketSchedules.some((schedule) => schedule.enabled);
+                      const nextSchedule = marketSchedules
+                        .filter((schedule) => schedule.enabled)
+                        .map((schedule) => ({ schedule, next: nextRunUtc(new Date(), schedule.time_of_day, chat.timezone || "Asia/Tehran") }))
+                        .filter((item) => item.next)
+                        .sort((a, b) => a.next!.getTime() - b.next!.getTime())[0]?.schedule;
+                      const nextRun = formatNextRun(chat, nextSchedule);
+                      const lastRun = marketSchedules
+                        .map((schedule) => schedule.last_run_at)
+                        .filter(Boolean)
+                        .sort()
+                        .at(-1);
                       return (
                         <div key={market} className="flex flex-wrap items-center gap-3 py-2">
                           <button
@@ -478,35 +642,43 @@ export default function ChatsPage() {
                           </button>
                           <div className="flex items-center gap-2">
                             <Switch
-                              checked={!!schedule?.enabled && marketOn}
+                              checked={anyEnabled && marketOn}
                               disabled={disabled}
-                              onCheckedChange={(v) => saveSchedule(chat, market, v, timeValue)}
+                              onCheckedChange={(v) => saveSchedule(chat, market, v, marketSchedules[0]?.time_of_day ?? "08:00")}
                             />
                             <span className="text-xs text-purple-300">Daily</span>
                           </div>
-                          <Input
-                            type="time"
-                            value={timeValue}
-                            disabled={disabled}
-                            onChange={(e) => setTimeDrafts((d) => ({ ...d, [`${chat.id}:${market}`]: e.target.value }))}
-                            onBlur={() => {
-                              if (schedule && timeValue !== schedule.time_of_day) {
-                                void saveSchedule(chat, market, schedule.enabled, timeValue);
-                              }
-                            }}
-                            className="w-28 bg-[#241546] border-purple-800"
-                          />
+                          {marketSchedules.length ? marketSchedules.map((schedule) => {
+                            const draftKey = `${chat.id}:${market}:${schedule.id}`;
+                            const timeValue = timeDrafts[draftKey] ?? schedule.time_of_day;
+                            return (
+                              <Input
+                                key={schedule.id}
+                                type="time"
+                                aria-label={`${MARKET_LABELS[market].en} report time`}
+                                value={timeValue}
+                                disabled={disabled}
+                                onChange={(e) => setTimeDrafts((d) => ({ ...d, [draftKey]: e.target.value }))}
+                                onBlur={() => {
+                                  if (timeValue !== schedule.time_of_day) {
+                                    void saveSchedule(chat, market, schedule.enabled, timeValue, schedule.id);
+                                  }
+                                }}
+                                className="w-28 bg-[#241546] border-purple-800"
+                              />
+                            );
+                          }) : (
+                            <span className="text-xs text-purple-400">Default 08:00 & 20:00 when enabled</span>
+                          )}
                           <span className="text-xs text-purple-400">
-                            {schedule?.enabled && marketOn
+                            {anyEnabled && marketOn
                               ? chat.is_active
                                 ? `Next: ${nextRun ?? "—"} (${chat.timezone})`
                                 : "Chat inactive — will not send"
-                              : schedule?.enabled && !marketOn
+                              : anyEnabled && !marketOn
                                 ? "Schedule on but market off — will not send"
                                 : "Not scheduled"}
-                            {schedule?.last_run_at
-                              ? ` · Last: ${new Date(schedule.last_run_at).toLocaleString()}`
-                              : ""}
+                            {lastRun ? ` · Last: ${new Date(lastRun).toLocaleString()}` : ""}
                           </span>
                         </div>
                       );

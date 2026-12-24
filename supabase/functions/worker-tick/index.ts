@@ -8,6 +8,12 @@ import {
   FOREX_FACTORY_WEEKLY_JSON_URL, parseForexFactoryWeeklyJson, selectUpcomingEvents,
   type EconomicEvent,
 } from "../_shared/economic-calendar.ts";
+import {
+  buildDefaultScheduleRows, buildOnboardingCallback, escapeTelegramHtml,
+  inferOnboardingChoices, normalizeCommodityAssets, ONBOARDING_CHOICE_LABELS,
+  ONBOARDING_TIMEOUT_MS, settingsFromChoices, shouldAutoEnableOnTimeout,
+  type CommodityAsset,
+} from "../_shared/onboarding.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -227,19 +233,30 @@ async function forexReport(lang: "fa" | "en", includeBreakingNews = true, allowe
   return { metrics, news, summary: "", dataQuality: quality, lastUpdated: nowStr(lang) };
 }
 
-const COMMODITIES: Array<{ label: { fa: string; en: string }; sym: string }> = [
-  { label: { fa: "طلا", en: "Gold" }, sym: "XAUUSD" },
+const COMMODITIES: Array<{ label: { fa: string; en: string }; sym: string; asset?: CommodityAsset }> = [
+  { label: { fa: "طلا", en: "Gold" }, sym: "XAUUSD", asset: "gold" },
   { label: { fa: "نقره", en: "Silver" }, sym: "XAGUSD" },
-  { label: { fa: "نفت WTI", en: "Crude WTI" }, sym: "WTIUSD" },
-  { label: { fa: "نفت برنت", en: "Brent" }, sym: "BRENTUSD" },
+  { label: { fa: "نفت WTI", en: "Crude WTI" }, sym: "WTIUSD", asset: "oil" },
+  { label: { fa: "نفت برنت", en: "Brent" }, sym: "BRENTUSD", asset: "oil" },
   { label: { fa: "گاز طبیعی", en: "Natural gas" }, sym: "NGUSD" },
   { label: { fa: "مس", en: "Copper" }, sym: "COPPER" },
 ];
 
-async function commoditiesReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
+async function commoditiesReport(
+  lang: "fa" | "en",
+  includeBreakingNews = true,
+  allowedSourceIds: string[] = [],
+  assetPreferences: unknown = {},
+): Promise<ReportData> {
   const metrics: ReportData["metrics"] = [];
   let anyOk = false;
-  for (const c of COMMODITIES) {
+  const assets = normalizeCommodityAssets(assetPreferences);
+  // Empty preferences are the legacy combined commodities report. Once an
+  // admin chooses gold and/or oil in onboarding, only those assets appear.
+  const visible = assets.length
+    ? COMMODITIES.filter((c) => c.asset && assets.includes(c.asset))
+    : COMMODITIES;
+  for (const c of visible) {
     if (c.sym === "XAUUSD" || c.sym === "XAGUSD") {
       const price = await metalPrice(c.sym === "XAUUSD" ? "XAU" : "XAG");
       if (price) {
@@ -346,6 +363,27 @@ async function sendTelegram(chatId: number, text: string): Promise<number | null
   return j?.result?.message_id ?? null;
 }
 
+async function sendTelegramWithKeyboard(
+  chatId: number,
+  text: string,
+  inlineKeyboard: unknown[][],
+): Promise<number | null> {
+  if (!TELEGRAM_TOKEN) return null;
+  const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: inlineKeyboard },
+    }),
+  });
+  const j = await res.json().catch(() => null);
+  return j?.result?.message_id ?? null;
+}
+
 /**
  * Economic calendar (Forex Factory weekly export format).
  * Disabled by default: Forex Factory has no developer API and its Notices
@@ -381,7 +419,7 @@ async function loadEconomicEvents(): Promise<EconomicEvent[]> {
   }
 }
 
-const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolean, allowedSourceIds?: string[]) => Promise<ReportData>> = {
+const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolean, allowedSourceIds?: string[], assetPreferences?: unknown) => Promise<ReportData>> = {
   crypto: cryptoReport,
   forex: forexReport,
   commodities: commoditiesReport,
@@ -404,7 +442,7 @@ async function processChat(
 ): Promise<ProcessChatResult> {
   const result: ProcessChatResult = { sentCount: 0, failedCount: 0, messageIds: [], errors: [] };
   const { data: chatPrefs, error: prefsError } = await db.from("chats")
-    .select("breaking_news_enabled, timezone").eq("id", chatId).maybeSingle();
+    .select("breaking_news_enabled, timezone, asset_preferences").eq("id", chatId).maybeSingle();
   if (prefsError) {
     result.failedCount += types.length;
     result.errors.push("Could not load chat preferences: " + prefsError.message);
@@ -430,7 +468,7 @@ async function processChat(
     const type = types[reportIndex];
     if (reportIndex > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
-      const data = await REPORTERS[type](lang, includeBreakingNews, allowedSourceIds);
+      const data = await REPORTERS[type](lang, includeBreakingNews, allowedSourceIds, chatPrefs?.asset_preferences);
       data.timeZone = chatPrefs?.timezone || "Asia/Tehran";
       if (type === "forex" || type === "economy") {
         const events = await loadEconomicEvents();
@@ -458,6 +496,115 @@ async function processChat(
     }
   }
   return result;
+}
+
+
+/**
+ * Incomplete group setup timeout. This runs inside the existing scheduled
+ * tick lease, at most 20 chats per tick. Only pending groups older than
+ * 24 hours with a confident title inference are auto-enabled, and only
+ * after an admin-visible notification has been sent (or was sent by a
+ * previous attempt, proven by the dedupe event). Channels are excluded:
+ * setup must never be posted to a channel, so they wait for private setup.
+ * Ambiguous titles are marked checked once and stay pending silently.
+ */
+async function sweepPendingOnboarding(now = new Date()): Promise<void> {
+  const cutoff = new Date(now.getTime() - ONBOARDING_TIMEOUT_MS).toISOString();
+  const { data: pending, error } = await db.from("chats")
+    .select("*")
+    .eq("onboarding_status", "pending")
+    .eq("is_active", true)
+    .in("type", ["group", "supergroup"])
+    .lte("onboarding_started_at", cutoff)
+    .order("onboarding_started_at", { ascending: true })
+    .limit(20);
+  if (error) {
+    await logWorker("warn", "onboarding sweep query failed: " + error.message);
+    return;
+  }
+
+  for (const chat of pending ?? []) {
+    const inference = inferOnboardingChoices(chat.title ?? "");
+    const startedAtMs = chat.onboarding_started_at
+      ? new Date(chat.onboarding_started_at).getTime()
+      : null;
+    if (!shouldAutoEnableOnTimeout({
+      status: chat.onboarding_status,
+      chatType: chat.type,
+      startedAtMs,
+      nowMs: now.getTime(),
+      inference,
+    })) {
+      if (!chat.onboarding_timeout_checked_at) {
+        await db.from("chats")
+          .update({ onboarding_timeout_checked_at: now.toISOString() })
+          .eq("id", chat.id)
+          .eq("onboarding_status", "pending");
+      }
+      continue;
+    }
+
+    const lang = chat.language === "en" ? "en" : "fa";
+    const dedupeKey = `inference-notification:${chat.id}`;
+    const { error: eventError } = await db.from("chat_onboarding_events").insert({
+      chat_id: chat.id,
+      event_type: "inference-notification",
+      dedupe_key: dedupeKey,
+      meta: { choices: inference.choices },
+    });
+    if (!eventError) {
+      const names = inference.choices
+        .map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`)
+        .join(lang === "fa" ? "، " : ", ");
+      const text = lang === "en"
+        ? `<b>🧭 GMIB setup</b>\n\nNo market was chosen for <b>${escapeTelegramHtml(chat.title)}</b>, so based on its name I enabled <b>${names}</b> with reports at <b>08:00 and 20:00</b> (${escapeTelegramHtml(chat.timezone ?? "Asia/Tehran")}). Admins can confirm, change, or turn this off below.`
+        : `<b>🧭 راه‌اندازی GMIB</b>\n\nبرای <b>${escapeTelegramHtml(chat.title)}</b> بازاری انتخاب نشده بود؛ بر اساس نام گروه، <b>${names}</b> را با گزارش ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> (${escapeTelegramHtml(chat.timezone ?? "Asia/Tehran")}) فعال کردم. مدیرها می‌توانند تأیید، تغییر یا خاموشش کنند.`;
+      const messageId = await sendTelegramWithKeyboard(chat.chat_id, text, [
+        [
+          { text: lang === "en" ? "✅ Confirm" : "✅ تأیید", callback_data: buildOnboardingCallback("confirm", chat.chat_id) },
+          { text: lang === "en" ? "✏️ Change" : "✏️ تغییر", callback_data: buildOnboardingCallback("change", chat.chat_id) },
+          { text: lang === "en" ? "⏸️ Turn off" : "⏸️ خاموش", callback_data: buildOnboardingCallback("disable", chat.chat_id) },
+        ],
+      ]);
+      if (!messageId) {
+        await db.from("chat_onboarding_events").delete().eq("dedupe_key", dedupeKey);
+        await logWorker("warn", "onboarding inference notification failed for chat " + chat.id);
+        continue;
+      }
+    }
+
+    const settings = settingsFromChoices(inference.choices);
+    const preserved = normalizeEnabledMarkets(chat.enabled_markets).filter(
+      (market) => !["crypto", "forex", "commodities"].includes(market),
+    );
+    const enabledMarkets = normalizeEnabledMarkets([...settings.enabledMarkets, ...preserved]);
+    const { data: claimed, error: claimError } = await db.from("chats")
+      .update({
+        enabled_markets: enabledMarkets,
+        asset_preferences: settings.assetPreferences,
+        inferred_choices: inference.choices,
+        onboarding_status: "inferred",
+        onboarding_notified_at: now.toISOString(),
+        onboarding_timeout_checked_at: now.toISOString(),
+      })
+      .eq("id", chat.id)
+      .eq("onboarding_status", "pending")
+      .select("id")
+      .maybeSingle();
+    if (claimError) {
+      await logWorker("error", "onboarding inference claim failed for chat " + chat.id + ": " + claimError.message);
+      continue;
+    }
+    if (!claimed) continue;
+
+    const { error: scheduleError } = await db.from("schedules").upsert(
+      buildDefaultScheduleRows(chat.id, enabledMarkets),
+      { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: false },
+    );
+    if (scheduleError) {
+      await logWorker("error", "onboarding default schedules failed for chat " + chat.id + ": " + scheduleError.message);
+    }
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -578,6 +725,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
+      await sweepPendingOnboarding();
       const dueSchedules: any[] = [];
       const schedulePageSize = 200;
       for (let offset = 0; ; offset += schedulePageSize) {
