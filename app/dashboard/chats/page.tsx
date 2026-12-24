@@ -47,6 +47,17 @@ interface Chat {
   inferred_choices?: string[];
   asset_preferences?: { commodities?: string[] };
   bot_status?: string | null;
+  alert_settings?: Record<string, unknown>;
+}
+interface AlertDelivery {
+  id: string; chat_id: string; alert_kind: string; market: string | null;
+  status: string; pin_status: string; telegram_message_id: number | null;
+  last_error: string | null; created_at: string;
+  payload?: { title?: string; asset?: string; change_pct?: number };
+}
+interface CalendarStatus {
+  provider: string; active: boolean; supports_actual: boolean;
+  reason: string; last_checked_at: string | null; last_success_at: string | null;
 }
 interface Schedule {
   id: string;
@@ -85,6 +96,8 @@ export default function ChatsPage() {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [selections, setSelections] = useState<ChatSource[]>([]);
   const [sources, setSources] = useState<Source[]>([]);
+  const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
+  const [calendarStatus, setCalendarStatus] = useState<CalendarStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [timezoneDrafts, setTimezoneDrafts] = useState<Record<string, string>>({});
@@ -147,11 +160,17 @@ export default function ChatsPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [chatResult, scheduleResult, selectionResult, sourceResult] = await Promise.all([
+    const [chatResult, scheduleResult, selectionResult, sourceResult, deliveryResult, calendarResult] = await Promise.all([
       supabase.from("chats").select("*").order("created_at", { ascending: false }),
       supabase.from("schedules").select("*").order("report_type"),
       supabase.from("chat_sources").select("chat_id,source_id,enabled"),
       supabase.from("news_sources").select("id,name,owner_id,active,kind"),
+      // Slice 6 tables: optional until the migration is applied, so a
+      // missing table must not break the whole settings page.
+      supabase.from("news_deliveries")
+        .select("id,chat_id,alert_kind,market,status,pin_status,telegram_message_id,last_error,created_at,payload")
+        .order("created_at", { ascending: false }).limit(100),
+      supabase.from("calendar_provider_status").select("*").eq("id", true).maybeSingle(),
     ]);
     const firstError = chatResult.error ?? scheduleResult.error ?? selectionResult.error ?? sourceResult.error;
     if (firstError) {
@@ -161,6 +180,8 @@ export default function ChatsPage() {
     setSchedules((scheduleResult.data as Schedule[]) ?? []);
     setSelections((selectionResult.data as ChatSource[]) ?? []);
     setSources((sourceResult.data as Source[]) ?? []);
+    setDeliveries((deliveryResult.data as AlertDelivery[]) ?? []);
+    setCalendarStatus((calendarResult.data as CalendarStatus) ?? null);
     setLoading(false);
   }, [toast]);
 
@@ -198,6 +219,11 @@ export default function ChatsPage() {
       const { error } = await supabase.from("chats").update(patch).eq("id", chat.id);
       if (error) throw new Error(error.message);
     }, title);
+
+  const alertSetting = (chat: Chat, key: string, fallback: unknown) =>
+    chat.alert_settings && key in chat.alert_settings ? chat.alert_settings[key] : fallback;
+  const updateAlertSettings = (chat: Chat, patch: Record<string, unknown>) =>
+    updateChat(chat, { alert_settings: { ...(chat.alert_settings ?? {}), ...patch } }, "Alert settings saved");
 
   const saveSchedule = (
     chat: Chat,
@@ -697,6 +723,88 @@ export default function ChatsPage() {
                       Reset to defaults
                     </Button>
                   )}
+                </div>
+
+                <div className="rounded-md border border-purple-900/60 bg-[#120b24] p-3 space-y-3">
+                  <div className="text-sm font-semibold text-purple-100">🔴 Alerts — breaking news, calendar, sharp moves</div>
+                  <p className="text-xs text-purple-300">
+                    Only genuinely important news alerts. Caps, cooldown and quiet hours prevent spam.
+                    Pinning is off unless you enable it (bot needs pin permission; auto-unpin after 6 hours).
+                  </p>
+                  <div className={`rounded-md border p-2 text-xs ${calendarStatus?.active
+                    ? "border-emerald-700/50 bg-emerald-500/10 text-emerald-200"
+                    : "border-amber-700/50 bg-amber-500/10 text-amber-200"}`}>
+                    📅 Economic calendar: {calendarStatus
+                      ? `${calendarStatus.active ? "active" : "inactive"} · ${calendarStatus.provider} · ${calendarStatus.reason}`
+                      : "status unavailable until the slice 6 migration is applied; calendar alerts stay safely inactive."}
+                    {calendarStatus?.active && !calendarStatus.supports_actual
+                      ? " Result alerts need a provider with actual values."
+                      : ""}
+                  </div>
+                  <div className="flex flex-wrap gap-x-6 gap-y-2">
+                    {([
+                      ["calendar_enabled", "Calendar warnings/results", true],
+                      ["sharp_moves_enabled", "Sharp moves (BTC 3% · gold 1% · oil 2% / 1h)", true],
+                      ["pin_important", "Pin critical alerts (opt-in)", false],
+                      ["quiet_hours_enabled", "Quiet hours", true],
+                      ["quiet_bypass_critical", "Critical alerts bypass quiet hours", true],
+                    ] as Array<[string, string, boolean]>).map(([key, label, fallback]) => (
+                      <div key={key} className="flex items-center gap-2">
+                        <Switch
+                          checked={Boolean(alertSetting(chat, key, fallback))}
+                          disabled={disabled}
+                          onCheckedChange={(v) => updateAlertSettings(chat, { [key]: v })}
+                        />
+                        <span className="text-sm">{label}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-end gap-3 text-xs text-purple-300">
+                    <label>Quiet from
+                      <Input type="time" className="mt-1 w-28 bg-[#241546] border-purple-800"
+                        disabled={disabled}
+                        defaultValue={String(alertSetting(chat, "quiet_start", "23:00"))}
+                        onBlur={(e) => updateAlertSettings(chat, { quiet_start: e.target.value })} />
+                    </label>
+                    <label>Quiet until
+                      <Input type="time" className="mt-1 w-28 bg-[#241546] border-purple-800"
+                        disabled={disabled}
+                        defaultValue={String(alertSetting(chat, "quiet_end", "07:00"))}
+                        onBlur={(e) => updateAlertSettings(chat, { quiet_end: e.target.value })} />
+                    </label>
+                    {([
+                      ["breaking_daily_cap", "Breaking / day", 3],
+                      ["breaking_cooldown_minutes", "Breaking cooldown (min)", 60],
+                      ["calendar_daily_cap", "Calendar / day", 6],
+                      ["sharp_daily_cap", "Sharp / day", 3],
+                      ["sharp_cooldown_minutes", "Sharp cooldown (min)", 240],
+                    ] as Array<[string, string, number]>).map(([key, label, fallback]) => (
+                      <label key={key}>{label}
+                        <Input type="number" min={0} className="mt-1 w-24 bg-[#241546] border-purple-800"
+                          disabled={disabled}
+                          defaultValue={Number(alertSetting(chat, key, fallback))}
+                          onBlur={(e) => updateAlertSettings(chat, { [key]: Number(e.target.value) })} />
+                      </label>
+                    ))}
+                    <span>Times use {chat.timezone}. Oil sharp-move alerts need a licensed intraday feed; daily oil data is never treated as live.</span>
+                  </div>
+                  <div>
+                    <div className="text-xs text-purple-400 mb-1">Recent alert deliveries</div>
+                    {deliveries.filter((d) => d.chat_id === chat.id).slice(0, 5).length ? (
+                      <ul className="space-y-1 text-xs text-purple-200">
+                        {deliveries.filter((d) => d.chat_id === chat.id).slice(0, 5).map((d) => (
+                          <li key={d.id}>
+                            {new Date(d.created_at).toLocaleString()} · {d.alert_kind} · {d.status}
+                            {d.pin_status !== "not_requested" ? ` · pin: ${d.pin_status}` : ""}
+                            {d.payload?.title ? ` · ${d.payload.title}` : d.payload?.asset ? ` · ${d.payload.asset}` : ""}
+                            {d.last_error ? ` · ${d.last_error}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-purple-400">No alerts delivered or skipped yet.</p>
+                    )}
+                  </div>
                 </div>
 
                 <div className="rounded-md border border-purple-900/60 bg-[#120b24] p-3 space-y-3">

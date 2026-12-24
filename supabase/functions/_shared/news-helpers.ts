@@ -100,6 +100,15 @@ export function categorize(title: string, sourceCategory: string): Category {
   else if (has(/\b(rate decision|interest rate|inflation|cpi|pce|jobs report|payrolls|gdp)\b/)) topic = "macro";
   else if (has(/\b(exchange|trading platform)\b/)) topic = "exchange";
 
-  const breaking = /\b(breaking|hack|exploit|crash|plunge|emergency|rate decision|surprise rate|default)\b/.test(t);
-  return { market, topic, importance: breaking ? 5 : 3, isBreaking: breaking };
+  // Slice 6: "breaking" is reserved for plausibly market-moving events.
+  // Holiday closures and minor hacks must never inherit importance 5;
+  // worker-tick re-scores with assessBreakingNews before any alert.
+  const suppressed = /\b(markets?|exchanges?)\s+(closed|closure|holiday)|closed over the .*holiday|holiday schedule/.test(t);
+  const hack = /\b(hack|exploit|breach)\b/.test(t);
+  const majorHack = hack && (/\b(binance|coinbase|kraken|bybit|okx|tether|circle|major exchange)\b/.test(t) || /\$\s?(\d{3,}|\d+(\.\d+)?\s?(billion|bn))\b/.test(t));
+  const breaking = !suppressed && (majorHack ||
+    /\b(emergency rate|rate decision|surprise rate|circuit breaker|trading halt)\b/.test(t) ||
+    /\b(bitcoin|crypto|gold|oil|stocks?|nasdaq)\b.*\b(crash|plunge|soars?|surges?)\b.*\b\d+(\.\d+)?%/.test(t));
+  const importance = suppressed ? 1 : hack && !majorHack ? 2 : breaking ? 5 : 3;
+  return { market, topic, importance, isBreaking: breaking };
 }

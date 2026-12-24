@@ -35,7 +35,7 @@ export const FOREX_FACTORY_CALENDAR_URL = "https://www.forexfactory.com/calendar
 
 /** Common indicator names in Persian; unknown titles stay in English. */
 const TITLE_FA: Array<[RegExp, string]> = [
-  [/non-?farm payroll|employment change/i, "اشتغال بخش غیرکشاورزی آمریکا (NFP)"],
+  [/non-?farm payrolls?|employment change/i, "اشتغال بخش غیرکشاورزی آمریکا (NFP)"],
   [/unemployment rate/i, "نرخ بیکاری"],
   [/unemployment claims|initial jobless/i, "مدعیان بیمه بیکاری"],
   [/core cpi/i, "تورم هسته‌ای مصرف‌کننده (Core CPI)"],
@@ -144,4 +144,133 @@ export function selectUpcomingEvents(
       rank[a.impact] - rank[b.impact] || a.startsAt.localeCompare(b.startsAt))
     .slice(0, limit)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+}
+
+// ---- Slice 6 provider interface + alert classification ----
+
+export type CalendarProviderId = "none" | "forex-factory-consented" | "licensed-api";
+export interface CalendarProviderStatus {
+  provider: CalendarProviderId;
+  active: boolean;
+  reason: string;
+  supportsActual: boolean;
+  cacheTtlMinutes: number;
+}
+export interface CalendarProvider {
+  id: CalendarProviderId;
+  status(env: Record<string, string | undefined>): CalendarProviderStatus;
+  parse(payload: unknown): EconomicEvent[];
+}
+
+/**
+ * Lawful-by-default gate. No provider is active merely because code exists:
+ * Forex Factory requires the operator's explicit consent assertion; a
+ * licensed API requires its key + provider selection. Absent either,
+ * calendar alerts stay inactive and the dashboard shows why.
+ */
+export function calendarProviderStatus(
+  env: Record<string, string | undefined>,
+): CalendarProviderStatus {
+  const selected = (env.GMIB_CALENDAR_PROVIDER ?? "").trim().toLowerCase();
+  if (selected === "licensed-api") {
+    const hasKey = Boolean(env.GMIB_CALENDAR_API_KEY);
+    return {
+      provider: "licensed-api",
+      active: hasKey,
+      reason: hasKey ? "Licensed calendar API configured." : "Licensed calendar API selected but GMIB_CALENDAR_API_KEY is missing.",
+      supportsActual: true,
+      cacheTtlMinutes: 15,
+    };
+  }
+  if (selected === "forex-factory-consented" || env.GMIB_FF_CALENDAR_ENABLED === "true") {
+    const consent = env.GMIB_CALENDAR_CONSENT_CONFIRMED === "true" || env.GMIB_FF_CALENDAR_ENABLED === "true";
+    return {
+      provider: "forex-factory-consented",
+      active: consent,
+      reason: consent
+        ? "Forex Factory export enabled by operator consent assertion; weekly export has no actual values, so result alerts need another provider."
+        : "Forex Factory export is disabled until written consent/a lawful basis is confirmed.",
+      supportsActual: false,
+      cacheTtlMinutes: 360,
+    };
+  }
+  return {
+    provider: "none",
+    active: false,
+    reason: "No lawful economic-calendar provider is configured; calendar alerts are safely inactive.",
+    supportsActual: false,
+    cacheTtlMinutes: 360,
+  };
+}
+
+export const forexFactoryConsentedProvider: CalendarProvider = {
+  id: "forex-factory-consented",
+  status: calendarProviderStatus,
+  parse: parseForexFactoryWeeklyJson,
+};
+
+/** Generic licensed-API shape: {events:[{id,title,currency,impact,starts_at,forecast,previous,actual,url,source}]}. */
+export function parseLicensedCalendarPayload(payload: unknown): EconomicEvent[] {
+  const root = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+  const rows = Array.isArray(root.events) ? root.events : Array.isArray(payload) ? payload : [];
+  const events: EconomicEvent[] = [];
+  for (const raw of rows as Array<Record<string, unknown>>) {
+    const title = cleanValue(raw?.title);
+    const currency = cleanValue(raw?.currency ?? raw?.country)?.toUpperCase();
+    const starts = cleanValue(raw?.starts_at ?? raw?.startsAt ?? raw?.date);
+    if (!title || !currency || !starts || Number.isNaN(new Date(starts).getTime())) continue;
+    events.push({
+      title,
+      titleFa: persianEventTitle(title),
+      currency,
+      impact: normalizeImpact(raw.impact),
+      startsAt: new Date(starts).toISOString(),
+      forecast: cleanValue(raw.forecast),
+      previous: cleanValue(raw.previous),
+      actual: cleanValue(raw.actual),
+      url: cleanValue(raw.url),
+      sourceName: cleanValue(raw.source ?? raw.sourceName) ?? "Licensed calendar",
+    });
+  }
+  return events.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+}
+
+export function isVeryImportantEvent(event: EconomicEvent): boolean {
+  return /\b(non-?farm payrolls?|nfp|federal funds rate|interest rate decision|rate decision|fomc|monetary policy decision)\b/i.test(event.title) ||
+    (event.impact === "high" && /\b(cpi|core pce|gdp)\b/i.test(event.title) && event.currency === "USD");
+}
+export function isMajorCalendarEvent(event: EconomicEvent): boolean {
+  return event.impact === "high" || isVeryImportantEvent(event);
+}
+export function calendarEventKey(event: EconomicEvent): string {
+  const slug = event.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+  return `calendar:${event.currency}:${slug}:${event.startsAt}`;
+}
+export type CalendarAlertPhase = "warning30" | "warning15" | "result" | null;
+export function calendarAlertPhase(event: EconomicEvent, now = new Date()): CalendarAlertPhase {
+  if (!isMajorCalendarEvent(event)) return null;
+  const minutes = (new Date(event.startsAt).getTime() - now.getTime()) / 60_000;
+  if (minutes <= 35 && minutes > 20) return "warning30";
+  if (minutes <= 20 && minutes > 5) return isVeryImportantEvent(event) ? "warning15" : null;
+  if (minutes <= 5 && minutes >= -120) return event.actual ? "result" : null;
+  return null;
+}
+export function calendarEventMarket(event: EconomicEvent): string {
+  if (/crude oil inventories|opec/i.test(event.title)) return "commodities";
+  if (event.currency === "USD" && /\b(cpi|nfp|non-?farm|fomc|federal funds|pce|gdp)\b/i.test(event.title)) return "economy";
+  return "forex";
+}
+export function calendarRelevantToChat(
+  event: EconomicEvent,
+  enabledMarkets: string[],
+  commodityAssets: string[],
+): boolean {
+  if (!isMajorCalendarEvent(event)) return false;
+  if (/crude oil inventories/i.test(event.title)) {
+    return enabledMarkets.includes("commodities") && commodityAssets.includes("oil");
+  }
+  const priority = ["crypto", "forex", "commodities", "economy"].some((m) => enabledMarkets.includes(m));
+  if (!priority) return false;
+  if (event.currency === "USD") return true;
+  return enabledMarkets.includes("forex") || enabledMarkets.includes("economy");
 }
