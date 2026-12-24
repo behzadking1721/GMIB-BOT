@@ -523,7 +523,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
 
 export interface ReportButton { text: string; url?: string; callback_data?: string; }
 
-/** Source/settings/share buttons. Donation is deliberately never included. */
+/** Price-source/share buttons only. Settings and donation stay out of member reports. */
 export function buildReportButtons(input: {
   lang: "fa" | "en";
   dashboardUrl?: string;
@@ -532,12 +532,8 @@ export function buildReportButtons(input: {
 }): ReportButton[][] {
   const buttons: ReportButton[] = [];
   const sourceUrl = safeUrl(input.sourceUrl);
-  const dashboardUrl = safeUrl(input.dashboardUrl);
   if (sourceUrl) {
-    buttons.push({ text: input.lang === "fa" ? "🔎 منبع" : "🔎 Source", url: sourceUrl });
-  }
-  if (dashboardUrl) {
-    buttons.push({ text: input.lang === "fa" ? "⚙️ تنظیمات" : "⚙️ Settings", url: dashboardUrl });
+    buttons.push({ text: input.lang === "fa" ? "🔎 منبع قیمت" : "🔎 Price source", url: sourceUrl });
   }
   const username = input.botUsername?.replace(/^@/, "").trim();
   if (username && /^[A-Za-z0-9_]{5,32}$/.test(username)) {

@@ -174,27 +174,35 @@ export function telegramSettingsKeyboard(
   if (page === "schedule") {
     const enabled = normalizeEnabledMarkets(row.enabled_markets);
     const schedules = row._schedules ?? [];
-    return [
-      ...MARKETS.map((market) => {
-        const rows = schedules.filter((schedule) => schedule.report_type === market);
-        const on = rows.some((schedule) => schedule.enabled) && enabled.includes(market);
-        const times = Array.from(new Set(rows.map((schedule) => schedule.time_of_day)))
-          .sort()
-          .join(fa ? " و " : " and ") || (fa ? "۰۸:۰۰ و ۲۰:۰۰" : "08:00 and 20:00");
-        return [{
-          text: `${on ? "🟢" : "⚪"} ${reportMarketLabel(row, market, lang)} · ` +
-            `${fa ? "همه ساعت‌ها" : "all times"}: ${times}`,
-          callback_data: `gmib:toggleschedule:${market}`,
-        }];
-      }),
-      [{
-        text: fa
-          ? `ℹ️ ساعت‌ها به وقت ${timezoneLabel(row.timezone, lang)}`
-          : `ℹ️ Times in ${timezoneLabel(row.timezone, lang)} time`,
-        callback_data: "gmib:scheduleinfo",
-      }],
-      [backButton(lang)],
-    ];
+    const rows: TelegramSettingsButton[][] = [];
+    for (const market of MARKETS) {
+      const marketRows = schedules
+        .filter((schedule) => schedule.report_type === market)
+        .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day));
+      if (!marketRows.length) {
+        rows.push([{
+          text: `➕ ${reportMarketLabel(row, market, lang)} · ${fa ? "افزودن ۰۸:۰۰ و ۲۰:۰۰" : "add 08:00 and 20:00"}`,
+          callback_data: `gmib:adddefaults:${market}`,
+        }]);
+        continue;
+      }
+      for (const schedule of marketRows) {
+        const on = schedule.enabled && enabled.includes(market);
+        const compactTime = schedule.time_of_day.replace(":", "");
+        rows.push([{
+          text: `${on ? "🟢" : "⚪"} ${reportMarketLabel(row, market, lang)} · ${schedule.time_of_day}`,
+          callback_data: `gmib:togglescheduletime:${market}:${compactTime}`,
+        }]);
+      }
+    }
+    rows.push([{
+      text: fa
+        ? `ℹ️ ساعت‌ها به وقت ${timezoneLabel(row.timezone, lang)}`
+        : `ℹ️ Times in ${timezoneLabel(row.timezone, lang)} time`,
+      callback_data: "gmib:scheduleinfo",
+    }]);
+    rows.push([backButton(lang)]);
+    return rows;
   }
 
   if (page === "scheduleinfo") {
@@ -259,8 +267,8 @@ export function telegramSettingsText(
   }
   if (page === "schedule") {
     return fa
-      ? `<b>🕒 ساعت گزارش</b>\n\nروی هر بازار بزن تا همه ساعت‌های گزارش همان بازار روشن یا خاموش شوند. ساعت‌ها به وقت ${zone} هستند؛ ساعت دقیق‌تر در داشبورد تنظیم می‌شود.`
-      : `<b>🕒 Report times</b>\n\nTap a market to turn all of its report times on or off. Times use ${zone} time; exact times are set in the dashboard.`;
+      ? `<b>🕒 ساعت گزارش</b>\n\nهر ساعت را جدا روشن یا خاموش کن. ساعت‌ها به وقت ${zone} هستند؛ ساعت دقیق‌تر در داشبورد تنظیم می‌شود.`
+      : `<b>🕒 Report times</b>\n\nTurn each report time on or off separately. Times use ${zone} time; exact times are set in the dashboard.`;
   }
   if (page === "scheduleinfo") {
     return fa

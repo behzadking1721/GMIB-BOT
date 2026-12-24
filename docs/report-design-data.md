@@ -6,7 +6,7 @@ Status: draft PR only. Nothing in this document activates production by itself.
 
 GMIB reports are short Telegram messages for crypto, forex, gold, and oil.
 Each report has a market color square, a factual hook, key numbers in one
-non-expandable Telegram quote/text box, and Source / Settings / Share buttons.
+non-expandable Telegram quote/text box, and Price-source / Share buttons.
 Telegram has no font-size control, so key numbers use regular weight (no
 bold/code) as one compact line per asset — indicator, short name/symbol,
 price, change — separated by blank lines. Common source/time/quality/note
@@ -112,7 +112,7 @@ live prices; they exist so design can be judged before activation.
    - gold freshness from `updatedAt`;
    - Brent/WTI observation dates and EIA attribution;
    - headline ranking/dedupe and Persian readability;
-   - Source / Settings / Share buttons and no donation button;
+   - Price-source / Share buttons and no donation button;
    - existing schedules remain unchanged.
 
 ## Rollback

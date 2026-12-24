@@ -20,7 +20,8 @@ import {
   type EconomicEvent,
 } from "../_shared/economic-calendar.ts";
 import {
-  assessBreakingNews, commodityAssets, decideAlertDelivery, evaluateSharpMove,
+  assessBreakingNews, buildAlertButtons, commodityAssets, decideAlertDelivery,
+  evaluateSharpMove,
   formatBreakingAlert, formatCalendarAlert, formatSharpMoveAlert,
   normalizeAlertSettings, newsRelevantToChat, sharpMoveRelevant,
   type AlertKind, type DeliveryHistoryEntry, type PriceObservation,
@@ -780,6 +781,7 @@ async function handleAiRequest(body: any): Promise<Response> {
       .eq("kind", "rss").eq("active", true).is("owner_id", null)
       .maybeSingle();
     if (!source) return jsonResponse({ error: "news_not_found" }, 404);
+    market = item.market;
     documents = [aiDocument({ ...item, source_name: source.name })];
   } else {
     question = String(request.question ?? "").trim().slice(0, 500);
@@ -822,9 +824,13 @@ async function handleAiRequest(body: any): Promise<Response> {
         total: config.perUserDailyLimit,
       } }
     : generated;
+  const privateMarket = market === "commodities"
+    ? (/oil|brent|wti|crude|opec|نفت|برنت/i.test(question ?? "") ? "oil" : "gold")
+    : market;
   return jsonResponse({
     ok: true,
     task,
+    market_private: privateMarket ?? null,
     origin: result.origin,
     fallback_reason: result.fallbackReason ?? null,
     quota: result.quota ?? null,
@@ -1011,6 +1017,31 @@ async function telegramApi(method: string, payload: Record<string, unknown>): Pr
   }
 }
 
+let botUsernameCache: { expiresAt: number; value: string | null } | null = null;
+
+async function getBotUsername(): Promise<string | null> {
+  const configured = Deno.env.get("TELEGRAM_BOT_USERNAME")?.replace(/^@/, "").trim();
+  if (configured && /^[A-Za-z0-9_]{5,32}$/.test(configured)) return configured;
+  if (botUsernameCache && botUsernameCache.expiresAt > Date.now()) {
+    return botUsernameCache.value;
+  }
+  const result = await telegramApi("getMe", {});
+  const username = typeof result?.result?.username === "string" &&
+      /^[A-Za-z0-9_]{5,32}$/.test(result.result.username)
+    ? result.result.username
+    : null;
+  botUsernameCache = {
+    expiresAt: Date.now() + (username ? 3600_000 : 60_000),
+    value: username,
+  };
+  return username;
+}
+
+async function privateDeepLink(payload: string): Promise<string | null> {
+  const username = await getBotUsername();
+  return username ? `https://t.me/${username}?start=${encodeURIComponent(payload)}` : null;
+}
+
 function alertLocalMinutes(now: Date, timeZone: string): number {
   try {
     const parts = getZonedParts(now, timeZone);
@@ -1065,13 +1096,16 @@ async function deliverAlert(args: {
   chat: any; kind: AlertKind; dedupeKey: string; market: string;
   text: string; payload: Record<string, unknown>; critical: boolean;
   pinImportant: boolean; newsItemId?: string | null;
+  keyboard?: unknown[][];
 }): Promise<boolean> {
   const deliveryId = await claimAlertDelivery({
     chatDbId: args.chat.id, kind: args.kind, dedupeKey: args.dedupeKey,
     market: args.market, payload: args.payload, newsItemId: args.newsItemId,
   });
   if (!deliveryId) return false;
-  const messageId = await sendTelegram(args.chat.chat_id, args.text);
+  const messageId = args.keyboard?.length
+    ? await sendTelegramWithKeyboard(args.chat.chat_id, args.text, args.keyboard)
+    : await sendTelegram(args.chat.chat_id, args.text);
   if (!messageId) {
     await db.from("news_deliveries").update({
       status: "failed", finished_at: new Date().toISOString(),
@@ -1220,6 +1254,7 @@ async function processAlerts(now = new Date()): Promise<void> {
       .limit(2000),
   ]);
   const sourceNames = new Map((sourceRows ?? []).map((s: any) => [s.id, s.name]));
+  const sourceOwners = new Map((sourceRows ?? []).map((s: any) => [s.id, s.owner_id]));
   const historyByChat = new Map<string, DeliveryHistoryEntry[]>();
   for (const row of historyRows ?? []) {
     const list = historyByChat.get(row.chat_id) ?? [];
@@ -1283,8 +1318,14 @@ async function processAlerts(now = new Date()): Promise<void> {
         });
         continue;
       }
+      const whyUrl = sourceOwners.get(item.source_id) == null
+        ? await privateDeepLink(`why_${item.id}`)
+        : null;
       const sent = await deliverAlert({
         chat, kind: "breaking_news", dedupeKey, market: item.market,
+        keyboard: buildAlertButtons({
+          kind: "breaking", lang, sourceUrl: item.url, privateUrl: whyUrl,
+        }),
         critical: assessment.critical, pinImportant: settings.pinImportant,
         newsItemId: item.id,
         payload: { title: item.title, score: assessment.score, reasons: assessment.reasons },
@@ -1318,6 +1359,10 @@ async function processAlerts(now = new Date()): Promise<void> {
       }
       const sent = await deliverAlert({
         chat, kind, dedupeKey, market: calendarEventMarket(event),
+        keyboard: buildAlertButtons({
+          kind: "calendar", lang, sourceUrl: event.url,
+          privateUrl: await privateDeepLink("calendar"),
+        }),
         critical, pinImportant: settings.pinImportant,
         payload: {
           title: event.title, currency: event.currency, starts_at: event.startsAt,
@@ -1360,8 +1405,16 @@ async function processAlerts(now = new Date()): Promise<void> {
         });
         continue;
       }
+      const priceSymbol = move.asset === "GOLD" ? "XAUUSD" : move.asset;
+      const newsMarket = move.asset === "BTC" ? "crypto"
+        : move.asset === "GOLD" ? "gold" : "oil";
       const sent = await deliverAlert({
         chat, kind: "sharp_move", dedupeKey,
+        keyboard: buildAlertButtons({
+          kind: "sharp", lang,
+          privateUrl: await privateDeepLink(`price_${priceSymbol}`),
+          relatedNewsUrl: await privateDeepLink(`news_${newsMarket}`),
+        }),
         market: move.asset === "BTC" ? "crypto" : "commodities",
         critical: move.critical, pinImportant: settings.pinImportant,
         payload: {
@@ -1461,12 +1514,9 @@ async function processChat(
         if (events.length) data.economicEvents = events;
       }
       const message = formatReport(type, data, lang);
-      const dashboardUrl = Deno.env.get("GMIB_DASHBOARD_URL") ||
-        "https://gmib-bot.behzad-mi63.workers.dev/dashboard/chats";
       const buttons = buildReportButtons({
         lang,
-        dashboardUrl,
-        botUsername: Deno.env.get("TELEGRAM_BOT_USERNAME") || undefined,
+        botUsername: await getBotUsername() || undefined,
         sourceUrl: data.dataPoints?.find((point) => point.sourceUrl)?.sourceUrl,
       });
       const messageId = buttons.length

@@ -105,10 +105,18 @@ Samples live in `alert_price_observations` (service-role only).
 
 ## Message format
 
-Banner line with market square + 🔴, one Telegram text box, normal-text
-headline, only the source name as hyperlink (feed words like RSS are
-stripped), chat-timezone time, GMIB footer, and market hashtags
-(e.g. `#فارکس #خبر_فوری #اخبار_بازار #GMIB`). No donation prompt.
+Banner line with market square and severity icon, one Telegram text box,
+normal-text headline, only the source name as hyperlink (feed words like RSS
+are stripped), chat-timezone time, GMIB footer, and kind-specific hashtags:
+breaking uses `#خبر_فوری`, calendar uses `#تقویم_اقتصادی`, and sharp moves
+use `#حرکت_بازار`. No donation prompt.
+
+Phase B action buttons are URL/deep-link buttons: breaking offers the news
+source and, for global default sources only, private “Why it matters?”;
+calendar offers the full private calendar and official source; sharp moves
+offer the current private price and related headlines. Personal-source
+breaking alerts never expose a private why link that could bypass source
+selection.
 
 ## Activation order (separate approval required)
 
