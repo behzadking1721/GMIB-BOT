@@ -15,7 +15,8 @@ import {
   normalizePrivatePreferences, parsePrivateAsset, parsePrivateCallback, parsePrivateCommand,
   parsePrivateMarket, privateAssetKeyboard, privateBackKeyboard, privateCacheKey,
   privateGroupRedirectText, privateHelpText, privateLanguageKeyboard, privateMarketKeyboard,
-  privateMenuKeyboard, privateMenuText as privateUserMenuText, PRIVATE_MARKET_LABELS,
+  privateMenuKeyboard, privateMenuText as privateUserMenuText, privateWhyKeyboard,
+  PRIVATE_MARKET_LABELS,
   type PrivateMarket, type PrivatePreferences, type PrivateView,
 } from "../_shared/private-chat.ts";
 import {
@@ -628,7 +629,7 @@ async function renderPrivateMenu(
 async function claimPrivateDataRequest(
   chatId: number,
   userId: number,
-  action: PrivateView | "calendar",
+  action: PrivateView | "calendar" | "ai",
   prefs: PrivatePreferences,
   messageId?: number,
 ): Promise<boolean> {
@@ -695,9 +696,12 @@ function privateDataKeyboard(
   prefs: PrivatePreferences,
   market: PrivateMarket,
   view: PrivateView | "calendar",
+  news: any[] = [],
 ): any[][] {
   const fa = prefs.language === "fa";
-  const rows: any[][] = [];
+  const rows: any[][] = view === "news"
+    ? privateWhyKeyboard(prefs.language, news)
+    : [];
   if (view !== "calendar") {
     const actions: any[] = [];
     if (market !== "economy") {
@@ -765,7 +769,54 @@ async function renderPrivateData(args: {
   await sendPrivateMessage(
     args.chatId,
     text,
-    privateDataKeyboard(args.prefs, args.market, args.view),
+    privateDataKeyboard(args.prefs, args.market, args.view, result.news ?? []),
+    args.messageId,
+  );
+}
+
+
+async function renderPrivateAi(args: {
+  chatId: number;
+  userId: number;
+  prefs: PrivatePreferences;
+  task: "why_important" | "grounded_qa";
+  question?: string;
+  newsId?: string;
+  messageId?: number;
+}): Promise<void> {
+  if (!(await claimPrivateDataRequest(
+    args.chatId, args.userId, "ai", args.prefs, args.messageId,
+  ))) return;
+  const market = args.prefs.favoriteMarket === "gold" || args.prefs.favoriteMarket === "oil"
+    ? "commodities"
+    : args.prefs.favoriteMarket;
+  const response = INTERNAL_SECRET
+    ? await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-gmib-internal-secret": INTERNAL_SECRET,
+        },
+        body: JSON.stringify({
+          ai_request: {
+            task: args.task,
+            language: args.prefs.language,
+            telegram_user_id: args.userId,
+            market,
+            question: args.question ?? null,
+            news_id: args.newsId ?? null,
+          },
+        }),
+        signal: AbortSignal.timeout(30_000),
+      }).catch(() => null)
+    : null;
+  const result = response?.ok ? await response.json().catch(() => null) : null;
+  await sendPrivateMessage(
+    args.chatId,
+    result?.text ?? (args.prefs.language === "en"
+      ? "🤖 AI is temporarily unavailable. Try Prices or News, or ask again shortly."
+      : "🤖 هوش مصنوعی موقتاً در دسترس نیست. قیمت‌ها یا خبرها را ببین، یا کمی بعد دوباره بپرس."),
+    privateBackKeyboard(args.prefs.language),
     args.messageId,
   );
 }
@@ -1298,6 +1349,22 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         );
       }
       return;
+    case "ask":
+      if (command.question) {
+        await renderPrivateAi({
+          chatId, userId, prefs,
+          task: "grounded_qa", question: command.question,
+        });
+      } else {
+        await sendPrivateMessage(
+          chatId,
+          prefs.language === "en"
+            ? "🤖 Ask about fresh market news, for example:\n<code>/ask Why is gold moving today?</code>\n\nI answer only from GMIB headlines and sources; no trading advice."
+            : "🤖 درباره خبرهای تازه بازار بپرس؛ مثلاً:\n<code>/ask چرا امروز طلا حرکت کرده؟</code>\n\nفقط بر اساس خبر و منبع‌های GMIB جواب می‌دهم؛ توصیه معامله نمی‌دهم.",
+          privateBackKeyboard(prefs.language),
+        );
+      }
+      return;
     case "support":
       await renderDonationSupport(chatId, prefs);
       return;
@@ -1317,10 +1384,18 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
       await renderPrivateMenu(chatId, prefs);
       return;
     default:
-      await renderPrivateMenu(chatId, prefs, undefined,
-        prefs.language === "en"
-          ? "I do not answer free-form questions yet. Use the buttons or send BTC, gold, or EUR/USD."
-          : "فعلاً به سؤال آزاد جواب نمی‌دهم. از دکمه‌ها استفاده کن یا BTC، طلا یا EUR/USD بفرست.");
+      if (command.kind === "unknown" && command.text.length >= 10 &&
+          !command.text.startsWith("/")) {
+        await renderPrivateAi({
+          chatId, userId, prefs,
+          task: "grounded_qa", question: command.text,
+        });
+      } else {
+        await renderPrivateMenu(chatId, prefs, undefined,
+          prefs.language === "en"
+            ? "Use the buttons, send BTC/gold/EUR/USD, or ask with /ask."
+            : "از دکمه‌ها استفاده کن، BTC/طلا/EUR/USD بفرست، یا با /ask سؤال بپرس.");
+      }
   }
 }
 
@@ -1357,6 +1432,22 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
       return true;
     case "help":
       await sendPrivateMessage(callbackChat.id, privateHelpText(prefs.language), privateBackKeyboard(prefs.language), messageId);
+      return true;
+    case "ask":
+      await sendPrivateMessage(
+        callbackChat.id,
+        prefs.language === "en"
+          ? "🤖 Send your question with <code>/ask</code>, for example:\n<code>/ask Why is Bitcoin moving today?</code>"
+          : "🤖 سؤالت را با <code>/ask</code> بفرست؛ مثلاً:\n<code>/ask چرا امروز بیت‌کوین حرکت کرده؟</code>",
+        privateBackKeyboard(prefs.language),
+        messageId,
+      );
+      return true;
+    case "why":
+      await renderPrivateAi({
+        chatId: callbackChat.id, userId, prefs,
+        task: "why_important", newsId: parsed.newsId, messageId,
+      });
       return true;
     case "calendar":
       await renderPrivateCalendar({ chatId: callbackChat.id, userId, prefs, messageId });
@@ -1501,7 +1592,7 @@ async function handleCommand(msg: any): Promise<void> {
     await sendGroupPrivateRedirect(chat.id, lang, payload);
     return;
   }
-  if (chat.type !== "channel" && ["/price", "/prices", "/news", "/calendar", "/events"].includes(command)) {
+  if (chat.type !== "channel" && ["/price", "/prices", "/news", "/calendar", "/events", "/ask", "/ai"].includes(command)) {
     const payload = privateCommand.kind === "price" && privateCommand.asset
       ? `price_${privateCommand.asset.symbol}`
       : privateCommand.kind === "news" && privateCommand.market

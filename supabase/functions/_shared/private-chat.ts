@@ -149,6 +149,7 @@ export type PrivateCommand =
   | { kind: "timezone"; timezone?: string }
   | { kind: "add" }
   | { kind: "share" }
+  | { kind: "ask"; question?: string }
   | { kind: "support" }
   | { kind: "paysupport" }
   | { kind: "terms" }
@@ -208,6 +209,9 @@ export function parsePrivateCommand(text: string): PrivateCommand {
       return { kind: "add" };
     case "share":
       return { kind: "share" };
+    case "ask":
+    case "ai":
+      return { kind: "ask", question: arg || undefined };
     case "support":
     case "donate":
       return { kind: "support" };
@@ -223,7 +227,8 @@ export function parsePrivateCommand(text: string): PrivateCommand {
 }
 
 export type PrivateCallback =
-  | { action: "menu" | "help" | "calendar" | "add" | "share" | "language" | "markets" }
+  | { action: "menu" | "help" | "calendar" | "add" | "share" | "language" | "markets" | "ask" }
+  | { action: "why"; newsId: string }
   | { action: "prices" | "news"; market?: PrivateMarket }
   | { action: "price"; asset: string }
   | { action: "market"; market: PrivateMarket }
@@ -238,6 +243,8 @@ export function buildPrivateCallback(callback: PrivateCallback): string {
       return callback.market ? `pv:${callback.action}:${callback.market}` : `pv:${callback.action}`;
     case "price":
       return `pv:price:${callback.asset}`;
+    case "why":
+      return `pv:why:${callback.newsId}`;
     case "market":
     case "favorite":
       return `pv:${callback.action}:${callback.market}`;
@@ -256,13 +263,18 @@ export function parsePrivateCallback(data: unknown): PrivateCallback | null {
   if (parts[0] !== "pv" || parts.length < 2 || parts.length > 3) return null;
   const action = parts[1];
   const value = parts.slice(2).join(":");
-  if (["menu", "help", "calendar", "add", "share", "language", "markets"].includes(action)) {
+  if (["menu", "help", "calendar", "add", "share", "language", "markets", "ask"].includes(action)) {
     return value ? null : { action } as PrivateCallback;
   }
   if (action === "prices" || action === "news") {
     if (!value) return { action };
     return isPrivateMarket(value) && !(action === "prices" && value === "economy")
       ? { action, market: value }
+      : null;
+  }
+  if (action === "why") {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+      ? { action, newsId: value }
       : null;
   }
   if (action === "price") {
@@ -326,6 +338,7 @@ export function privateMenuKeyboard(
       button(fa ? "🗓 تقویم اقتصادی" : "🗓 Economic calendar", { action: "calendar" }),
       button(fa ? "📊 بازارها" : "📊 Markets", { action: "markets" }),
     ],
+    [button(fa ? "🤖 از GMIB بپرس" : "🤖 Ask GMIB", { action: "ask" })],
   ];
   if (links) {
     keyboard.push([
@@ -412,14 +425,14 @@ export function privateHelpText(lang: PrivateLang): string {
   return lang === "en"
     ? [
         "<b>❓ GMIB help</b>",
-        "<blockquote>/price BTC — one price\n/price crypto — market prices\n/news forex — top headlines\n/calendar — upcoming official events\n/markets — choose a market\n/language fa|en — language\n/timezone Asia/Tehran — timezone\n/support — voluntary support\n/paysupport — payment help and refunds\n/terms — support terms</blockquote>",
+        "<blockquote>/price BTC — one price\n/price crypto — market prices\n/news forex — top headlines\n/ask why is gold moving? — grounded answer\n/calendar — upcoming official events\n/markets — choose a market\n/language fa|en — language\n/timezone Asia/Tehran — timezone\n/support — voluntary support\n/paysupport — payment help and refunds\n/terms — support terms</blockquote>",
         "You can also send an asset name such as <b>BTC</b>, <b>gold</b>, or <b>EUR/USD</b>.",
         "Group/channel admins configure automatic reports from the setup message or dashboard. Ordinary members use this private chat so groups stay uncluttered.",
         "<i>No signals or buy/sell advice.</i>",
       ].join("\n\n")
     : [
         "<b>❓ راهنمای GMIB</b>",
-        "<blockquote>/price BTC — قیمت یک دارایی\n/price crypto — قیمت‌های بازار\n/news forex — مهم‌ترین خبرها\n/calendar — رویدادهای رسمی پیش‌رو\n/markets — انتخاب بازار\n/language fa|en — زبان\n/timezone Asia/Tehran — منطقه زمانی\n/support — حمایت داوطلبانه\n/paysupport — پشتیبانی پرداخت و بازپرداخت\n/terms — شرایط حمایت</blockquote>",
+        "<blockquote>/price BTC — قیمت یک دارایی\n/price crypto — قیمت‌های بازار\n/news forex — مهم‌ترین خبرها\n/ask چرا طلا حرکت کرده؟ — پاسخ با منبع\n/calendar — رویدادهای رسمی پیش‌رو\n/markets — انتخاب بازار\n/language fa|en — زبان\n/timezone Asia/Tehran — منطقه زمانی\n/support — حمایت داوطلبانه\n/paysupport — پشتیبانی پرداخت و بازپرداخت\n/terms — شرایط حمایت</blockquote>",
         "می‌توانی فقط اسم دارایی را هم بفرستی؛ مثل <b>BTC</b>، <b>طلا</b> یا <b>EUR/USD</b>.",
         "مدیر گروه/کانال گزارش خودکار را از پیام راه‌اندازی یا داشبورد تنظیم می‌کند. اعضای عادی از همین چت خصوصی استفاده می‌کنند تا گروه شلوغ نشود.",
         "<i>سیگنال یا توصیه خرید و فروش نمی‌دهیم.</i>",
@@ -538,7 +551,12 @@ export function formatPrivatePrices(args: {
   return sections.join("\n\n").slice(0, 3900);
 }
 
-export interface PrivateNewsItem extends RankableNews {}
+export interface PrivateNewsItem extends RankableNews {
+  id?: string;
+  ai_headline?: string;
+  ai_summary?: string;
+  ai_origin?: "ai" | "cache" | "fallback";
+}
 
 export function formatPrivateNews(args: {
   market: PrivateMarket;
@@ -563,7 +581,11 @@ export function formatPrivateNews(args: {
     const time = formatPrivateTime(item.published_at, lang, timezone);
     const meta = [sourceText, time ? `<i>${escapeTelegramHtml(time)}</i>` : ""].filter(Boolean).join(" · ");
     const urgent = (item.importance ?? 0) >= 5 || item.is_breaking ? "🔴 " : "";
-    return `${urgent}${index + 1}. ${escapeTelegramHtml(topic + headline)}${meta ? `\n${meta}` : ""}`;
+    const privateItem = item as PrivateNewsItem;
+    const aiSummary = privateItem.ai_summary && privateItem.ai_origin !== "fallback"
+      ? `\n🤖 ${escapeTelegramHtml(privateItem.ai_summary)}`
+      : "";
+    return `${urgent}${index + 1}. ${escapeTelegramHtml(topic + headline)}${aiSummary}${meta ? `\n${meta}` : ""}`;
   });
   const title = lang === "fa" ? `مهم‌ترین خبرهای ${label.fa}` : `Top ${label.en} headlines`;
   return [
@@ -650,6 +672,27 @@ export function formatPrivateCalendar(args: {
       : "Official sources; no consensus forecast"}</i>`,
     privateFooter("economy", lang),
   ].join("\n\n").slice(0, 3900);
+}
+
+export function privateWhyKeyboard(
+  lang: PrivateLang,
+  news: PrivateNewsItem[],
+): PrivateButton[][] {
+  const rows = rankAndDedupeNews(news, new Date(), 5)
+    .slice(0, 3)
+    .map((item, index) => {
+      const id = (item as PrivateNewsItem).id;
+      return id
+        ? [button(
+            lang === "fa"
+              ? `🤖 چرا خبر ${index + 1} مهم است؟`
+              : `🤖 Why does headline ${index + 1} matter?`,
+            { action: "why", newsId: id },
+          )]
+        : [];
+    })
+    .filter((row) => row.length);
+  return rows;
 }
 
 export function privateRateLimitDecision(
