@@ -7,11 +7,16 @@ Status: draft PR only. Nothing in this document activates production by itself.
 GMIB reports are short Telegram messages for crypto, forex, gold, and oil.
 Each report has a market color square, a factual hook, key numbers in one
 non-expandable Telegram quote/text box, and Source / Settings / Share buttons.
-Each asset is a two-line card separated by a blank line. Common
-source/time/quality/note metadata appears once below the box; only genuine
-per-asset exceptions stay with that asset. Three headlines are visible with
-blank lines between them, and any remaining headlines are in an expandable
-quote. There is no donation button under reports.
+Telegram has no font-size control, so key numbers use regular weight (no
+bold/code) as one compact line per asset — indicator, short name/symbol,
+price, change — separated by blank lines. Common source/time/quality/note
+metadata appears once below the box; only genuine per-asset exceptions stay
+with that asset. All headlines sit in one expandable quote/text box with
+blank lines between them; Telegram shows the first lines before expansion.
+Headlines are plain text and only the source name links to the article;
+trailing feed words such as RSS/Atom/Feed are stripped from displayed source
+names. Reports end with three market hashtags. There is no donation button
+under reports.
 Normal reports target at most about 2,500 characters; the hard Telegram
 safety limit remains 3,900 characters.
 
@@ -77,9 +82,10 @@ live futures, and the report labels them that way.
 
 Candidate news from the chat's allowed sources is ranked by importance,
 breaking flag, recency, and source quality. Near-identical headlines are
-removed with token similarity, then at most five are shown. Headlines are
-linked directly and source/time sits on a separate muted line; summaries are
-not dumped into the message, keeping the report scannable.
+removed with token similarity, then at most five are shown. Headlines stay
+plain text; only the cleaned source name links to the article, with the time
+beside it. Summaries are not dumped into the message, keeping the report
+scannable.
 
 ## Dashboard preview
 

@@ -95,6 +95,17 @@ function sourceLabel(value: string | undefined): string {
   };
   return known[host] ?? host;
 }
+/** Display-only cleanup: feed plumbing words never belong in a report. */
+export function displaySourceName(value: string | undefined): string {
+  let name = (value ?? "").trim();
+  // Strip one or more trailing feed words, e.g. "ForexLive RSS",
+  // "Investing.com Forex RSS", "Example - Atom Feed".
+  while (/(?:[\s\-–—|:·]+)(?:rss|atom|feed|xml)$/i.test(name)) {
+    name = name.replace(/(?:[\s\-–—|:·]+)(?:rss|atom|feed|xml)$/i, "").trim();
+  }
+  if (/^(?:rss|atom|feed|xml)$/i.test(name)) return "";
+  return name;
+}
 function dateTime(value: string, lang: "fa" | "en", timeZone: string): string {
   const normalized = value.includes("T") ? value : value.replace(" UTC", "Z").replace(" ", "T");
   const parsed = new Date(normalized);
@@ -195,35 +206,58 @@ function dataContext(dataPoints: MarketDatum[], lang: "fa" | "en", timeZone: str
   };
 }
 
+const COMPACT_LABELS: Record<string, { fa: string; en: string }> = {
+  BTC: { fa: "بیت‌کوین", en: "Bitcoin" },
+  ETH: { fa: "اتریوم", en: "Ethereum" },
+  SOL: { fa: "سولانا", en: "Solana" },
+  XRP: { fa: "ریپل", en: "XRP" },
+  BNB: { fa: "BNB", en: "BNB" },
+  DOGE: { fa: "دوج‌کوین", en: "Dogecoin" },
+  EURUSD: { fa: "EUR/USD", en: "EUR/USD" },
+  GBPUSD: { fa: "GBP/USD", en: "GBP/USD" },
+  USDJPY: { fa: "USD/JPY", en: "USD/JPY" },
+  DXY: { fa: "شاخص دلار", en: "Dollar index" },
+  XAUUSD: { fa: "طلای جهانی", en: "Gold" },
+  BRENT: { fa: "نفت برنت", en: "Brent" },
+  WTI: { fa: "نفت WTI", en: "WTI" },
+};
+
 function datumCard(
   datum: MarketDatum,
   lang: "fa" | "en",
   timeZone: string,
   context: DataContext,
 ): string {
-  const label = datum.label[lang];
+  const label = COMPACT_LABELS[datum.symbol.toUpperCase()]?.[lang] ?? datum.label[lang];
   const exceptions: string[] = [];
-  if (datum.source !== context.source) exceptions.push(datum.source);
+  const note = datum.note?.[lang] ?? "";
+  const isCalculatedDxy = datum.symbol.toUpperCase() === "DXY" && /ICE/.test(note);
+  if (isCalculatedDxy) {
+    exceptions.push(lang === "fa" ? "محاسباتی؛ شاخص رسمی ICE نیست" : "calculated; not official ICE");
+  } else {
+    if (datum.source !== context.source) exceptions.push(datum.source);
+    if (note && note !== context.note) exceptions.push(note);
+  }
   if (datum.quality !== context.quality) exceptions.push(QUALITY[datum.quality][lang]);
   const asOf = datumAsOf(datum, lang, timeZone);
   if (asOf && asOf !== context.asOf) exceptions.push(asOf);
-  const note = datum.note?.[lang] ?? "";
-  if (note && note !== context.note) exceptions.push(note);
   const exceptionLine = exceptions.length
     ? `\n<i>${escapeHtml(exceptions.join(" · "))}</i>`
     : "";
 
   if (datum.value === null || datum.quality === "unavailable") {
-    return `⚪ <b>${escapeHtml(label)}</b>\n` +
+    return `⚪ ${escapeHtml(label)} · ` +
       `${lang === "fa" ? "داده تازه در دسترس نیست" : "Fresh data unavailable"}${exceptionLine}`;
   }
   const unit = datum.unit ? ` ${datum.unit}` : "";
   const change = changeText(datum.changePct);
   const changePart = change
-    ? `  ·  ${directionArrow(datum.changePct)}<b>${escapeHtml(change)}</b>`
+    ? ` ${directionArrow(datum.changePct)}${escapeHtml(change)}`
     : "";
-  return `${direction(datum.changePct)} <b>${escapeHtml(label)}</b>\n` +
-    `<code>${escapeHtml(formatNumber(datum.value, datum.decimals ?? 2) + unit)}</code>${changePart}${exceptionLine}`;
+  // Telegram has no font-size control; regular weight + one compact line
+  // reads smaller and calmer than bold/code two-line cards.
+  return `${direction(datum.changePct)} ${escapeHtml(label)} ` +
+    `${escapeHtml(formatNumber(datum.value, datum.decimals ?? 2) + unit)}${changePart}${exceptionLine}`;
 }
 
 function metricCard(metric: Metric, lang: "fa" | "en"): string {
@@ -234,10 +268,9 @@ function metricCard(metric: Metric, lang: "fa" | "en"): string {
     : metric.quality === "unavailable" ? "⚪" : "🟡";
   const label = lang === "fa" && metric.labelFa ? metric.labelFa : metric.label;
   const changePart = metric.change
-    ? `  ·  ${hasChange ? directionArrow(numericChange) : ""}<b>${escapeHtml(metric.change)}</b>`
+    ? ` ${hasChange ? directionArrow(numericChange) : ""}${escapeHtml(metric.change)}`
     : "";
-  return `${mark} <b>${escapeHtml(label)}</b>\n` +
-    `<code>${escapeHtml(metric.value || "—")}</code>${changePart}`;
+  return `${mark} ${escapeHtml(label)} ${escapeHtml(metric.value || "—")}${changePart}`;
 }
 
 function dataContextLine(
@@ -371,27 +404,26 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const topic = lang === "fa" && !/[\u0600-\u06ff]/.test(headline)
       ? `[${headlineTopicFa(item.title)}] `
       : "";
-    const headlineText = escapeHtml(topic + headline);
-    const linkedHeadline = url
-      ? `<a href="${escapeHtml(url)}">${headlineText}</a>`
-      : headlineText;
     const importance = (item.importance ?? 0) >= 5 || item.is_breaking ? "🔴 " : "";
-    const source = item.source_name || sourceLabel(item.url);
+    const source = displaySourceName(item.source_name) || sourceLabel(item.url);
     const time = item.published_at ? shortTime(item.published_at, lang, timeZone) : "";
-    const meta = [source, time].filter(Boolean).join(" · ");
-    return `${importance}<b>${index + 1}.</b> ${linkedHeadline}` +
-      (meta ? `\n<i>${escapeHtml(meta)}</i>` : "");
+    // Headline stays plain readable text; only the source name is the link.
+    const sourceText = source
+      ? (url ? `<a href="${escapeHtml(url)}">${escapeHtml(source)}</a>` : escapeHtml(source))
+      : "";
+    const meta = [sourceText, time ? `<i>${escapeHtml(time)}</i>` : ""]
+      .filter(Boolean).join(" · ");
+    return `${importance}${index + 1}. ${escapeHtml(topic + headline)}` +
+      (meta ? `\n${meta}` : "");
   };
 
   if (shownNews.length) {
-    const visible = shownNews.slice(0, 3).map(newsCard).join("\n\n");
-    const extra = shownNews.slice(3);
-    const extraBlock = extra.length
-      ? `\n\n<blockquote expandable><b>${lang === "fa" ? `${extra.length} خبر دیگر` : `${extra.length} more headlines`}</b>\n\n` +
-        `${extra.map((item, index) => newsCard(item, index + 3)).join("\n\n")}</blockquote>`
-      : "";
+    // One expandable text box for every headline. Telegram shows the first
+    // lines before expansion, so the top items stay visible without making
+    // the whole message huge.
     sections.push(
-      `<b>${lang === "fa" ? "📰 مهم‌ترین خبرها" : "📰 Top headlines"}</b>\n\n${visible}${extraBlock}`,
+      `<b>${lang === "fa" ? "📰 مهم‌ترین خبرها" : "📰 Top headlines"}</b>\n\n` +
+        `<blockquote expandable>${shownNews.map(newsCard).join("\n\n")}</blockquote>`,
     );
   } else {
     sections.push(
@@ -407,11 +439,27 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const sourceTokens = context.source.toLowerCase().split(/[^a-z0-9.]+/).filter((token) => token.length > 2);
     return !sourceTokens.every((token) => normalized.includes(token));
   });
+  const hashtagMarket = type === "commodities" && symbols.has("XAUUSD") && !symbols.has("BRENT") && !symbols.has("WTI")
+    ? (lang === "fa" ? "#طلا" : "#Gold")
+    : type === "commodities" && (symbols.has("BRENT") || symbols.has("WTI")) && !symbols.has("XAUUSD")
+      ? (lang === "fa" ? "#نفت" : "#Oil")
+      : {
+          crypto: lang === "fa" ? "#کریپتو" : "#Crypto",
+          forex: lang === "fa" ? "#فارکس" : "#Forex",
+          stocks: lang === "fa" ? "#سهام" : "#Stocks",
+          iranian: lang === "fa" ? "#بازار_ایران" : "#IranMarkets",
+          economy: lang === "fa" ? "#اقتصاد" : "#Economy",
+          commodities: lang === "fa" ? "#طلا_و_نفت" : "#GoldAndOil",
+        }[type];
+  const hashtags = lang === "fa"
+    ? `${hashtagMarket} #اخبار_بازار #GMIB`
+    : `${hashtagMarket} #MarketNews #GMIB`;
   const footer = [
     ...attributions.map((attribution) => `<i>${escapeHtml(attribution)}</i>`),
     `${square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · <i>${lang === "fa"
       ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش"
       : "Information only, not buy/sell advice"}</i>`,
+    hashtags,
   ].join("\n");
   sections.push(footer);
   return sections.join("\n\n");
