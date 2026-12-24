@@ -138,3 +138,15 @@ that is only a member, and the dashboard test account.
    that would delete one of the two daily times.
 4. Chats already onboarded keep ordinary markets/schedules and continue to
    work with the previous settings UI, which shows the first schedule row.
+
+
+## UX Phase A (2026-12-24)
+
+Pending group setup is deliberately five rows: crypto/forex, gold/oil,
+language + human-readable report timezone, one **Start with these markets**
+action (or **Start reports** when there is no confident suggestion), and
+**Set up later** + dashboard. There is no duplicate confirm button, breaking
+toggle, add, or share action while setup is pending. A confident title
+suggestion is applied by the same Start action. Add/share actions appear only
+after setup succeeds. Channel setup DMs contain setup + dashboard only, in
+the acting admin's language when known, and never post setup UI in-channel.

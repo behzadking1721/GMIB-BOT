@@ -169,3 +169,15 @@ Activation addition: after deploying `worker-tick`, set
 `GMIB_FF_CALENDAR_ENABLED=true` only if consent/lawful basis exists;
 otherwise leave unset (reports simply have no calendar section).
 Rollback: unset the secret; the cache table is inert.
+
+
+## UX Phase A (2026-12-24)
+
+Telegram group settings no longer duplicate a status page or market-setup
+page. The main page is Markets, Report times, Alerts, Language & time, Test
+report, Dashboard, and Close. The former News page is **Alerts**; old
+`gmib:news` callbacks still open it. Gold and oil are separate choices.
+Schedule buttons explicitly toggle **all times** for that report type; exact
+times remain dashboard-managed. Status copy states that the official
+economic calendar is active, sharp-move alerts currently cover Bitcoin and
+gold, and intraday oil alerts stay off until a licensed feed is available.

@@ -2,6 +2,10 @@ import {
   cleanHeadline, formatNumber, headlineTopicFa, rankAndDedupeNews,
   type DataQuality, type MarketDatum,
 } from "../_shared/market-data.ts";
+import {
+  marketHolidayBanner, marketHolidayStatus, type MarketHolidayStatus,
+} from "../_shared/market-holiday.ts";
+import { timezoneLabel } from "../_shared/onboarding.ts";
 
 export type Market = "crypto" | "forex" | "stocks" | "iranian" | "economy" | "commodities";
 
@@ -54,6 +58,10 @@ export interface ReportData {
   economicEvents?: EconomicEventItem[];
   /** Attribution lines required or appropriate for the providers used. */
   attributions?: string[];
+  /** Explicit holiday status; false is used by dashboard fixtures. */
+  marketHoliday?: boolean | MarketHolidayStatus;
+  /** Generation time for holiday logic when lastUpdated is a data timestamp. */
+  generatedAt?: string;
 }
 
 export const MARKET_IDENTITY: Record<Market, { square: string; icon: string; hex: string }> = {
@@ -201,11 +209,17 @@ interface DataContext {
   note?: string;
 }
 
-function dataContext(dataPoints: MarketDatum[], lang: "fa" | "en", timeZone: string): DataContext {
+function dataContext(
+  dataPoints: MarketDatum[],
+  lang: "fa" | "en",
+  timeZone: string,
+  holidayClosed = false,
+): DataContext {
   if (!dataPoints.length) return {};
   return {
     source: dominant(dataPoints.map((datum) => datum.source)),
-    quality: dominant(dataPoints.map((datum) => datum.quality)),
+    quality: dominant(dataPoints.map((datum) =>
+      holidayClosed && datum.quality === "live" ? "delayed" : datum.quality)),
     asOf: dominant(dataPoints.map((datum) => datumAsOf(datum, lang, timeZone))),
     note: dominant(dataPoints.map((datum) => datum.note?.[lang] ?? "")),
   };
@@ -232,6 +246,7 @@ function datumCard(
   lang: "fa" | "en",
   timeZone: string,
   context: DataContext,
+  holidayClosed = false,
 ): string {
   const label = COMPACT_LABELS[datum.symbol.toUpperCase()]?.[lang] ?? datum.label[lang];
   const exceptions: string[] = [];
@@ -243,7 +258,8 @@ function datumCard(
     if (datum.source !== context.source) exceptions.push(datum.source);
     if (note && note !== context.note) exceptions.push(note);
   }
-  if (datum.quality !== context.quality) exceptions.push(QUALITY[datum.quality][lang]);
+  const shownQuality = holidayClosed && datum.quality === "live" ? "delayed" : datum.quality;
+  if (shownQuality !== context.quality) exceptions.push(QUALITY[shownQuality][lang]);
   const asOf = datumAsOf(datum, lang, timeZone);
   if (asOf && asOf !== context.asOf) exceptions.push(asOf);
   const exceptionLine = exceptions.length
@@ -284,6 +300,7 @@ function dataContextLine(
   lang: "fa" | "en",
   timeZone: string,
   context: DataContext,
+  holidayClosed = false,
 ): string {
   const parts: string[] = [];
   const metricSources = Array.from(new Set(metrics.map((metric) => metric.source).filter(Boolean)));
@@ -293,7 +310,9 @@ function dataContextLine(
   if (context.asOf) parts.push(context.asOf);
   if (context.note) parts.push(context.note);
   if (!dataPoints.length && metrics.length) {
-    const qualities = Array.from(new Set(metrics.map((metric) => metric.quality).filter(Boolean)));
+    const qualities = Array.from(new Set(metrics
+      .map((metric) => holidayClosed && metric.quality === "live" ? "delayed" : metric.quality)
+      .filter(Boolean)));
     if (qualities.length === 1) parts.push(QUALITY[qualities[0] as DataQuality][lang]);
     const times = Array.from(new Set(metrics
       .map((metric) => metric.asOf ? dateTime(metric.asOf, lang, timeZone) : "")
@@ -353,23 +372,51 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       : TITLES[type][lang];
   const icon = type === "commodities" && !symbols.has("XAUUSD") ? "🛢️" : identity.icon;
   const square = type === "commodities" && !symbols.has("XAUUSD") ? "🟫" : identity.square;
-  const zoneLabel = timeZone === "Asia/Tehran"
-    ? (lang === "fa" ? "تهران" : "Tehran")
-    : timeZone;
+  const zoneLabel = timezoneLabel(timeZone, lang);
+  const holidayMarket = type === "commodities" && symbols.has("XAUUSD") &&
+      !symbols.has("BRENT") && !symbols.has("WTI")
+    ? "gold"
+    : type === "commodities" && (symbols.has("BRENT") || symbols.has("WTI")) &&
+        !symbols.has("XAUUSD")
+      ? "oil"
+      : type;
+  const generatedAt = data.generatedAt ? new Date(data.generatedAt) : new Date(
+    data.lastUpdated.includes("T")
+      ? data.lastUpdated
+      : data.lastUpdated.replace(" UTC", "Z").replace(" ", "T"),
+  );
+  const holiday = typeof data.marketHoliday === "object"
+    ? data.marketHoliday
+    : data.marketHoliday === true
+      ? { closed: true }
+      : data.marketHoliday === false
+        ? { closed: false }
+        : marketHolidayStatus(
+            holidayMarket,
+            Number.isNaN(generatedAt.getTime()) ? new Date() : generatedAt,
+            timeZone,
+          );
+  const shownQuality = holiday.closed && data.dataQuality === "live"
+    ? "delayed"
+    : data.dataQuality;
 
   const sections: string[] = [
     `${square} ${icon} <b><u>${escapeHtml(title)}</u></b>\n` +
-      `📅 ${escapeHtml(dateTime(data.lastUpdated, lang, timeZone))} · ${escapeHtml(zoneLabel)} · ${QUALITY[data.dataQuality][lang]}`,
-    `<i>${escapeHtml(hook(type, data, lang, shownNews.length))}</i>`,
+      `📅 ${escapeHtml(dateTime(data.lastUpdated, lang, timeZone))} · ${escapeHtml(zoneLabel)} · ${QUALITY[shownQuality][lang]}`,
+    ...(holiday.closed
+      ? [marketHolidayBanner(lang, holidayMarket)]
+      : [`<i>${escapeHtml(hook(type, data, lang, shownNews.length))}</i>`]),
   ];
 
   const dataPoints = data.dataPoints ?? [];
-  const context = dataContext(dataPoints, lang, timeZone);
+  const context = dataContext(dataPoints, lang, timeZone, holiday.closed);
   const cards = [
-    ...dataPoints.map((datum) => datumCard(datum, lang, timeZone, context)),
+    ...dataPoints.map((datum) => datumCard(datum, lang, timeZone, context, holiday.closed)),
     ...data.metrics.map((metric) => metricCard(metric, lang)),
   ];
-  const contextLine = dataContextLine(dataPoints, data.metrics, lang, timeZone, context);
+  const contextLine = dataContextLine(
+    dataPoints, data.metrics, lang, timeZone, context, holiday.closed,
+  );
   sections.push(
     `<b>${lang === "fa" ? "📊 عددهای مهم" : "📊 Key numbers"}</b>\n\n` +
       (cards.length

@@ -121,3 +121,17 @@ Redeploy the previous `worker-tick` and dashboard. The widened
 `asset_preferences` CHECK can remain harmlessly. Restoring the old CHECK
 requires removing `crypto`/`forex` preference keys first, so do not automate
 that rollback.
+
+
+## Market holiday guard (UX Phase A, 2026-12-24)
+
+Forex, gold, oil, and combined gold/oil reports show **«بازار تعطیل است؛
+قیمت آخرین بسته‌شدن»** / **“Market closed; last closing price”** for the
+Christmas and New Year closures, including observed Friday/Monday shifts.
+The closure window is defined in UTC (from 22:00 UTC the previous day through
+the holiday date) so Tehran, London, and New York chats agree on market
+state; the chat timezone only formats displayed times. Any live quality is
+downgraded to delayed during the closure. Forex and oil banners clarify that
+the change compares the last reference/daily observation with the previous
+one, not today's movement. Crypto remains normal. Dashboard fixture previews
+explicitly opt out so illustrative data never acquires a real holiday label.

@@ -415,38 +415,255 @@ export function escapeTelegramHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+export const COMMON_TIMEZONES = [
+  "Asia/Tehran", "UTC", "Europe/London", "America/New_York", "Asia/Dubai",
+] as const;
+
+const TIMEZONE_LABELS: Record<string, { fa: string; en: string }> = {
+  "Asia/Tehran": { fa: "تهران", en: "Tehran" },
+  UTC: { fa: "UTC", en: "UTC" },
+  "Europe/London": { fa: "لندن", en: "London" },
+  "America/New_York": { fa: "نیویورک", en: "New York" },
+  "Asia/Dubai": { fa: "دبی", en: "Dubai" },
+};
+
+/** Human timezone label for Telegram UI; IANA names stay in commands/dashboard. */
+export function timezoneLabel(timezone: string | null | undefined, lang: "fa" | "en"): string {
+  const zone = timezone?.trim() || "Asia/Tehran";
+  return TIMEZONE_LABELS[zone]?.[lang] ?? zone;
+}
+
 export function onboardingWelcomeText(input: {
   lang: "fa" | "en";
   title: string;
   inference: MarketInference;
   isChannel?: boolean;
+  timezone?: string | null;
 }): string {
   const title = escapeTelegramHtml(input.title || "GMIB");
+  const zone = escapeTelegramHtml(timezoneLabel(input.timezone, input.lang));
   const inferred = input.inference.choices
     .map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][input.lang]}`)
     .join(input.lang === "fa" ? "، " : ", ");
   if (input.lang === "en") {
     return [
       `<b>👋 GMIB | Market News</b>`,
-      `Setting up <b>${title}</b> takes less than a minute.`,
+      `Which markets should I send to <b>${title}</b>?`,
       input.inference.confident
-        ? `From the name, this looks like: <b>${inferred}</b>. Confirm it or choose below.`
+        ? `From the name, I guess <b>${inferred}</b> fits. Start with it or change the markets below.`
         : "Choose one or more markets below.",
-      "Default reports: <b>08:00 and 20:00</b> in the chat timezone. Only group/channel admins can change these settings.",
+      `Default reports: <b>08:00 and 20:00</b> ${zone} time. Only admins can change these settings.`,
     ].join("\n\n");
   }
   return [
     `<b>👋 GMIB | اخبار بازار</b>`,
-    `راه‌اندازی <b>${title}</b> کمتر از یک دقیقه طول می‌کشد.`,
+    `برای <b>${title}</b> کدام بازارها را بفرستم؟`,
     input.inference.confident
-      ? `از روی نام، به نظر می‌رسد بازار مناسب این است: <b>${inferred}</b>. تأییدش کن یا پایین تغییرش بده.`
+      ? `از نام گروه حدس می‌زنم <b>${inferred}</b> مناسب است. می‌توانی همین را شروع کنی یا بازارها را تغییر بدهی.`
       : "یک یا چند بازار را پایین انتخاب کن.",
-    "گزارش پیش‌فرض: <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت گروه/کانال. فقط مدیرها می‌توانند تنظیمات را تغییر دهند.",
+    `گزارش پیش‌فرض ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone} است. فقط مدیرها می‌توانند تنظیمات را تغییر دهند.`,
   ].join("\n\n");
+}
+
+export interface OnboardingChatRow {
+  chat_id: number | string;
+  title?: string | null;
+  type?: string | null;
+  language?: string | null;
+  timezone?: string | null;
+  enabled_markets?: unknown;
+  asset_preferences?: unknown;
+  breaking_news_enabled?: boolean | null;
+  onboarding_status?: string | null;
+}
+
+export interface OnboardingButton {
+  text: string;
+  callback_data?: string;
+  url?: string;
+}
+
+function onboardingChoiceNames(
+  choices: readonly OnboardingChoice[],
+  lang: "fa" | "en",
+): string {
+  return choices
+    .map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`)
+    .join(lang === "fa" ? "، " : ", ");
+}
+
+/**
+ * Phase A setup keyboard: at most five rows while pending. Add/share only
+ * appear after setup succeeds, never while the admin is choosing markets.
+ */
+export function onboardingKeyboard(
+  row: OnboardingChatRow,
+  lang: "fa" | "en",
+  options: {
+    dashboardUrl: string;
+    links?: BotLinks | null;
+    context?: "group" | "private";
+  },
+): OnboardingButton[][] {
+  const fa = lang === "fa";
+  const target = row.chat_id;
+  const selected = choicesFromChat(row.enabled_markets, row.asset_preferences);
+  const inference = inferOnboardingChoices(row.title ?? "");
+  const status = row.onboarding_status ?? "legacy";
+
+  if (status === "completed" || status === "legacy") {
+    const rows: OnboardingButton[][] = [];
+    const first: OnboardingButton[] = [];
+    if (selected.length) {
+      first.push({
+        text: fa ? "🧪 گزارش آزمایشی" : "🧪 Test report",
+        callback_data: buildOnboardingCallback("test", target),
+      });
+    }
+    if (options.context === "group") {
+      first.push({ text: fa ? "⚙️ تنظیمات" : "⚙️ Settings", callback_data: "gmib:menu" });
+    } else {
+      first.push({ text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: options.dashboardUrl });
+    }
+    if (first.length) rows.push(first);
+    if (options.links) {
+      rows.push([
+        { text: fa ? "➕ افزودن به جای دیگر" : "➕ Add elsewhere", url: options.links.addToGroup },
+        { text: fa ? "📣 افزودن به کانال" : "📣 Add to channel", url: options.links.addToChannel },
+      ]);
+      rows.push([{ text: fa ? "🔗 اشتراک‌گذاری" : "🔗 Share", url: options.links.share }]);
+    }
+    if (options.context === "group") {
+      rows.push([{ text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: options.dashboardUrl }]);
+    }
+    return rows;
+  }
+
+  const marketRow = (choices: readonly OnboardingChoice[]): OnboardingButton[] =>
+    choices.map((choice) => ({
+      text: `${selected.includes(choice) ? "✅" : "▫️"} ${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice][lang]}`,
+      callback_data: buildOnboardingCallback("market", target, choice),
+    }));
+  const startWithThese = selected.length > 0 || inference.confident;
+  return [
+    marketRow(ONBOARDING_CHOICES.slice(0, 2)),
+    marketRow(ONBOARDING_CHOICES.slice(2)),
+    [
+      {
+        text: `${lang === "fa" ? "✅ " : ""}فارسی`,
+        callback_data: buildOnboardingCallback("language", target, "fa"),
+      },
+      {
+        text: `${lang === "en" ? "✅ " : ""}English`,
+        callback_data: buildOnboardingCallback("language", target, "en"),
+      },
+      {
+        text: `🕒 ${timezoneLabel(row.timezone, lang)}`,
+        callback_data: buildOnboardingCallback("timezone", target, "menu"),
+      },
+    ],
+    [{
+      text: startWithThese
+        ? (fa ? "🚀 شروع با همین بازارها" : "🚀 Start with these markets")
+        : (fa ? "🚀 شروع گزارش‌ها" : "🚀 Start reports"),
+      callback_data: buildOnboardingCallback("finish", target),
+    }],
+    [
+      {
+        text: status === "disabled"
+          ? (fa ? "⏸️ خاموش بماند" : "⏸️ Keep off")
+          : (fa ? "⏸️ بعداً تنظیم می‌کنم" : "⏸️ Set up later"),
+        callback_data: buildOnboardingCallback("disable", target),
+      },
+      {
+        text: fa ? "⚙️ تنظیمات بیشتر" : "⚙️ More settings",
+        url: options.dashboardUrl,
+      },
+    ],
+  ];
+}
+
+export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"): string {
+  const fa = lang === "fa";
+  const selected = choicesFromChat(row.enabled_markets, row.asset_preferences);
+  const names = onboardingChoiceNames(selected, lang);
+  const status = row.onboarding_status ?? "legacy";
+  const zone = escapeTelegramHtml(timezoneLabel(row.timezone, lang));
+  const breaking = row.breaking_news_enabled !== false;
+  const breakingText = fa
+    ? `خبر فوری مهم: <b>${breaking ? "روشن" : "خاموش"}</b>`
+    : `Important breaking news: <b>${breaking ? "on" : "off"}</b>`;
+
+  if (status === "completed") {
+    return fa
+      ? [
+          `✅ گزارش‌های <b>${names || "بازارهای انتخاب‌شده"}</b> روشن شد.`,
+          `ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone}؛ ${breakingText}.`,
+        ].join("\n\n")
+      : [
+          `✅ <b>${names || "Selected market"}</b> reports are on.`,
+          `<b>08:00 and 20:00</b> ${zone} time; ${breakingText}.`,
+        ].join("\n\n");
+  }
+  if (status === "inferred") {
+    return fa
+      ? [
+          `✅ گزارش‌های <b>${names || "بازار پیشنهادی"}</b> با حدس از نام گروه فعال شده است.`,
+          `ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone}؛ ${breakingText}.`,
+          "اگر درست نیست، بازارها را پایین تغییر بده و دوباره شروع کن.",
+        ].join("\n\n")
+      : [
+          `✅ <b>${names || "Suggested market"}</b> reports were enabled from the group name.`,
+          `<b>08:00 and 20:00</b> ${zone} time; ${breakingText}.`,
+          "If that is wrong, change the markets below and start again.",
+        ].join("\n\n");
+  }
+  if (status === "disabled") {
+    return fa
+      ? [
+          "⏸️ گزارش‌های GMIB فعلاً خاموش‌اند.",
+          names ? `بازارهای انتخاب‌شده: <b>${names}</b>` : "هنوز بازاری انتخاب نشده است.",
+          "هر وقت خواستی بازارها را انتخاب و شروع کن.",
+        ].join("\n\n")
+      : [
+          "⏸️ GMIB reports are off for now.",
+          names ? `Selected markets: <b>${names}</b>` : "No market is selected yet.",
+          "Choose markets and start whenever you are ready.",
+        ].join("\n\n");
+  }
+  if (status === "legacy") {
+    return fa
+      ? [
+          `<b>⚙️ تنظیمات «${escapeTelegramHtml(row.title ?? "GMIB")}»</b>`,
+          `بازارها: <b>${names || "هیچ‌کدام"}</b>`,
+          `ساعت محلی: <b>${zone}</b> · ${breakingText}`,
+        ].join("\n\n")
+      : [
+          `<b>⚙️ Settings for “${escapeTelegramHtml(row.title ?? "GMIB")}”</b>`,
+          `Markets: <b>${names || "none"}</b>`,
+          `Local time: <b>${zone}</b> · ${breakingText}`,
+        ].join("\n\n");
+  }
+
+  const sections = [
+    onboardingWelcomeText({
+      lang,
+      title: row.title ?? "GMIB",
+      inference: inferOnboardingChoices(row.title ?? ""),
+      isChannel: row.type === "channel",
+      timezone: row.timezone,
+    }),
+  ];
+  if (selected.length) {
+    sections.push(fa
+      ? `انتخاب فعلی: <b>${names}</b>`
+      : `Currently selected: <b>${names}</b>`);
+  }
+  return sections.join("\n\n");
 }
 
 export function privateMenuText(lang: "fa" | "en" = "fa"): string {
   return lang === "en"
-    ? "<b>👋 GMIB | Market News</b>\n\nAdd GMIB to a group or channel, choose crypto, forex, gold, or oil, and get short market updates automatically. Everything is free."
-    : "<b>👋 GMIB | اخبار بازار</b>\n\nGMIB را به گروه یا کانالت اضافه کن، کریپتو، فارکس، طلا یا نفت را انتخاب کن و خبر و قیمت را خودکار بگیر. همه امکانات رایگان‌اند.";
+    ? "<b>👋 GMIB | Market News</b>\n\nPrices, key headlines, and the economic calendar — short, sourced, and free.\n\nChoose a button or ask with <code>/ask</code>."
+    : "<b>👋 GMIB | اخبار بازار</b>\n\nقیمت، خبر مهم و تقویم اقتصادی؛ کوتاه، با منبع و رایگان.\n\nیک دکمه را انتخاب کن یا با <code>/ask</code> سؤال بپرس.";
 }
