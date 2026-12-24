@@ -2,6 +2,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
 import { formatReport, Market, ReportData } from "./report-format.ts";
 import { getZonedParts, localDateTimeToUtc, nextLocalDay } from "./timezone.ts";
+import { resolveAllowedSourceIds } from "../_shared/source-selection.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -92,7 +93,7 @@ interface CoinGeckoCoin {
   price_change_percentage_24h: number | null; total_volume: number;
 }
 
-async function cryptoReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
+async function cryptoReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
   const g = await fetchJson(
     "https://api.coingecko.com/api/v3/global"
   );
@@ -150,7 +151,7 @@ async function cryptoReport(lang: "fa" | "en", includeBreakingNews = true): Prom
     quality = "delayed";
   }
 
-  const news = await getNews("crypto", 4, includeBreakingNews);
+  const news = await getNews("crypto", 4, includeBreakingNews, allowedSourceIds);
 
   return {
     metrics,
@@ -167,7 +168,7 @@ async function metalPrice(sym: string): Promise<number | null> {
   return r?.price ?? null;
 }
 
-async function forexReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
+async function forexReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
   const metrics: ReportData["metrics"] = [];
   let quality: ReportData["dataQuality"] = "delayed";
 
@@ -202,7 +203,7 @@ async function forexReport(lang: "fa" | "en", includeBreakingNews = true): Promi
     metrics.push({ label: `🥇 ${lang === "fa" ? "طلا (انسی)" : "Gold (XAU/USD)"}`, value: lang === "fa" ? "در دسترس نیست" : "unavailable", quality: "unavailable" });
   }
 
-  const news = await getNews("forex", 4, includeBreakingNews);
+  const news = await getNews("forex", 4, includeBreakingNews, allowedSourceIds);
   return { metrics, news, summary: "", dataQuality: quality, lastUpdated: nowStr(lang) };
 }
 
@@ -215,7 +216,7 @@ const COMMODITIES: Array<{ label: { fa: string; en: string }; sym: string }> = [
   { label: { fa: "مس", en: "Copper" }, sym: "COPPER" },
 ];
 
-async function commoditiesReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
+async function commoditiesReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
   const metrics: ReportData["metrics"] = [];
   let anyOk = false;
   for (const c of COMMODITIES) {
@@ -237,11 +238,11 @@ async function commoditiesReport(lang: "fa" | "en", includeBreakingNews = true):
       quality: "unavailable",
     });
   }
-  const news = await getNews("commodities", 3, includeBreakingNews);
+  const news = await getNews("commodities", 3, includeBreakingNews, allowedSourceIds);
   return { metrics, news, summary: "", dataQuality: anyOk ? "delayed" : "unavailable", lastUpdated: nowStr(lang) };
 }
 
-async function iranianReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
+async function iranianReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
   const metrics: ReportData["metrics"] = [];
   // USD/IRR via free open exchange rates aggregator (no key)
   const r = await fetchJson("https://open.er-api.com/v6/latest/USD");
@@ -250,12 +251,12 @@ async function iranianReport(lang: "fa" | "en", includeBreakingNews = true): Pro
   } else {
     metrics.push({ label: lang === "fa" ? "دلار آمریکا (ریال)" : "USD/IRR", value: lang === "fa" ? "در دسترس نیست" : "unavailable", quality: "unavailable" });
   }
-  const news = await getNews("iranian", 3, includeBreakingNews);
+  const news = await getNews("iranian", 3, includeBreakingNews, allowedSourceIds);
   return { metrics, news, summary: "", dataQuality: r?.rates?.IRR ? "delayed" : "unavailable", lastUpdated: nowStr(lang) };
 }
 
-async function stocksReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
-  const news = await getNews("stocks", 4, includeBreakingNews);
+async function stocksReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
+  const news = await getNews("stocks", 4, includeBreakingNews, allowedSourceIds);
   return {
     metrics: [],
     news,
@@ -265,8 +266,8 @@ async function stocksReport(lang: "fa" | "en", includeBreakingNews = true): Prom
   };
 }
 
-async function economyReport(lang: "fa" | "en", includeBreakingNews = true): Promise<ReportData> {
-  const news = await getNews("economy", 4, includeBreakingNews);
+async function economyReport(lang: "fa" | "en", includeBreakingNews = true, allowedSourceIds: string[] = []): Promise<ReportData> {
+  const news = await getNews("economy", 4, includeBreakingNews, allowedSourceIds);
   return {
     metrics: [],
     news,
@@ -278,13 +279,15 @@ async function economyReport(lang: "fa" | "en", includeBreakingNews = true): Pro
 
 // ---- News from DB ----
 
-async function getNews(market: string, limit: number, includeBreakingNews = true) {
+async function getNews(market: string, limit: number, includeBreakingNews = true, allowedSourceIds: string[] = []) {
+  if (allowedSourceIds.length === 0) return [];
   // Telegram reports show only dated items from the last 72 hours.
   // This prevents old or undated feed entries from appearing as fresh news.
   const freshnessCutoff = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
   const { data, error } = await db
     .from("news_items")
-    .select("title, url, published_at, importance, is_breaking")
+    .select("title, url, published_at, importance, is_breaking, source_id")
+    .in("source_id", allowedSourceIds)
     .eq("market", market)
     .not("published_at", "is", null)
     .gte("published_at", freshnessCutoff)
@@ -316,7 +319,7 @@ async function sendTelegram(chatId: number, text: string): Promise<number | null
   return j?.result?.message_id ?? null;
 }
 
-const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolean) => Promise<ReportData>> = {
+const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolean, allowedSourceIds?: string[]) => Promise<ReportData>> = {
   crypto: cryptoReport,
   forex: forexReport,
   commodities: commoditiesReport,
@@ -346,11 +349,25 @@ async function processChat(
   }
   const includeBreakingNews = chatPrefs?.breaking_news_enabled !== false;
 
+  // Resolve this chat's news sources once per delivery. No selection rows
+  // means active global defaults (existing chats keep current behavior);
+  // any rows mean explicit selection only, including breaking-news items.
+  const [{ data: sourceRows, error: sourcesError }, { data: selectionRows, error: selectionsError }] = await Promise.all([
+    db.from("news_sources").select("id, owner_id, active, kind").eq("kind", "rss"),
+    db.from("chat_sources").select("source_id, enabled").eq("chat_id", chatId),
+  ]);
+  if (sourcesError || selectionsError) {
+    result.failedCount += types.length;
+    result.errors.push("Could not load chat news sources: " + (sourcesError?.message ?? selectionsError?.message));
+    return result;
+  }
+  const allowedSourceIds = resolveAllowedSourceIds(sourceRows ?? [], selectionRows ?? []);
+
   for (let reportIndex = 0; reportIndex < types.length; reportIndex++) {
     const type = types[reportIndex];
     if (reportIndex > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
-      const data = await REPORTERS[type](lang, includeBreakingNews);
+      const data = await REPORTERS[type](lang, includeBreakingNews, allowedSourceIds);
       const message = formatReport(type, data, lang);
       const messageId = await sendTelegram(telegramChatId, message);
       if (!messageId) throw new Error("Telegram did not confirm delivery (message_id missing)");

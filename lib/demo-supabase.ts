@@ -48,6 +48,9 @@ function makeSeedData(): TableData {
     status: row[3],
     reliability: row[4],
     website: row[5],
+    feed_url: row[2] === "rss" ? row[5] : null,
+    owner_id: null,
+    language: "en",
     docs_url: null,
     free: true,
     api_key_required: false,
@@ -132,6 +135,7 @@ function makeSeedData(): TableData {
     chats: [chat],
     chat_admins: [{ id: id(2), chat_id: chatId, user_id: DEMO_USER_ID, created_at: iso(24 * 5) }],
     schedules,
+    chat_sources: [],
     news_sources: sources,
     news_items: news,
     reports: [

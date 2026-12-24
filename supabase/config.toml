@@ -11,3 +11,8 @@ verify_jwt = false
 [functions.news-collector]
 verify_jwt = false
 
+
+# The function verifies the dashboard user's JWT itself and creates sources
+# with service role only after feed validation.
+[functions.source-validate]
+verify_jwt = false
