@@ -450,7 +450,7 @@ export function onboardingWelcomeText(input: {
       `<b>👋 GMIB | Market News</b>`,
       `Which markets should I send to <b>${title}</b>?`,
       input.inference.confident
-        ? `From the name, I guess <b>${inferred}</b> fits. Start with it or change the markets below.`
+        ? `From the ${input.isChannel ? "channel" : "group"} name, I guess <b>${inferred}</b> fits. Start with it or change the markets below.`
         : "Choose one or more markets below.",
       `Default reports: <b>08:00 and 20:00</b> ${zone} time. Only admins can change these settings.`,
     ].join("\n\n");
@@ -459,7 +459,7 @@ export function onboardingWelcomeText(input: {
     `<b>👋 GMIB | اخبار بازار</b>`,
     `برای <b>${title}</b> کدام بازارها را بفرستم؟`,
     input.inference.confident
-      ? `از نام گروه حدس می‌زنم <b>${inferred}</b> مناسب است. می‌توانی همین را شروع کنی یا بازارها را تغییر بدهی.`
+      ? `از نام ${input.isChannel ? "کانال" : "گروه"} حدس می‌زنم <b>${inferred}</b> مناسب است. می‌توانی همین را شروع کنی یا بازارها را تغییر بدهی.`
       : "یک یا چند بازار را پایین انتخاب کن.",
     `گزارش پیش‌فرض ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone} است. فقط مدیرها می‌توانند تنظیمات را تغییر دهند.`,
   ].join("\n\n");
@@ -516,7 +516,7 @@ export function onboardingKeyboard(
     const first: OnboardingButton[] = [];
     if (selected.length) {
       first.push({
-        text: fa ? "🧪 گزارش آزمایشی" : "🧪 Test report",
+        text: fa ? "🧪 ارسال گزارش آزمایشی" : "🧪 Send a test report",
         callback_data: buildOnboardingCallback("test", target),
       });
     }
@@ -531,7 +531,7 @@ export function onboardingKeyboard(
         { text: fa ? "➕ افزودن به جای دیگر" : "➕ Add elsewhere", url: options.links.addToGroup },
         { text: fa ? "📣 افزودن به کانال" : "📣 Add to channel", url: options.links.addToChannel },
       ]);
-      rows.push([{ text: fa ? "🔗 اشتراک‌گذاری" : "🔗 Share", url: options.links.share }]);
+      rows.push([{ text: fa ? "↗️ اشتراک‌گذاری" : "↗️ Share", url: options.links.share }]);
     }
     if (options.context === "group") {
       rows.push([{ text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: options.dashboardUrl }]);
@@ -608,12 +608,12 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
   if (status === "inferred") {
     return fa
       ? [
-          `✅ گزارش‌های <b>${names || "بازار پیشنهادی"}</b> با حدس از نام گروه فعال شده است.`,
+          `✅ گزارش‌های <b>${names || "بازار پیشنهادی"}</b> با حدس از نام ${row.type === "channel" ? "کانال" : "گروه"} فعال شده است.`,
           `ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone}؛ ${breakingText}.`,
           "اگر درست نیست، بازارها را پایین تغییر بده و دوباره شروع کن.",
         ].join("\n\n")
       : [
-          `✅ <b>${names || "Suggested market"}</b> reports were enabled from the group name.`,
+          `✅ <b>${names || "Suggested market"}</b> reports were enabled from the ${row.type === "channel" ? "channel" : "group"} name.`,
           `<b>08:00 and 20:00</b> ${zone} time; ${breakingText}.`,
           "If that is wrong, change the markets below and start again.",
         ].join("\n\n");

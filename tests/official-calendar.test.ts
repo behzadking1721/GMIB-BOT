@@ -184,7 +184,7 @@ describe("official calendar parsers", () => {
       market: "economy", official: true, impact: "🔴 بالا",
     });
     expect(text).toContain("<blockquote>");
-    expect(text).toContain('<a href="https://www.bls.gov/news.release/empsit.htm">BLS</a>');
+    expect(text).toContain('<a href="https://www.bls.gov/news.release/empsit.htm">\u2066BLS\u2069</a>');
     expect(text).not.toContain("180K");
     expect(text).not.toContain("RSS");
     expect(text).toContain("#اقتصاد #تقویم_اقتصادی #اخبار_بازار #GMIB");

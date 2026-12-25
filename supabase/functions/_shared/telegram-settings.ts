@@ -81,6 +81,12 @@ function reportMarketLabel(
   return lang === "fa" ? "طلا و نفت" : "Gold & oil";
 }
 
+function displayTime(time: string, lang: "fa" | "en"): string {
+  return lang === "fa"
+    ? time.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])
+    : time;
+}
+
 function backButton(lang: "fa" | "en", page: TelegramSettingsPage = "main"): TelegramSettingsButton {
   return {
     text: lang === "fa" ? "⬅️ بازگشت" : "⬅️ Back",
@@ -190,7 +196,7 @@ export function telegramSettingsKeyboard(
         const on = schedule.enabled && enabled.includes(market);
         const compactTime = schedule.time_of_day.replace(":", "");
         rows.push([{
-          text: `${on ? "🟢" : "⚪"} ${reportMarketLabel(row, market, lang)} · ${schedule.time_of_day}`,
+          text: `${on ? "🟢" : "⚪"} ${reportMarketLabel(row, market, lang)} · ${displayTime(schedule.time_of_day, lang)}`,
           callback_data: `gmib:togglescheduletime:${market}:${compactTime}`,
         }]);
       }
@@ -223,7 +229,7 @@ export function telegramSettingsKeyboard(
     ],
     [
       {
-        text: fa ? "🧪 گزارش آزمایشی" : "🧪 Test report",
+        text: fa ? "🧪 ارسال گزارش آزمایشی" : "🧪 Send a test report",
         callback_data: buildOnboardingCallback("test", row.chat_id),
       },
       { text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: dashboardUrl },
@@ -244,13 +250,13 @@ export function telegramSettingsText(
 
   if (page === "language") {
     return fa
-      ? `<b>🌐 زبان و ساعت</b>\n\nزبان گزارش و ساعت محلی را انتخاب کن.\nساعت فعلی: <b>${zone}</b>`
-      : `<b>🌐 Language & time</b>\n\nChoose the report language and local time.\nCurrent time zone: <b>${zone}</b>`;
+      ? `<b>🌐 زبان و ساعت</b>\n\nزبان گزارش و منطقهٔ زمانی را انتخاب کن.\nمنطقهٔ زمانی فعلی: <b>${zone}</b>`
+      : `<b>🌐 Language & time</b>\n\nChoose the report language and time zone.\nCurrent time zone: <b>${zone}</b>`;
   }
   if (page === "markets") {
     return fa
-      ? "<b>📊 بازارها</b>\n\nبازارهایی را که این گروه می‌خواهد انتخاب کن. طلا و نفت جدا هستند."
-      : "<b>📊 Markets</b>\n\nChoose the markets this group wants. Gold and oil are separate.";
+      ? "<b>📊 بازارها</b>\n\nبازارهای این چت را انتخاب کن. طلا و نفت جدا هستند."
+      : "<b>📊 Markets</b>\n\nChoose this chat's markets. Gold and oil are separate.";
   }
   if (page === "alerts") {
     return fa
@@ -300,9 +306,9 @@ export function telegramSettingsText(
       `<b>⚙️ تنظیمات «${title}»</b>`,
       row.is_active === false ? "⏸️ گزارش‌ها فعلاً خاموش‌اند." : "",
       `بازارها: <b>${names.length ? names.join("، ") : "هیچ‌کدام"}</b>`,
-      `گزارش: <b>${times.length ? `${times.join(" و ")} ${zone}` : "ساعت فعالی ندارد"}</b>`,
+      `گزارش: <b>${times.length ? `${times.map((time) => displayTime(time, lang)).join(" و ")} به وقت ${zone}` : "ساعت فعالی ندارد"}</b>`,
       `هشدارها: <b>${alertNames.length ? alertNames.join("، ") : "خاموش"}</b>`,
-      `زبان: <b>${lang === "fa" ? "فارسی" : "English"}</b> · ساعت محلی: <b>${zone}</b>`,
+      `زبان: <b>${lang === "fa" ? "فارسی" : "English"}</b> · منطقهٔ زمانی: <b>${zone}</b>`,
     ].filter(Boolean).join("\n");
   }
   return [
@@ -311,6 +317,6 @@ export function telegramSettingsText(
     `Markets: <b>${names.length ? names.join(", ") : "none"}</b>`,
     `Reports: <b>${times.length ? `${times.join(" and ")} ${zone} time` : "no active time"}</b>`,
     `Alerts: <b>${alertNames.length ? alertNames.join(", ") : "off"}</b>`,
-    `Language: <b>English</b> · Local time: <b>${zone}</b>`,
+    `Language: <b>English</b> · Time zone: <b>${zone}</b>`,
   ].filter(Boolean).join("\n");
 }

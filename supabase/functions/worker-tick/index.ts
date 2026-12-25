@@ -35,8 +35,10 @@ import {
 } from "../_shared/onboarding.ts";
 import { marketHolidayStatus } from "../_shared/market-holiday.ts";
 import {
-  donationRefundDoneText, isAlreadyRefundedTelegramError, isDonationPaymentId,
+  DONATION_SETTING_KEYS, donationRefundDoneText, donationSupportAvailable,
+  isAlreadyRefundedTelegramError, isDonationPaymentId, normalizeDonationConfig,
 } from "../_shared/donations.ts";
+import { normalizeTelegramMessage } from "../_shared/telegram-text.ts";
 import {
   AiProviderRegistry, AiService, AI_SETTING_KEYS,
   createCloudflareAiProvider, formatAiTelegramMessage,
@@ -846,7 +848,7 @@ async function sendTelegram(chatId: number, text: string): Promise<number | null
   const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true }),
+    body: JSON.stringify({ chat_id: chatId, text: normalizeTelegramMessage(text), parse_mode: "HTML", disable_web_page_preview: true }),
   });
   const j = await res.json().catch(() => null);
   return j?.result?.message_id ?? null;
@@ -863,7 +865,7 @@ async function sendTelegramWithKeyboard(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
-      text,
+      text: normalizeTelegramMessage(text),
       parse_mode: "HTML",
       disable_web_page_preview: true,
       reply_markup: { inline_keyboard: inlineKeyboard },
@@ -1005,6 +1007,9 @@ async function loadEconomicEvents(): Promise<EconomicEvent[]> {
 
 async function telegramApi(method: string, payload: Record<string, unknown>): Promise<any> {
   if (!TELEGRAM_TOKEN) return null;
+  if (typeof payload.text === "string") {
+    payload = { ...payload, text: normalizeTelegramMessage(payload.text) };
+  }
   try {
     const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/${method}`, {
       method: "POST",
@@ -1040,6 +1045,23 @@ async function getBotUsername(): Promise<string | null> {
 async function privateDeepLink(payload: string): Promise<string | null> {
   const username = await getBotUsername();
   return username ? `https://t.me/${username}?start=${encodeURIComponent(payload)}` : null;
+}
+
+let supportAvailableCache: { expiresAt: number; value: boolean } | null = null;
+
+async function isSupportAvailable(): Promise<boolean> {
+  if (supportAvailableCache && supportAvailableCache.expiresAt > Date.now()) {
+    return supportAvailableCache.value;
+  }
+  const { data } = await db.from("app_settings")
+    .select("key,value").in("key", [...DONATION_SETTING_KEYS]);
+  const value = donationSupportAvailable(normalizeDonationConfig(data ?? [], {
+    GMIB_DONATION_STARS_ENABLED: Deno.env.get("GMIB_DONATION_STARS_ENABLED"),
+    GMIB_DONATION_SUGGESTED_STARS: Deno.env.get("GMIB_DONATION_SUGGESTED_STARS"),
+    GMIB_DONATION_EXTERNAL_URL: Deno.env.get("GMIB_DONATION_EXTERNAL_URL"),
+  }));
+  supportAvailableCache = { expiresAt: Date.now() + 60_000, value };
+  return value;
 }
 
 function alertLocalMinutes(now: Date, timeZone: string): number {
@@ -1302,6 +1324,8 @@ async function processAlerts(now = new Date()): Promise<void> {
       decideAlertDelivery({ kind, settings, history, now, localMinutes, critical, cooldownScope });
     const recordSent = (kind: AlertKind, dedupeKey: string) =>
       history.push({ kind, sentAt: now.toISOString(), dedupeKey });
+    const botUsername = await getBotUsername();
+    const supportAvailable = await isSupportAvailable();
 
     // 1) Breaking news (source selection + market + language relevance).
     for (const { item, assessment } of candidates) {
@@ -1324,7 +1348,8 @@ async function processAlerts(now = new Date()): Promise<void> {
       const sent = await deliverAlert({
         chat, kind: "breaking_news", dedupeKey, market: item.market,
         keyboard: buildAlertButtons({
-          kind: "breaking", lang, sourceUrl: item.url, privateUrl: whyUrl,
+          kind: "breaking", lang, privateUrl: whyUrl,
+          chatType: chat.type, botUsername, supportAvailable,
         }),
         critical: assessment.critical, pinImportant: settings.pinImportant,
         newsItemId: item.id,
@@ -1360,8 +1385,9 @@ async function processAlerts(now = new Date()): Promise<void> {
       const sent = await deliverAlert({
         chat, kind, dedupeKey, market: calendarEventMarket(event),
         keyboard: buildAlertButtons({
-          kind: "calendar", lang, sourceUrl: event.url,
+          kind: "calendar", lang,
           privateUrl: await privateDeepLink("calendar"),
+          chatType: chat.type, botUsername, supportAvailable,
         }),
         critical, pinImportant: settings.pinImportant,
         payload: {
@@ -1380,8 +1406,8 @@ async function processAlerts(now = new Date()): Promise<void> {
           sourceName: event.sourceName, url: event.url,
           market: calendarEventMarket(event),
           official: event.provider === "official",
-          impact: event.impact === "high" ? (lang === "fa" ? "🔴 بالا" : "🔴 High")
-            : event.impact === "medium" ? (lang === "fa" ? "🟠 متوسط" : "🟠 Medium") : event.impact,
+          impact: event.impact === "high" ? (lang === "fa" ? "🔴 اثر بالا" : "🔴 High impact")
+            : event.impact === "medium" ? (lang === "fa" ? "🟠 اثر متوسط" : "🟠 Medium impact") : event.impact,
           resultNote: event.resultStatus === "delayed-official-api"
             ? (lang === "fa" ? "نتیجه رسمی BLS با تأخیر API منتشر می‌شود." : "Official BLS API result is delayed.")
             : undefined,
@@ -1414,6 +1440,7 @@ async function processAlerts(now = new Date()): Promise<void> {
           kind: "sharp", lang,
           privateUrl: await privateDeepLink(`price_${priceSymbol}`),
           relatedNewsUrl: await privateDeepLink(`news_${newsMarket}`),
+          chatType: chat.type, botUsername, supportAvailable,
         }),
         market: move.asset === "BTC" ? "crypto" : "commodities",
         critical: move.critical, pinImportant: settings.pinImportant,
@@ -1476,7 +1503,7 @@ async function processChat(
 ): Promise<ProcessChatResult> {
   const result: ProcessChatResult = { sentCount: 0, failedCount: 0, messageIds: [], errors: [] };
   const { data: chatPrefs, error: prefsError } = await db.from("chats")
-    .select("breaking_news_enabled, timezone, asset_preferences").eq("id", chatId).maybeSingle();
+    .select("type, breaking_news_enabled, timezone, asset_preferences").eq("id", chatId).maybeSingle();
   if (prefsError) {
     result.failedCount += types.length;
     result.errors.push("Could not load chat preferences: " + prefsError.message);
@@ -1517,7 +1544,8 @@ async function processChat(
       const buttons = buildReportButtons({
         lang,
         botUsername: await getBotUsername() || undefined,
-        sourceUrl: data.dataPoints?.find((point) => point.sourceUrl)?.sourceUrl,
+        chatType: chatPrefs?.type,
+        supportAvailable: await isSupportAvailable(),
       });
       const messageId = buttons.length
         ? await sendTelegramWithKeyboard(telegramChatId, message, buttons)

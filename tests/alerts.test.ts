@@ -162,7 +162,7 @@ describe("alert formatting", () => {
       timeText: "پنجشنبه ۱۵:۰۰", critical: true,
     });
     expect(text).toContain("<blockquote>");
-    expect(text).toContain('<a href="https://example.com/story">ForexLive</a>');
+    expect(text).toContain('<a href="https://example.com/story">\u2066ForexLive\u2069</a>');
     expect(text).not.toContain("RSS");
     expect(text).toContain("#فارکس #خبر_فوری #اخبار_بازار #GMIB");
     expect(text).toContain("&lt;surprise&gt;");

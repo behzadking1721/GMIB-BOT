@@ -6,6 +6,10 @@ import {
   marketHolidayBanner, marketHolidayStatus, type MarketHolidayStatus,
 } from "../_shared/market-holiday.ts";
 import { timezoneLabel } from "../_shared/onboarding.ts";
+import {
+  buildShareSupportButtons, isolateAuto, isolateLtr,
+  normalizeTelegramMessage,
+} from "../_shared/telegram-text.ts";
 
 export type Market = "crypto" | "forex" | "stocks" | "iranian" | "economy" | "commodities";
 
@@ -125,7 +129,7 @@ function dateTime(value: string, lang: "fa" | "en", timeZone: string): string {
   if (Number.isNaN(parsed.getTime())) return value;
   try {
     return new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en-GB", {
-      timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+      timeZone, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).format(parsed);
   } catch { return value; }
 }
@@ -134,7 +138,7 @@ function shortTime(value: string, lang: "fa" | "en", timeZone: string): string {
   if (Number.isNaN(parsed.getTime())) return value;
   try {
     return new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en-GB", {
-      timeZone, weekday: "short", hour: "2-digit", minute: "2-digit",
+      timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     }).format(parsed);
   } catch { return value; }
 }
@@ -156,9 +160,9 @@ const QUALITY: Record<DataQuality, { fa: string; en: string }> = {
   unavailable: { fa: "🔴 در دسترس نیست", en: "🔴 Unavailable" },
 };
 const IMPACT_LABEL: Record<EconomicEventItem["impact"], { fa: string; en: string }> = {
-  high: { fa: "🔴 اثر بالا", en: "🔴 High" },
-  medium: { fa: "🟠 اثر متوسط", en: "🟠 Medium" },
-  low: { fa: "🟡 اثر کم", en: "🟡 Low" },
+  high: { fa: "🔴 اثر بالا", en: "🔴 High impact" },
+  medium: { fa: "🟠 اثر متوسط", en: "🟠 Medium impact" },
+  low: { fa: "🟡 اثر کم", en: "🟡 Low impact" },
   holiday: { fa: "⚪ تعطیل", en: "⚪ Holiday" },
   unknown: { fa: "⚪ نامشخص", en: "⚪ Unknown" },
 };
@@ -204,6 +208,7 @@ function datumAsOf(datum: MarketDatum, lang: "fa" | "en", timeZone: string): str
 
 interface DataContext {
   source?: string;
+  sourceUrl?: string;
   quality?: DataQuality;
   asOf?: string;
   note?: string;
@@ -216,8 +221,10 @@ function dataContext(
   holidayClosed = false,
 ): DataContext {
   if (!dataPoints.length) return {};
+  const source = dominant(dataPoints.map((datum) => datum.source));
   return {
-    source: dominant(dataPoints.map((datum) => datum.source)),
+    source,
+    sourceUrl: dataPoints.find((datum) => datum.source === source)?.sourceUrl,
     quality: dominant(dataPoints.map((datum) =>
       holidayClosed && datum.quality === "live" ? "delayed" : datum.quality)),
     asOf: dominant(dataPoints.map((datum) => datumAsOf(datum, lang, timeZone))),
@@ -263,7 +270,7 @@ function datumCard(
   const asOf = datumAsOf(datum, lang, timeZone);
   if (asOf && asOf !== context.asOf) exceptions.push(asOf);
   const exceptionLine = exceptions.length
-    ? `\n<i>${escapeHtml(exceptions.join(" · "))}</i>`
+    ? `\n${isolateAuto(escapeHtml(exceptions.join(" · ")))}`
     : "";
 
   if (datum.value === null || datum.quality === "unavailable") {
@@ -277,8 +284,8 @@ function datumCard(
     : "";
   // Telegram has no font-size control; regular weight + one compact line
   // reads smaller and calmer than bold/code two-line cards.
-  return `${direction(datum.changePct)} ${escapeHtml(label)} ` +
-    `${escapeHtml(formatNumber(datum.value, datum.decimals ?? 2) + unit)}${changePart}${exceptionLine}`;
+  return `${direction(datum.changePct)} ${isolateAuto(escapeHtml(label))} ` +
+    `${isolateLtr(escapeHtml(formatNumber(datum.value, datum.decimals ?? 2) + unit) + changePart)}${exceptionLine}`;
 }
 
 function metricCard(metric: Metric, lang: "fa" | "en"): string {
@@ -291,7 +298,7 @@ function metricCard(metric: Metric, lang: "fa" | "en"): string {
   const changePart = metric.change
     ? ` ${hasChange ? directionArrow(numericChange) : ""}${escapeHtml(metric.change)}`
     : "";
-  return `${mark} ${escapeHtml(label)} ${escapeHtml(metric.value || "—")}${changePart}`;
+  return `${mark} ${isolateAuto(escapeHtml(label))} ${isolateLtr(escapeHtml(metric.value || "—") + changePart)}`;
 }
 
 function dataContextLine(
@@ -305,21 +312,25 @@ function dataContextLine(
   const parts: string[] = [];
   const metricSources = Array.from(new Set(metrics.map((metric) => metric.source).filter(Boolean)));
   const source = context.source ?? (metricSources.length === 1 ? metricSources[0] : undefined);
-  if (source) parts.push(`${lang === "fa" ? "منبع" : "Source"}: ${source}`);
-  if (context.quality) parts.push(QUALITY[context.quality][lang]);
-  if (context.asOf) parts.push(context.asOf);
-  if (context.note) parts.push(context.note);
+  if (source) {
+    const sourceUrl = safeUrl(context.sourceUrl);
+    const sourceName = isolateLtr(escapeHtml(source));
+    parts.push(`${lang === "fa" ? "منبع" : "Source"}: ${sourceUrl ? `<a href="${escapeHtml(sourceUrl)}">${sourceName}</a>` : sourceName}`);
+  }
+  if (context.quality) parts.push(isolateAuto(QUALITY[context.quality][lang]));
+  if (context.asOf) parts.push(isolateAuto(escapeHtml(context.asOf)));
+  if (context.note) parts.push(isolateAuto(escapeHtml(context.note)));
   if (!dataPoints.length && metrics.length) {
     const qualities = Array.from(new Set(metrics
       .map((metric) => holidayClosed && metric.quality === "live" ? "delayed" : metric.quality)
       .filter(Boolean)));
-    if (qualities.length === 1) parts.push(QUALITY[qualities[0] as DataQuality][lang]);
+    if (qualities.length === 1) parts.push(isolateAuto(QUALITY[qualities[0] as DataQuality][lang]));
     const times = Array.from(new Set(metrics
       .map((metric) => metric.asOf ? dateTime(metric.asOf, lang, timeZone) : "")
       .filter(Boolean)));
-    if (times.length === 1) parts.push(times[0]);
+    if (times.length === 1) parts.push(isolateAuto(escapeHtml(times[0])));
   }
-  return parts.length ? `<i>${escapeHtml(parts.join(" · "))}</i>` : "";
+  return parts.length ? parts.join(" · ") : "";
 }
 
 function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: number): string {
@@ -338,8 +349,8 @@ function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: numb
       ? (lang === "fa" ? "رشد" : "up")
       : (lang === "fa" ? "افت" : "down");
     return lang === "fa"
-      ? `${strongest.label.fa} با ${Math.abs(strongest.changePct ?? 0).toFixed(2)}٪ ${sign}، پرتحرک‌ترین بخش این گزارش است؛ ${newsCount} خبر مهم هم پایین آمده.`
-      : `${strongest.label.en} is the biggest mover here, ${sign} ${Math.abs(strongest.changePct ?? 0).toFixed(2)}%; ${newsCount} key headlines follow.`;
+      ? `${isolateAuto(strongest.label.fa)} با ${isolateLtr(`${Math.abs(strongest.changePct ?? 0).toFixed(2)}٪`)} ${sign}، پرتحرک‌ترین بخش این گزارش است؛ ${isolateLtr(newsCount)} خبر مهم هم پایین آمده.`
+      : `${isolateAuto(strongest.label.en)} is the biggest mover here, ${sign} ${isolateLtr(`${Math.abs(strongest.changePct ?? 0).toFixed(2)}%`)}; ${isolateLtr(newsCount)} key headlines follow.`;
   }
   return lang === "fa"
     ? "عددهای اصلی و مهم‌ترین خبرها، کوتاه و بدون شلوغی."
@@ -402,10 +413,10 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
 
   const sections: string[] = [
     `${square} ${icon} <b><u>${escapeHtml(title)}</u></b>\n` +
-      `📅 ${escapeHtml(dateTime(data.lastUpdated, lang, timeZone))} · ${escapeHtml(zoneLabel)} · ${QUALITY[shownQuality][lang]}`,
+      `📅 ${isolateAuto(escapeHtml(dateTime(data.lastUpdated, lang, timeZone)))} · ${isolateAuto(escapeHtml(zoneLabel))} · ${isolateAuto(QUALITY[shownQuality][lang])}`,
     ...(holiday.closed
       ? [marketHolidayBanner(lang, holidayMarket)]
-      : [`<i>${escapeHtml(hook(type, data, lang, shownNews.length))}</i>`]),
+      : [escapeHtml(hook(type, data, lang, shownNews.length))]),
   ];
 
   const dataPoints = data.dataPoints ?? [];
@@ -429,25 +440,25 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       const name = lang === "fa" && event.titleFa ? event.titleFa : event.title;
       const url = safeUrl(event.url);
       const source = displaySourceName(event.sourceName) || event.sourceName;
-      const sourceText = url ? `<a href="${escapeHtml(url)}">${escapeHtml(source)}</a>` : escapeHtml(source);
+      const sourceText = url ? `<a href="${escapeHtml(url)}">${isolateLtr(escapeHtml(source))}</a>` : isolateLtr(escapeHtml(source));
       const figures: string[] = [];
-      if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"} ${escapeHtml(event.actual)}`);
-      if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"} ${escapeHtml(event.forecast)}`);
-      if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"} ${escapeHtml(event.previous)}`);
-      return `${IMPACT_LABEL[event.impact][lang]} · ${flag(event.currency)} ${escapeHtml(event.currency)} · ${escapeHtml(shortTime(event.startsAt, lang, timeZone))}\n` +
+      if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"} ${isolateLtr(escapeHtml(event.actual))}`);
+      if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"} ${isolateLtr(escapeHtml(event.forecast))}`);
+      if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"} ${isolateLtr(escapeHtml(event.previous))}`);
+      return `${isolateAuto(IMPACT_LABEL[event.impact][lang])} · ${flag(event.currency)} ${isolateLtr(escapeHtml(event.currency))} · ${isolateAuto(escapeHtml(shortTime(event.startsAt, lang, timeZone)))}\n` +
         `${escapeHtml(name)}${figures.length ? `\n${figures.join(" · ")}` : ""}\n${sourceText}`;
     });
     const official = data.economicEvents.some((e) => e.provider === "official");
     sections.push(
       `<b>${lang === "fa" ? "🗓 رویدادهای پیش‌رو" : "🗓 Upcoming events"}</b>\n\n` +
         `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>` +
-        (official ? `\n<i>${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی اجماع بازار" : "Official calendar; no consensus forecast"}</i>` : ""),
+        (official ? `\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی اجماع بازار" : "Official calendar; no consensus forecast"}` : ""),
     );
   }
 
   if (data.summary) {
     sections.push(
-      `<b>${lang === "fa" ? "📌 جمع‌بندی" : "📌 Overview"}</b>\n\n${escapeHtml(data.summary)}`,
+      `<b>${lang === "fa" ? "📌 جمع‌بندی" : "📌 Summary"}</b>\n\n${escapeHtml(data.summary)}`,
     );
   }
 
@@ -462,9 +473,9 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const time = item.published_at ? shortTime(item.published_at, lang, timeZone) : "";
     // Headline stays plain readable text; only the source name is the link.
     const sourceText = source
-      ? (url ? `<a href="${escapeHtml(url)}">${escapeHtml(source)}</a>` : escapeHtml(source))
+      ? (url ? `<a href="${escapeHtml(url)}">${isolateLtr(escapeHtml(source))}</a>` : isolateLtr(escapeHtml(source)))
       : "";
-    const meta = [sourceText, time ? `<i>${escapeHtml(time)}</i>` : ""]
+    const meta = [sourceText, time ? isolateAuto(escapeHtml(time)) : ""]
       .filter(Boolean).join(" · ");
     const aiSummary = item.ai_summary && item.ai_origin !== "fallback"
       ? `\n🤖 ${escapeHtml(item.ai_summary)}`
@@ -511,39 +522,31 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     ? `${hashtagMarket} #اخبار_بازار #GMIB`
     : `${hashtagMarket} #MarketNews #GMIB`;
   const footer = [
-    ...attributions.map((attribution) => `<i>${escapeHtml(attribution)}</i>`),
-    `${square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · <i>${lang === "fa"
+    ...attributions.map((attribution) => isolateLtr(escapeHtml(attribution))),
+    `${square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · ${lang === "fa"
       ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش"
-      : "Information only, not buy/sell advice"}</i>`,
+      : "Information only, not buy/sell advice"}`,
     hashtags,
   ].join("\n");
   sections.push(footer);
-  return sections.join("\n\n");
+  return normalizeTelegramMessage(sections.join("\n\n"), lang);
 }
 
 export interface ReportButton { text: string; url?: string; callback_data?: string; }
 
-/** Price-source/share buttons only. Settings and donation stay out of member reports. */
+/** Share/support only. Source attribution remains a linked name in the text. */
 export function buildReportButtons(input: {
   lang: "fa" | "en";
   dashboardUrl?: string;
   botUsername?: string;
+  /** @deprecated Source buttons were removed; attribution stays in the text. */
   sourceUrl?: string;
+  chatType?: string;
+  supportAvailable?: boolean;
 }): ReportButton[][] {
-  const buttons: ReportButton[] = [];
-  const sourceUrl = safeUrl(input.sourceUrl);
-  if (sourceUrl) {
-    buttons.push({ text: input.lang === "fa" ? "🔎 منبع قیمت" : "🔎 Price source", url: sourceUrl });
-  }
-  const username = input.botUsername?.replace(/^@/, "").trim();
-  if (username && /^[A-Za-z0-9_]{5,32}$/.test(username)) {
-    const shareText = input.lang === "fa"
-      ? "GMIB اخبار کریپتو، فارکس، طلا و نفت را رایگان به گروه یا کانالت می‌فرستد."
-      : "GMIB sends free crypto, forex, gold, and oil updates to your group or channel.";
-    buttons.push({
-      text: input.lang === "fa" ? "↗️ اشتراک‌گذاری" : "↗️ Share",
-      url: `https://t.me/share/url?url=${encodeURIComponent(`https://t.me/${username}`)}&text=${encodeURIComponent(shareText)}`,
-    });
-  }
-  return buttons.length ? [buttons] : [];
+  return buildShareSupportButtons({
+    lang: input.lang,
+    botUsername: input.botUsername,
+    supportAvailable: input.supportAvailable,
+  });
 }
