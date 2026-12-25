@@ -1,4 +1,7 @@
 import { escapeTelegramHtml } from "../onboarding.ts";
+import {
+  isolateAuto, isolateLtr, normalizeTelegramMessage,
+} from "../telegram-text.ts";
 import type { AiServiceResult, AiSourceDocument, AiTaskInput } from "./types.ts";
 
 function safeUrl(value: string | null | undefined): string | null {
@@ -28,7 +31,7 @@ export function formatAiTelegramMessage(args: {
   const { input, result } = args;
   const fa = input.language === "fa";
   const title = input.task === "why_important"
-    ? (fa ? "🤖 چرا این خبر مهم است؟" : "🤖 Why this matters")
+    ? (fa ? "🤖 چرا مهم است؟" : "🤖 Why it matters")
     : input.task === "grounded_qa"
       ? (fa ? "🤖 پاسخ GMIB" : "🤖 GMIB answer")
       : (fa ? "🤖 خلاصه خبر" : "🤖 News summary");
@@ -47,8 +50,8 @@ export function formatAiTelegramMessage(args: {
     seenSourceNames.add(nameKey);
     const url = safeUrl(doc.url);
     sources.push(url
-      ? `<a href="${escapeTelegramHtml(url)}">${escapeTelegramHtml(name)}</a>`
-      : escapeTelegramHtml(name));
+      ? `<a href="${escapeTelegramHtml(url)}">${isolateLtr(escapeTelegramHtml(name))}</a>`
+      : isolateLtr(escapeTelegramHtml(name)));
     if (sources.length >= 4) break;
   }
 
@@ -57,25 +60,25 @@ export function formatAiTelegramMessage(args: {
     : (result.output.headline?.trim() ||
       (input.task === "why_important" ? input.documents[0]?.title?.trim() : ""));
   const box = [
-    heading ? `<b>${escapeTelegramHtml(heading.slice(0, 500))}</b>` : "",
+    heading ? `<b>${isolateAuto(escapeTelegramHtml(heading.slice(0, 500)))}</b>` : "",
     escapeTelegramHtml(result.output.text.trim()),
     sources.length
-      ? `${fa ? "منبع" : "Source"}: ${sources.join(" · ")}`
+      ? `${fa ? (sources.length > 1 ? "منابع" : "منبع") : (sources.length > 1 ? "Sources" : "Source")}: ${sources.join(" · ")}`
       : "",
   ].filter(Boolean).join("\n\n");
 
   const originNote = result.origin === "fallback"
-    ? (fa ? "بدون AI · سهمیه مصرف نشد" : "No AI · quota not used")
+    ? (fa ? "بدون AI · سهمیه‌ات مصرف نشد" : "No AI · your quota was not used")
     : (fa ? "AI · ممکن است خطا داشته باشد" : "AI · may contain errors");
   const footer = [
-    `<i>${originNote}</i>`,
-    result.quota ? `🤖 ${result.quota.used}/${result.quota.total}` : "",
+    originNote,
+    result.quota ? `🤖 ${isolateLtr(`${result.quota.used}/${result.quota.total}`)}` : "",
   ].filter(Boolean).join(" · ");
 
-  return [
+  return normalizeTelegramMessage([
     `<b>${title}</b>`,
     `<blockquote>${box}</blockquote>`,
     footer,
     fa ? "#اخبار_بازار #GMIB" : "#MarketNews #GMIB",
-  ].filter(Boolean).join("\n\n").slice(0, 3900);
+  ].filter(Boolean).join("\n\n"), input.language).slice(0, 3900);
 }

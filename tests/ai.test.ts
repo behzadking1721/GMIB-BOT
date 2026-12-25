@@ -429,14 +429,14 @@ describe("Telegram AI UX and formatting", () => {
     });
     expect(text.match(/<blockquote>/g)).toHaveLength(1);
     expect(text).toContain(
-      "<blockquote><b>چرا طلا امروز نوسان داشته است؟</b>\n\n" +
-      "طلا امروز نوسانی بوده است.\n\n" +
-      "منبع: <a href=\"https://example.com/fed\">Example News</a></blockquote>",
+      "<blockquote>\u200f<b>\u2068چرا طلا امروز نوسان داشته است؟\u2069</b>\n\n" +
+      "\u200fطلا امروز نوسانی بوده است.\n\n" +
+      "\u200fمنبع: <a href=\"https://example.com/fed\">\u2066Example News\u2069</a></blockquote>",
     );
     expect(text.match(/Example News/g)).toHaveLength(1);
     expect(text).not.toContain("RSS");
     expect(text).toContain(
-      "<i>AI · ممکن است خطا داشته باشد</i> · 🤖 1/5\n\n#اخبار_بازار #GMIB",
+      "AI · ممکن است خطا داشته باشد · 🤖 \u20661/5\u2069",
     );
     expect(text).not.toContain("توصیه خرید یا فروش");
   });
@@ -452,12 +452,12 @@ describe("Telegram AI UX and formatting", () => {
         quota: { used: 2, total: 5 },
       },
     });
-    expect(text).toContain("<b>🤖 چرا این خبر مهم است؟</b>");
+    expect(text).toContain("<b>🤖 چرا مهم است؟</b>");
     expect(text).toContain(
-      "<blockquote><b>ثبات نرخ بهره فدرال رزرو</b>",
+      "<blockquote>\u200f<b>\u2068ثبات نرخ بهره فدرال رزرو\u2069</b>",
     );
-    expect(text).toContain("منبع: <a href=\"https://example.com/fed\">Example News</a></blockquote>");
-    expect(text).toContain("🤖 2/5");
+    expect(text).toContain("منبع: <a href=\"https://example.com/fed\">\u2066Example News\u2069</a></blockquote>");
+    expect(text).toContain("🤖 \u20662/5\u2069");
   });
 
   it("keeps fallback concise and says quota was not used", () => {
@@ -476,7 +476,8 @@ describe("Telegram AI UX and formatting", () => {
       },
     });
     expect(text).toContain("مرتبط‌ترین خبرهای تازه:");
-    expect(text).toContain("<i>بدون AI · سهمیه مصرف نشد</i> · 🤖 1/5");
+    expect(text).toContain("بدون AI · سهمیه‌ات مصرف نشد · 🤖 \u20661/5\u2069");
+    expect(text).not.toContain("<i>");
     expect(text).not.toContain("پاسخ هوش مصنوعی فعلاً در دسترس نیست");
     expect(text).not.toContain("توصیه خرید یا فروش");
   });

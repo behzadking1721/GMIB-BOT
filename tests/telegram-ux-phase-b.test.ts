@@ -73,7 +73,7 @@ describe("Phase B favorite and result actions", () => {
     const favorite = privateResultKeyboard({
       lang: "fa", prefs, market: "crypto", view: "market",
     });
-    expect(labels(favorite)).toContain("⭐ بازار محبوب من");
+    expect(labels(favorite)).toContain("📌 بازار محبوب من");
     expect(labels(favorite)).not.toContain("قیمت‌ها");
   });
 
@@ -132,8 +132,8 @@ describe("Phase B group schedule and language/time", () => {
 
   it("toggles each report time separately", () => {
     const keyboard = telegramSettingsKeyboard("fa", "schedule", row, "https://example.com");
-    expect(labels(keyboard)).toContain("🟢 کریپتو · 08:00");
-    expect(labels(keyboard)).toContain("⚪ کریپتو · 20:00");
+    expect(labels(keyboard)).toContain("🟢 کریپتو · ۰۸:۰۰");
+    expect(labels(keyboard)).toContain("⚪ کریپتو · ۲۰:۰۰");
     expect(callbacks(keyboard)).toContain("gmib:togglescheduletime:crypto:0800");
     expect(callbacks(keyboard)).toContain("gmib:togglescheduletime:crypto:2000");
     expect(callbacks(keyboard)).not.toContain("gmib:toggleschedule:crypto");
@@ -203,7 +203,7 @@ describe("Phase B alert and report actions", () => {
     }))).toContain("خبر مرتبط");
   });
 
-  it("keeps settings and donation out of member report buttons", () => {
+  it("keeps settings and source out of member report buttons; support deep-links private", () => {
     const buttons = buildReportButtons({
       lang: "fa",
       dashboardUrl: "https://example.com/dashboard",
@@ -211,8 +211,9 @@ describe("Phase B alert and report actions", () => {
       sourceUrl: "https://example.com/source",
     }).flat();
     expect(buttons.map((button) => button.text)).toEqual([
-      "🔎 منبع قیمت", "↗️ اشتراک‌گذاری",
+      "↗️ اشتراک‌گذاری", "⭐ حمایت",
     ]);
+    expect(buttons[1].url).toBe("https://t.me/GMIBBot?start=support");
   });
 
   it("round-trips new private callbacks within Telegram limits", () => {

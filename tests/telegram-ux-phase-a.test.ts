@@ -78,7 +78,7 @@ describe("market holiday guard", () => {
 
   it("uses the exact Persian and English labels with change-basis notes", () => {
     expect(marketHolidayBanner("fa", "gold")).toContain("بازار تعطیل است؛ قیمت آخرین بسته‌شدن");
-    expect(marketHolidayBanner("en", "oil")).toContain("Market closed; last closing price");
+    expect(marketHolidayBanner("en", "oil")).toContain("Market closed; latest daily price");
     expect(marketHolidayBanner("fa", "forex")).toContain("نه حرکت امروز");
     expect(marketHolidayBanner("en", "oil")).toContain("not today's movement");
   });
@@ -143,7 +143,7 @@ describe("onboarding Phase A", () => {
       links: buildBotLinks("gmib_bot", "en"),
       context: "group",
     });
-    expect(labels(keyboard)).toContain("Test report");
+    expect(labels(keyboard)).toContain("Send a test report");
     expect(labels(keyboard)).toContain("Add elsewhere");
     expect(labels(keyboard)).toContain("Share");
 
@@ -200,8 +200,8 @@ describe("group settings Phase A", () => {
     expect(callbacks(markets)).toContain("gmib:togglechoice:oil");
 
     const schedule = telegramSettingsKeyboard("fa", "schedule", row, "https://example.com");
-    expect(labels(schedule)).toContain("کریپتو · 08:00");
-    expect(labels(schedule)).toContain("کریپتو · 20:00");
+    expect(labels(schedule)).toContain("کریپتو · ۰۸:۰۰");
+    expect(labels(schedule)).toContain("کریپتو · ۲۰:۰۰");
     expect(labels(schedule)).not.toContain("همه ساعت‌ها");
     expect(labels(schedule)).toContain("تهران");
     expect(labels(schedule)).not.toContain("Asia/Tehran");
@@ -322,7 +322,7 @@ describe("holiday labels in reports and private prices", () => {
       }],
       dataQuality: "delayed",
     }, "en");
-    expect(forex).toContain("Market closed; last closing price");
+    expect(forex).toContain("Market closed; latest reference rate");
     expect(forex).toContain("not today's movement");
 
     const oil = formatReport("commodities", {
@@ -341,7 +341,7 @@ describe("holiday labels in reports and private prices", () => {
       }],
       dataQuality: "delayed",
     }, "fa");
-    expect(oil).toContain("بازار تعطیل است؛ قیمت آخرین بسته‌شدن");
+    expect(oil).toContain("بازار تعطیل است؛ آخرین قیمت روزانه");
     expect(oil).toContain("نه حرکت امروز");
   });
 

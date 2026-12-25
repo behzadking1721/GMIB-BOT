@@ -123,24 +123,22 @@ export function marketHolidayBanner(
   lang: "fa" | "en",
   market: MarketHolidayMarket,
 ): string {
-  if (lang === "fa") {
-    if (market === "forex") {
-      return `⏸️ <b>${CLOSED_LABEL_FA}</b>\n` +
-        "تغییرها مربوط به آخرین نرخ مرجع نسبت به نرخ قبلی‌اند، نه حرکت امروز.";
-    }
-    if (market === "oil") {
-      return `⏸️ <b>${CLOSED_LABEL_FA}</b>\n` +
-        "تغییرها مربوط به آخرین مشاهده روزانه نسبت به مشاهده قبلی‌اند، نه حرکت امروز.";
-    }
-    return `⏸️ <b>${CLOSED_LABEL_FA}</b>`;
-  }
-  if (market === "forex") {
-    return `⏸️ <b>${CLOSED_LABEL_EN}</b>\n` +
-      "Changes compare the last reference fixing with the previous fixing, not today's movement.";
-  }
-  if (market === "oil") {
-    return `⏸️ <b>${CLOSED_LABEL_EN}</b>\n` +
-      "Changes compare the last daily observation with the previous one, not today's movement.";
-  }
-  return `⏸️ <b>${CLOSED_LABEL_EN}</b>`;
+  const fa = lang === "fa";
+  const label = market === "forex"
+    ? (fa ? "بازار تعطیل است؛ آخرین نرخ مرجع" : "Market closed; latest reference rate")
+    : market === "oil"
+      ? (fa ? "بازار تعطیل است؛ آخرین قیمت روزانه" : "Market closed; latest daily price")
+      : (fa ? CLOSED_LABEL_FA : CLOSED_LABEL_EN);
+  const note = market === "forex"
+    ? (fa
+        ? "تغییرها مربوط به آخرین نرخ مرجع نسبت به نرخ قبلی‌اند، نه حرکت امروز."
+        : "Changes compare the last reference fixing with the previous fixing, not today's movement.")
+    : market === "oil"
+      ? (fa
+          ? "تغییرها مربوط به آخرین مشاهده روزانه نسبت به مشاهده قبلی‌اند، نه حرکت امروز."
+          : "Changes compare the last daily observation with the previous one, not today's movement.")
+      : (fa
+          ? "تغییرها مربوط به آخرین قیمت نسبت به قیمت قبلی‌اند، نه حرکت امروز."
+          : "Changes compare the last price with the previous one, not today's movement.");
+  return `⏸️ <b>${label}</b>\n${note}`;
 }

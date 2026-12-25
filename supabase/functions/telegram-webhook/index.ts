@@ -38,6 +38,7 @@ import {
   parseCustomDonationAmount, parseDonationCallback,
   type DonationConfig, type DonationPaymentSummary,
 } from "../_shared/donations.ts";
+import { isolateLtr, normalizeTelegramMessage } from "../_shared/telegram-text.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -60,6 +61,13 @@ function safeEqual(a: string, b: string): boolean {
 }
 async function tg(method: string, payload: unknown): Promise<any> {
   if (!TELEGRAM_TOKEN) return { ok: false, description: "no token" };
+  if (payload && typeof payload === "object") {
+    const body = payload as Record<string, unknown>;
+    const normalized: Record<string, unknown> = { ...body };
+    if (typeof body.text === "string") normalized.text = normalizeTelegramMessage(body.text);
+    if (typeof body.caption === "string") normalized.caption = normalizeTelegramMessage(body.caption);
+    payload = normalized;
+  }
   const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/${method}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
   });
@@ -407,7 +415,7 @@ async function handleClaim(msg: any, row: any, lang: "fa" | "en", code: string |
     chat_id: chat.id,
     text: t.claimSuccess,
     reply_markup: { inline_keyboard: [[
-      { text: lang === "en" ? "⚙️ Group settings" : "⚙️ تنظیمات گروه", callback_data: "gmib:menu" },
+      { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },
       dashboardButton(lang),
     ]] },
   });
@@ -720,8 +728,8 @@ async function renderPrivateLanguage(
   const fa = prefs.language === "fa";
   const zone = escapeTelegramHtml(timezoneLabel(prefs.timezone, prefs.language));
   const text = fa
-    ? `<b>🌐 زبان و ساعت</b>\n\nزبان: <b>فارسی</b> · ساعت محلی: <b>${zone}</b>`
-    : `<b>🌐 Language & time</b>\n\nLanguage: <b>English</b> · Local time: <b>${zone}</b>`;
+    ? `<b>🌐 زبان و ساعت</b>\n\nزبان: <b>فارسی</b> · منطقهٔ زمانی: <b>${zone}</b>`
+    : `<b>🌐 Language & time</b>\n\nLanguage: <b>English</b> · Time zone: <b>${zone}</b>`;
   await sendPrivateMessage(
     chatId,
     `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${text}`,
@@ -750,8 +758,8 @@ async function claimPrivateDataRequest(
         ? "Market data is temporarily unavailable. Please try again shortly."
         : "داده بازار موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کن.")
     : prefs.language === "en"
-      ? `Too many requests. Please wait about ${Math.max(1, Math.ceil(retrySeconds / 60))} minute(s).`
-      : `درخواست‌ها زیاد شده؛ حدود ${Math.max(1, Math.ceil(retrySeconds / 60))} دقیقه صبر کن.`;
+      ? `Too many requests. Please wait about ${Math.max(1, Math.ceil(retrySeconds / 60))} ${Math.ceil(retrySeconds / 60) <= 1 ? "minute" : "minutes"}.`
+      : `درخواست‌ها زیاد شده؛ حدود ${String(Math.max(1, Math.ceil(retrySeconds / 60))).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])} دقیقه صبر کن.`;
   await sendPrivateMessage(
     chatId,
     text,
@@ -1444,7 +1452,7 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         await renderPrivateMarketChoice(chatId, prefs, "prices", undefined,
           prefs.language === "en"
             ? `I do not support “${command.invalid}” yet. Try BTC, ETH, EUR/USD, gold, or oil.`
-            : `«${command.invalid}» را هنوز پشتیبانی نمی‌کنم. BTC، ETH، EUR/USD، طلا یا نفت را امتحان کن.`);
+            : `برای «${command.invalid}» هنوز قیمت ندارم. ${isolateLtr("BTC")}، ${isolateLtr("ETH")}، ${isolateLtr("EUR/USD")}، طلا یا نفت را امتحان کن.`);
       } else if (command.asset) {
         await renderPrivateData({
           chatId, userId, prefs, view: "price",
@@ -1499,8 +1507,8 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         await savePrivatePreferences(userId, prefs);
         await renderPrivateLanguage(chatId, prefs, undefined,
           prefs.language === "en"
-            ? `Local time set to ${timezoneLabel(command.timezone, "en")}.`
-            : `ساعت محلی روی ${timezoneLabel(command.timezone, "fa")} تنظیم شد.`);
+            ? `Time zone set to ${timezoneLabel(command.timezone, "en")}.`
+            : `منطقهٔ زمانی روی ${timezoneLabel(command.timezone, "fa")} تنظیم شد.`);
       } else {
         await renderPrivateLanguage(chatId, prefs, undefined,
           prefs.language === "en"
@@ -1718,8 +1726,8 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
       await savePrivatePreferences(userId, prefs);
       await renderPrivateLanguage(callbackChat.id, prefs, messageId,
         prefs.language === "en"
-          ? `Local time set to ${timezoneLabel(parsed.timezone, "en")}.`
-          : `ساعت محلی روی ${timezoneLabel(parsed.timezone, "fa")} تنظیم شد.`);
+          ? `Time zone set to ${timezoneLabel(parsed.timezone, "en")}.`
+          : `منطقهٔ زمانی روی ${timezoneLabel(parsed.timezone, "fa")} تنظیم شد.`);
       return true;
   }
 }
@@ -1947,7 +1955,7 @@ async function handleCommand(msg: any): Promise<void> {
       disable_web_page_preview: true,
       reply_markup: { inline_keyboard: [
         [
-          { text: lang === "en" ? "⚙️ Group settings" : "⚙️ تنظیمات گروه", callback_data: "gmib:menu" },
+          { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },
           { text: lang === "en" ? "🧪 Test report" : "🧪 گزارش آزمایشی", callback_data: buildOnboardingCallback("test", row.chat_id) },
         ],
         [dashboardButton(lang)],
@@ -1976,7 +1984,7 @@ async function handleCommand(msg: any): Promise<void> {
         chat_id: chat.id,
         text: t.reportRateLimited,
         reply_markup: { inline_keyboard: [[
-          { text: lang === "en" ? "⚙️ Group settings" : "⚙️ تنظیمات گروه", callback_data: "gmib:menu" },
+          { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },
           dashboardButton(lang),
         ]] },
       });
@@ -1985,7 +1993,7 @@ async function handleCommand(msg: any): Promise<void> {
         chat_id: chat.id,
         text: t.reportFailed,
         reply_markup: { inline_keyboard: [[
-          { text: lang === "en" ? "🧪 Try a test report" : "🧪 تلاش با گزارش آزمایشی", callback_data: buildOnboardingCallback("test", row.chat_id) },
+          { text: lang === "en" ? "🧪 Send a test report" : "🧪 ارسال گزارش آزمایشی", callback_data: buildOnboardingCallback("test", row.chat_id) },
           dashboardButton(lang),
         ]] },
       });
@@ -2340,20 +2348,19 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
         headers: { "Content-Type": "application/json", "x-gmib-internal-secret": INTERNAL_SECRET },
         body: JSON.stringify({ chat_db_id: row.id, manual: true, report_type: enabled[0] }),
       }).catch(() => null);
-      await tg("sendMessage", {
-        chat_id: callbackChat.id,
-        text: response?.status === 429
-          ? (lang === "en" ? "A test report was sent recently. Wait a few minutes." : "به‌تازگی گزارش آزمایشی ارسال شده؛ چند دقیقه صبر کن.")
-          : response?.ok
-            ? (lang === "en" ? "✅ Test report sent." : "✅ گزارش آزمایشی ارسال شد.")
+      // Success needs no extra message: the report itself is the result.
+      if (!response?.ok) {
+        await tg("sendMessage", {
+          chat_id: callbackChat.id,
+          text: response?.status === 429
+            ? (lang === "en" ? "A test report was sent recently. Wait a few minutes." : "به‌تازگی گزارش آزمایشی ارسال شده؛ چند دقیقه صبر کن.")
             : (lang === "en" ? "Test report failed. Try again later." : "ارسال گزارش آزمایشی ناموفق بود؛ بعداً تلاش کن."),
-        ...(!response?.ok ? {
           reply_markup: { inline_keyboard: [[
-            { text: lang === "en" ? "⚙️ Group settings" : "⚙️ تنظیمات گروه", callback_data: "gmib:menu" },
+            { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },
             dashboardButton(lang),
           ]] },
-        } : {}),
-      });
+        });
+      }
       return true;
     } else if (parsed.action === "help") {
       await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیرها می‌توانند تنظیمات را تغییر دهند.");

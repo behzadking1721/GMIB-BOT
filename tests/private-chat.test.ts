@@ -116,8 +116,8 @@ describe("private formatting", () => {
       }],
     });
     expect(text).toContain("<blockquote>");
-    expect(text).toContain("🟢 بیت‌کوین BTC 48,229.00 USD ▲ +2.23%");
-    expect(text).toContain("منبع: CoinGecko · 🟢 زنده");
+    expect(text).toContain("🟢 \u2068بیت‌کوین BTC\u2069 \u206648,229.00 USD ▲ +2.23%\u2069");
+    expect(text).toContain("منبع: \u2066CoinGecko\u2069 · \u2068🟢 زنده\u2069");
     expect(text).toContain("Data provided by CoinGecko");
     expect(text).toContain("#کریپتو #اخبار_بازار #GMIB");
     expect(text).not.toContain("RSS");
@@ -149,10 +149,10 @@ describe("private formatting", () => {
       ],
     });
     expect(text).toContain("<blockquote expandable>");
-    expect(text).toContain('<a href="https://example.com/a">ForexLive</a>');
-    expect(text).toContain('<a href="https://example.com/b">Investing.com Forex</a>');
+    expect(text).toContain('<a href="https://example.com/a">\u2066ForexLive\u2069</a>');
+    expect(text).toContain('<a href="https://example.com/b">\u2066Investing.com Forex\u2069</a>');
     expect(text).not.toContain("RSS");
-    expect(text).toContain("\n\n2.");
+    expect(text).toContain("\n\n\u200f2.");
     expect(displayPrivateSourceName("Example - Atom Feed")).toBe("Example");
   });
 
@@ -176,8 +176,8 @@ describe("private formatting", () => {
     });
     expect(text).toContain("تقویم اقتصادی رسمی");
     expect(text).toContain("تصمیم نرخ بهره FOMC");
-    expect(text).toContain("قبلی 3.50%–3.75%");
-    expect(text).toContain(">Federal Reserve</a>");
+    expect(text).toContain("قبلی \u20663.50%–3.75%\u2069");
+    expect(text).toContain(">\u2066Federal Reserve\u2069</a>");
     expect(text).toContain("بدون پیش‌بینی اجماع بازار");
     expect(text).not.toContain("پیش‌بینی 3");
   });

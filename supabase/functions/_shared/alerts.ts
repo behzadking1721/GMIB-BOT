@@ -1,3 +1,8 @@
+import {
+  buildShareSupportButtons, isolateAuto, isolateLtr,
+  normalizeTelegramMessage,
+} from "./telegram-text.ts";
+
 // Pure breaking-news / calendar / sharp-move alert logic (slice 6).
 // No network, Deno, Supabase, or Telegram dependencies: worker-tick owns IO,
 // this module owns eligibility, relevance, anti-spam decisions, and format.
@@ -378,10 +383,10 @@ function safeHref(url: string | undefined): string | null {
   } catch { return null; }
 }
 function sourceLine(lang: AlertLang, name: string | undefined, url: string | undefined, timeText: string): string {
-  const label = escapeAlertHtml(displayAlertSource(name, url));
+  const label = isolateLtr(escapeAlertHtml(displayAlertSource(name, url)));
   const href = safeHref(url);
   const linked = href ? `<a href="${escapeAlertHtml(href)}">${label}</a>` : label;
-  return `${lang === "fa" ? "منبع" : "Source"}: ${linked}${timeText ? ` · ${escapeAlertHtml(timeText)}` : ""}`;
+  return `${lang === "fa" ? "منبع" : "Source"}: ${linked}${timeText ? ` · ${isolateAuto(escapeAlertHtml(timeText))}` : ""}`;
 }
 export type AlertHashtagKind = "breaking" | "calendar" | "sharp";
 
@@ -432,18 +437,28 @@ export function buildAlertButtons(args: {
   sourceUrl?: string | null;
   privateUrl?: string | null;
   relatedNewsUrl?: string | null;
+  chatType?: string;
+  botUsername?: string | null;
+  supportAvailable?: boolean;
 }): AlertButton[][] {
+  // Channels are ordinary-facing: no feature/action buttons, only share
+  // and voluntary support in private chat.
+  if (args.chatType === "channel") {
+    return buildShareSupportButtons({
+      lang: args.lang,
+      botUsername: args.botUsername,
+      supportAvailable: args.supportAvailable,
+    });
+  }
   const fa = args.lang === "fa";
-  const sourceUrl = safeAlertUrl(args.sourceUrl);
   const privateUrl = safeAlertUrl(args.privateUrl);
   const relatedNewsUrl = safeAlertUrl(args.relatedNewsUrl);
   const row: AlertButton[] = [];
+  // No source button in any chat: the source name in the message is the link.
   if (args.kind === "breaking") {
-    if (sourceUrl) row.push({ text: fa ? "🔎 منبع خبر" : "🔎 News source", url: sourceUrl });
     if (privateUrl) row.push({ text: fa ? "🤖 چرا مهم است؟" : "🤖 Why it matters", url: privateUrl });
   } else if (args.kind === "calendar") {
     if (privateUrl) row.push({ text: fa ? "🗓 تقویم کامل" : "🗓 Full calendar", url: privateUrl });
-    if (sourceUrl) row.push({ text: fa ? "🔎 منبع رسمی" : "🔎 Official source", url: sourceUrl });
   } else {
     if (privateUrl) row.push({ text: fa ? "💹 قیمت فعلی" : "💹 Current price", url: privateUrl });
     if (relatedNewsUrl) row.push({ text: fa ? "📰 خبر مرتبط" : "📰 Related headlines", url: relatedNewsUrl });
@@ -468,14 +483,14 @@ export function formatBreakingAlert(args: {
     "",
     sourceLine(args.lang, args.sourceName, args.url, args.timeText),
   ].join("\n");
-  return [
+  return normalizeTelegramMessage([
     `${square} ${args.critical ? "🔴" : "🟠"} <b>${fa ? "خبر فوری مهم" : "Important breaking news"}</b>`,
     "",
     `<blockquote>${body}</blockquote>`,
     "",
-    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش" : "Information only, not financial advice"}`,
+    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش" : "Information only, not buy/sell advice"}`,
     alertHashtags(args.market, args.lang, "breaking"),
-  ].join("\n");
+  ].join("\n"), args.lang);
 }
 
 export function formatCalendarAlert(args: {
@@ -489,21 +504,21 @@ export function formatCalendarAlert(args: {
   const market = args.market ?? "forex";
   const square = MARKET_SQUARE[market] ?? "🟦";
   const heading = args.kind === "result"
-    ? (fa ? "نتیجه رویداد اقتصادی" : "Economic release result")
+    ? (fa ? "نتیجه رویداد اقتصادی" : "Economic data release")
     : args.kind === "warning15"
       ? (fa ? "هشدار ۱۵ دقیقه‌ای رویداد بسیار مهم" : "15-minute warning: very important event")
       : (fa ? "هشدار ۳۰ دقیقه‌ای رویداد اقتصادی" : "30-minute economic event warning");
   const title = fa && args.titleFa ? args.titleFa : args.title;
   const rows: string[] = [
-    `${escapeAlertHtml(title)} · ${escapeAlertHtml(args.currency)}`,
+    `${isolateAuto(escapeAlertHtml(title))} · ${isolateLtr(escapeAlertHtml(args.currency))}`,
     "",
-    `${fa ? "زمان انتشار" : "Release time"}: ${escapeAlertHtml(args.timeText)}`,
-    ...(args.impact ? [`${fa ? "اثر مورد انتظار GMIB" : "GMIB expected impact"}: ${escapeAlertHtml(args.impact)}`] : []),
+    `${fa ? "زمان انتشار" : "Release time"}: ${isolateAuto(escapeAlertHtml(args.timeText))}`,
+    ...(args.impact ? [`${fa ? "اثر مورد انتظار" : "Expected impact"}: ${isolateAuto(escapeAlertHtml(args.impact))}`] : []),
   ];
   if (args.kind === "result") {
-    if (args.actual) rows.push(`${fa ? "عدد واقعی" : "Actual"}: <b>${escapeAlertHtml(args.actual)}</b>`);
-    if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
-    if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${escapeAlertHtml(args.previous)}`);
+    if (args.actual) rows.push(`${fa ? "عدد واقعی" : "Actual"}: <b>${isolateLtr(escapeAlertHtml(args.actual))}</b>`);
+    if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${isolateLtr(escapeAlertHtml(args.forecast))}`);
+    if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${isolateLtr(escapeAlertHtml(args.previous))}`);
     if (args.official) rows.push(fa ? "منبع رسمی · بدون اجماع بازار" : "Official source · no consensus forecast");
     if (args.actual && args.forecast && !args.official) {
       rows.push("", fa
@@ -511,8 +526,8 @@ export function formatCalendarAlert(args: {
         : "Compare actual with forecast above; market impact depends on the full release.");
     }
   } else {
-    if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${escapeAlertHtml(args.forecast)}`);
-    if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${escapeAlertHtml(args.previous)}`);
+    if (!args.official && args.forecast) rows.push(`${fa ? "پیش‌بینی" : "Forecast"}: ${isolateLtr(escapeAlertHtml(args.forecast))}`);
+    if (args.previous) rows.push(`${fa ? "قبلی" : "Previous"}: ${isolateLtr(escapeAlertHtml(args.previous))}`);
     if (args.official) rows.push(fa ? "منبع رسمی · بدون اجماع بازار" : "Official source · no consensus forecast");
     if (args.resultNote) rows.push(escapeAlertHtml(args.resultNote));
     rows.push("", fa
@@ -521,14 +536,14 @@ export function formatCalendarAlert(args: {
   }
   rows.push("", sourceLine(args.lang, args.sourceName, args.url, ""));
   const headingIcon = args.kind === "result" ? "🟢" : args.kind === "warning15" ? "🔴" : "🟠";
-  return [
+  return normalizeTelegramMessage([
     `${square} ${headingIcon} <b>${heading}</b>`,
     "",
     `<blockquote>${rows.join("\n")}</blockquote>`,
     "",
     `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"}`,
     alertHashtags(market, args.lang, "calendar"),
-  ].join("\n");
+  ].join("\n"), args.lang);
 }
 
 export function formatSharpMoveAlert(args: {
@@ -549,19 +564,19 @@ export function formatSharpMoveAlert(args: {
     minimumFractionDigits: 2, maximumFractionDigits: 2,
   }).format(n);
   const body = [
-    `${up ? "🟢 ▲" : "🔴 ▼"} ${escapeAlertHtml(meta[args.lang])} · ${up ? "+" : ""}${move.changePct.toFixed(2)}% ${fa ? "در حدود یک ساعت" : "in about one hour"}`,
+    `${up ? "🟢 ▲" : "🔴 ▼"} ${isolateAuto(escapeAlertHtml(meta[args.lang]))} · ${isolateLtr(`${up ? "+" : ""}${move.changePct.toFixed(2)}%`)} ${fa ? "در حدود یک ساعت" : "in about one hour"}`,
     "",
-    `${fa ? "قیمت فعلی" : "Current"}: ${fmt(move.current.price)} USD · ${escapeAlertHtml(args.timeText)}`,
-    `${fa ? "قیمت حدود یک ساعت قبل" : "About one hour ago"}: ${fmt(move.baseline.price)} USD · ${escapeAlertHtml(args.baselineTimeText)}`,
+    `${fa ? "قیمت فعلی" : "Current"}: ${isolateLtr(`${fmt(move.current.price)} USD`)} · ${isolateAuto(escapeAlertHtml(args.timeText))}`,
+    `${fa ? "قیمت حدود یک ساعت قبل" : "About one hour ago"}: ${isolateLtr(`${fmt(move.baseline.price)} USD`)} · ${isolateAuto(escapeAlertHtml(args.baselineTimeText))}`,
     "",
     sourceLine(args.lang, move.current.source, move.current.sourceUrl, ""),
   ].join("\n");
-  return [
+  return normalizeTelegramMessage([
     `${square} ${move.critical ? "🔴" : "🟠"} <b>${fa ? "حرکت شدید بازار" : "Sharp market move"}</b>`,
     "",
     `<blockquote>${body}</blockquote>`,
     "",
-    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش" : "Information only, not financial advice"}`,
+    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش" : "Information only, not buy/sell advice"}`,
     alertHashtags(meta.market, args.lang, "sharp"),
-  ].join("\n");
+  ].join("\n"), args.lang);
 }
