@@ -89,7 +89,7 @@ function formatNextRun(chat: Chat, schedule: Schedule | undefined): string | nul
   const next = nextRunUtc(new Date(), schedule.time_of_day, chat.timezone || "Asia/Tehran");
   if (!next) return null;
   try {
-    return new Intl.DateTimeFormat(chat.language === "en" ? "en-GB" : "fa-IR", {
+    return new Intl.DateTimeFormat("fa-IR", {
       timeZone: chat.timezone || "Asia/Tehran",
       weekday: "short", day: "numeric", month: "short",
       hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -109,6 +109,7 @@ export default function ChatsPage() {
   const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
   const [calendarStatus, setCalendarStatus] = useState<CalendarStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [timezoneDrafts, setTimezoneDrafts] = useState<Record<string, string>>({});
   const [timeDrafts, setTimeDrafts] = useState<Record<string, string>>({});
@@ -138,12 +139,12 @@ export default function ChatsPage() {
         : await supabase.rpc("create_chat_claim_code");
       if (error) throw new Error(error.message);
       const row = Array.isArray(data) ? data[0] : data;
-      if (!row?.code || !row?.expires_at) throw new Error("The server did not return a claim code.");
+      if (!row?.code || !row?.expires_at) throw new Error("سرور کد اتصال برنگرداند.");
       setClaimCode({ code: String(row.code), expiresAt: String(row.expires_at), purpose });
       setNowMs(Date.now());
     } catch (error) {
       setClaimCode(null);
-      setClaimError(error instanceof Error ? error.message : "Could not generate a claim code.");
+      setClaimError(error instanceof Error ? error.message : "ساخت کد اتصال انجام نشد.");
     } finally {
       setGeneratingClaim(false);
     }
@@ -157,9 +158,9 @@ export default function ChatsPage() {
           ? `/claimchannel ${claimCode.code} @yourchannel`
           : `/claim ${claimCode.code}`,
       );
-      toast({ title: "Claim command copied" });
+      toast({ title: "دستور اتصال کپی شد" });
     } catch {
-      toast({ title: "Copy failed", description: "Copy the code manually.", variant: "destructive" });
+      toast({ title: "کپی انجام نشد", description: "کد را دستی کپی کنید.", variant: "destructive" });
     }
   };
 
@@ -170,6 +171,7 @@ export default function ChatsPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     const [chatResult, scheduleResult, selectionResult, sourceResult, deliveryResult, calendarResult] = await Promise.all([
       supabase.from("chats").select("*").order("created_at", { ascending: false }),
       supabase.from("schedules").select("*").order("report_type"),
@@ -184,7 +186,7 @@ export default function ChatsPage() {
     ]);
     const firstError = chatResult.error ?? scheduleResult.error ?? selectionResult.error ?? sourceResult.error;
     if (firstError) {
-      toast({ title: "Could not load chat settings", description: firstError.message, variant: "destructive" });
+      setLoadError(firstError.message);
     }
     setChats((chatResult.data as Chat[]) ?? []);
     setSchedules((scheduleResult.data as Schedule[]) ?? []);
@@ -214,8 +216,8 @@ export default function ChatsPage() {
       toast({ title: successTitle });
     } catch (error) {
       toast({
-        title: "Save failed",
-        description: error instanceof Error ? error.message : "Unknown settings error",
+        title: "ذخیره انجام نشد",
+        description: error instanceof Error ? error.message : "خطای نامشخص در تنظیمات",
         variant: "destructive",
       });
       await load();
@@ -224,7 +226,7 @@ export default function ChatsPage() {
     }
   };
 
-  const updateChat = (chat: Chat, patch: Partial<Chat>, title = "Chat settings saved") =>
+  const updateChat = (chat: Chat, patch: Partial<Chat>, title = "تنظیمات ذخیره شد") =>
     runSave(`chat:${chat.id}`, async () => {
       const { error } = await supabase.from("chats").update(patch).eq("id", chat.id);
       if (error) throw new Error(error.message);
@@ -233,7 +235,7 @@ export default function ChatsPage() {
   const alertSetting = (chat: Chat, key: string, fallback: unknown) =>
     chat.alert_settings && key in chat.alert_settings ? chat.alert_settings[key] : fallback;
   const updateAlertSettings = (chat: Chat, patch: Record<string, unknown>) =>
-    updateChat(chat, { alert_settings: { ...(chat.alert_settings ?? {}), ...patch } }, "Alert settings saved");
+    updateChat(chat, { alert_settings: { ...(chat.alert_settings ?? {}), ...patch } }, "تنظیمات هشدار ذخیره شد");
 
   const saveSchedule = (
     chat: Chat,
@@ -243,7 +245,7 @@ export default function ChatsPage() {
     scheduleId?: string,
   ) =>
     runSave(`schedule:${chat.id}:${market}`, async () => {
-      if (!isValidTimeOfDay(timeOfDay)) throw new Error("Time must be HH:MM (24-hour).");
+      if (!isValidTimeOfDay(timeOfDay)) throw new Error("ساعت باید به شکل ۲۴ساعته باشد؛ مثل ۰۸:۰۰.");
       // Enabling a schedule also enables its market, so the two switches
       // can never contradict each other.
       if (enabled && !normalizeEnabledMarkets(chat.enabled_markets).includes(market)) {
@@ -281,7 +283,7 @@ export default function ChatsPage() {
         });
         if (error) throw new Error(error.message);
       }
-    }, enabled ? "Daily reports scheduled" : "Schedule saved");
+    }, enabled ? "گزارش روزانه فعال شد" : "زمان‌بندی ذخیره شد");
 
   const confirmOnboarding = (chat: Chat) =>
     runSave(`onboarding:${chat.id}`, async () => {
@@ -292,7 +294,7 @@ export default function ChatsPage() {
       const choices = inferred.length
         ? inferred
         : inferOnboardingChoices(chat.title).choices;
-      if (!choices.length) throw new Error("Choose a market in Telegram or below first.");
+      if (!choices.length) throw new Error("اول یک بازار را در تلگرام یا همین صفحه انتخاب کنید.");
       const settings = settingsFromChoices(choices);
       const preserved = normalizeEnabledMarkets(chat.enabled_markets).filter(
         (market) => !["crypto", "forex", "commodities"].includes(market),
@@ -312,7 +314,7 @@ export default function ChatsPage() {
         { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: false },
       );
       if (scheduleError) throw new Error(scheduleError.message);
-    }, "Onboarding confirmed — reports at 08:00 and 20:00");
+    }, "بازارها تأیید شدند؛ گزارش ساعت ۰۸:۰۰ و ۲۰:۰۰");
 
   const disableOnboarding = (chat: Chat) =>
     runSave(`onboarding:${chat.id}`, async () => {
@@ -324,7 +326,7 @@ export default function ChatsPage() {
       const { error: scheduleError } = await supabase.from("schedules")
         .update({ enabled: false, next_run_at: null }).eq("chat_id", chat.id);
       if (scheduleError) throw new Error(scheduleError.message);
-    }, "Reports turned off for this chat");
+    }, "گزارش‌های این چت خاموش شد");
 
   const toggleMarket = (chat: Chat, market: Market) => {
     const current = normalizeEnabledMarkets(chat.enabled_markets);
@@ -347,15 +349,15 @@ export default function ChatsPage() {
           .eq("chat_id", chat.id).eq("report_type", market);
         if (scheduleError) throw new Error(scheduleError.message);
       }
-    }, turningOff ? "Market and its schedule disabled" : "Market enabled");
+    }, turningOff ? "بازار و زمان‌بندی آن خاموش شد" : "بازار فعال شد");
   };
 
   const saveTimezone = (chat: Chat) => {
     const value = (timezoneDrafts[chat.id] ?? chat.timezone).trim();
     if (!isValidTimeZone(value)) {
       toast({
-        title: "Invalid timezone",
-        description: "Pick an IANA timezone such as Asia/Tehran or Europe/London.",
+        title: "منطقه زمانی معتبر نیست",
+        description: "یک منطقه زمانی معتبر مثل Asia/Tehran انتخاب کنید.",
         variant: "destructive",
       });
       return;
@@ -370,14 +372,14 @@ export default function ChatsPage() {
           .update({ next_run_at: next?.toISOString() ?? null }).eq("id", schedule.id);
       }
       setTimezoneDrafts((drafts) => ({ ...drafts, [chat.id]: value }));
-    }, "Timezone saved");
+    }, "منطقه زمانی ذخیره شد");
   };
 
   const resetSources = (chat: Chat) =>
     runSave(`sources:${chat.id}`, async () => {
       const { error } = await supabase.from("chat_sources").delete().eq("chat_id", chat.id);
       if (error) throw new Error(error.message);
-    }, "Sources reset to GMIB defaults");
+    }, "منابع به پیش‌فرض GMIB برگشت");
 
   const sendTestReport = async (chat: Chat, market: Market) => {
     if (isReadOnlyPreview || sendingChatId) return;
@@ -385,7 +387,7 @@ export default function ChatsPage() {
     try {
       if (isDemoMode) {
         const generatedAt = new Date().toISOString();
-        const preview = `Sample ${market} report preview for ${chat.title}. This was not sent to Telegram.`;
+        const preview = `پیش‌نمایش نمونه گزارش ${MARKET_LABELS[market].fa} برای ${chat.title}. چیزی به تلگرام ارسال نشد.`;
         const reportResult = await supabase.from("reports").insert({
           chat_id: chat.id,
           report_type: market,
@@ -397,10 +399,10 @@ export default function ChatsPage() {
         });
         if (reportResult.error) throw new Error(reportResult.error.message);
         setPreviewResult({ chatId: chat.id, title: chat.title, generatedAt, text: preview });
-        toast({ title: "Report preview created", description: "Saved only in this browser. Nothing was sent to Telegram." });
+        toast({ title: "پیش‌نمایش گزارش ساخته شد", description: "فقط در همین مرورگر ذخیره شد و چیزی به تلگرام ارسال نشد." });
         return;
       }
-      if (!session?.access_token) throw new Error("Sign in again to send a test report.");
+      if (!session?.access_token) throw new Error("برای ارسال گزارش آزمایشی دوباره وارد شوید.");
       const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/worker-tick`, {
         method: "POST",
         headers: {
@@ -412,16 +414,16 @@ export default function ChatsPage() {
       const payload = await response.json().catch(() => ({}));
       if (response.status === 429) {
         const minutes = Math.max(1, Math.ceil((payload.retry_after_seconds ?? 300) / 60));
-        throw new Error(`Rate limited: wait about ${minutes} minute(s) before another test report to this chat.`);
+        throw new Error(`محدودیت ارسال فعال است؛ حدود ${minutes.toLocaleString("fa-IR")} دقیقه دیگر دوباره تلاش کنید.`);
       }
       if (!response.ok || payload.sent !== 1) {
-        throw new Error(payload.message ?? payload.errors?.join(" | ") ?? `Test report failed (${response.status}).`);
+        throw new Error(payload.message ?? payload.errors?.join(" | ") ?? `ارسال گزارش آزمایشی انجام نشد (${response.status}).`);
       }
-      toast({ title: "Test report sent", description: `${MARKET_LABELS[market].en} report delivered to ${chat.title}.` });
+      toast({ title: "گزارش آزمایشی ارسال شد", description: `گزارش ${MARKET_LABELS[market].fa} به ${chat.title} رسید.` });
     } catch (error) {
       toast({
-        title: "Test report failed",
-        description: error instanceof Error ? error.message : "Unknown test report error",
+        title: "ارسال گزارش آزمایشی انجام نشد",
+        description: error instanceof Error ? error.message : "خطای نامشخص در ارسال گزارش",
         variant: "destructive",
       });
     } finally {
@@ -434,97 +436,99 @@ export default function ChatsPage() {
     const chatSelections = selections.filter((s) => s.chat_id === chat.id);
     if (chatSelections.length === 0) {
       const defaults = sources.filter((s) => s.owner_id === null && s.active && s.kind === "rss").length;
-      return { explicit: false, text: `Default GMIB sources (${defaults} active)` };
+      return { explicit: false, text: `منابع پیش‌فرض GMIB (${defaults.toLocaleString("fa-IR")} منبع فعال)` };
     }
     const enabledIds = new Set(chatSelections.filter((s) => s.enabled).map((s) => s.source_id));
     const activeSelected = sources.filter((s) => enabledIds.has(s.id) && s.active && s.kind === "rss");
     const names = activeSelected.slice(0, 3).map((s) => s.name).join(", ");
     return {
       explicit: true,
-      text: `Explicit selection: ${activeSelected.length} active source(s)${names ? ` — ${names}${activeSelected.length > 3 ? ", …" : ""}` : ""}`,
+      text: `انتخاب دستی: ${activeSelected.length.toLocaleString("fa-IR")} منبع فعال${names ? ` — ${names}${activeSelected.length > 3 ? "، …" : ""}` : ""}`,
     };
   };
 
   const disabled = isReadOnlyPreview || busyKey !== null;
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold mb-1">Groups & Channels</h1>
-      <p className="text-sm text-purple-400 mb-6">
-        Each connected chat has fully independent settings. A daily report is sent only when the
-        chat is active and both its market and schedule are enabled. Times use the chat timezone.
-        Group admins see only their own chats.
-      </p>
+    <div dir="rtl" lang="fa">
+      <h1 className="mb-1 text-2xl font-bold">گروه‌ها و کانال‌ها <span className="text-base font-medium text-purple-400" dir="ltr">Groups</span></h1>
+      <p className="mb-6 text-sm leading-7 text-purple-300">تنظیمات هر گروه یا کانال جدا است. گزارش روزانه فقط وقتی ارسال می‌شود که چت فعال و بازار و زمان‌بندی آن روشن باشند. ساعت‌ها بر اساس منطقه زمانی همان چت‌اند و هر مدیر فقط چت‌های خودش را می‌بیند.</p>
 
       <Card className="bg-[#1a1033] border-purple-900/50 mb-4">
         <CardHeader className="pb-2">
           <CardTitle className="text-base flex items-center gap-2">
-            <Link2 className="w-4 h-4" /> Connect a Telegram group or channel
+            <Link2 className="h-4 w-4" aria-hidden="true" /> وصل کردن گروه یا کانال تلگرام
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-sm text-purple-300">
-            Groups: add GMIB, generate a group code, and send it in the group as an admin.
-            Channels: add GMIB as a channel admin, generate a channel code, then send the
-            private command to the bot — nothing is posted in the channel. Codes work once
-            and expire after 15 minutes.
-          </p>
+          <p className="text-sm leading-7 text-purple-300">برای گروه: GMIB را اضافه و مدیر کنید، کد گروه بسازید و همان کد را به‌عنوان مدیر داخل گروه بفرستید. برای کانال: GMIB را مدیر کانال کنید، کد کانال بسازید و دستور را خصوصی برای ربات بفرستید؛ داخل کانال چیزی پست نمی‌شود. هر کد یک‌بارمصرف است و ۱۵ دقیقه اعتبار دارد.</p>
           {isReadOnlyPreview && (
-            <p className="text-sm text-amber-300">Claim codes are disabled in the read-only preview.</p>
+            <p className="text-sm text-amber-300">کد اتصال در پیش‌نمایش فقط‌خواندنی غیرفعال است.</p>
           )}
           {isDemoMode && (
-            <p className="text-sm text-amber-300">Claim codes are disabled in the isolated demo mode.</p>
+            <p className="text-sm text-amber-300">کد اتصال در فضای نمایشی غیرفعال است.</p>
           )}
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
               onClick={() => generateClaimCode("group")}
               disabled={isReadOnlyPreview || isDemoMode || generatingClaim}
-              className="bg-[#14264a] hover:bg-[#1b3260] text-amber-100 border border-amber-400/40"
+              className="min-h-11 bg-[#14264a] hover:bg-[#1b3260] text-amber-100 border border-amber-400/40"
             >
-              {generatingClaim ? "Generating..." : "Generate group code"}
+              {generatingClaim ? "در حال ساخت…" : "ساخت کد گروه"}
             </Button>
             <Button
               size="sm"
               variant="outline"
               onClick={() => generateClaimCode("channel")}
               disabled={isReadOnlyPreview || isDemoMode || generatingClaim}
-              className="border-amber-400/50 text-amber-100"
+              className="min-h-11 border-amber-400/50 text-amber-100"
             >
-              Generate channel code
+              ساخت کد کانال
             </Button>
           </div>
           {claimError && <p role="alert" className="text-sm text-red-300">{claimError}</p>}
           {claimCode && (
             <div className="rounded-md border border-purple-800 bg-[#120b24] p-4 space-y-2">
               <div className="flex flex-wrap items-center gap-3">
-                <code className="text-xl font-bold tracking-widest text-purple-100">
+                <code dir="ltr" className="break-all text-left text-lg font-bold tracking-wide text-purple-100 sm:text-xl">
                   {claimCode.purpose === "channel"
                     ? `/claimchannel ${claimCode.code} @yourchannel`
                     : `/claim ${claimCode.code}`}
                 </code>
                 <Button size="sm" variant="outline" onClick={copyClaimCommand} disabled={claimExpired}
-                  className="border-purple-700 text-purple-200">
-                  <Copy className="w-4 h-4 mr-2" /> Copy
+                  className="min-h-11 border-purple-700 text-purple-200">
+                  <Copy className="ms-2 h-4 w-4" aria-hidden="true" /> کپی دستور
                 </Button>
               </div>
               <p className="text-sm text-purple-300">
                 {claimExpired
-                  ? "This code has expired. Generate a new one."
+                  ? "این کد منقضی شده است؛ یک کد تازه بسازید."
                   : claimCode.purpose === "channel"
-                    ? `Send this privately to the GMIB bot within ${Math.floor(claimSecondsLeft / 60)}:${String(claimSecondsLeft % 60).padStart(2, "0")}, replacing @yourchannel. Only a creator/admin of that exact channel can use it.`
-                    : `Send this in your Telegram group within ${Math.floor(claimSecondsLeft / 60)}:${String(claimSecondsLeft % 60).padStart(2, "0")} (expires ${new Date(claimCode.expiresAt).toLocaleTimeString()}). Only a group admin can use it.`}
+                    ? `این دستور را تا ${Math.floor(claimSecondsLeft / 60).toLocaleString("fa-IR")}:${String(claimSecondsLeft % 60).padStart(2, "0")} خصوصی برای ربات GMIB بفرستید و @yourchannel را با یوزرنیم کانال عوض کنید. فقط سازنده یا مدیر همان کانال می‌تواند از آن استفاده کند.`
+                    : `این دستور را تا ${Math.floor(claimSecondsLeft / 60).toLocaleString("fa-IR")}:${String(claimSecondsLeft % 60).padStart(2, "0")} داخل گروه تلگرام بفرستید. فقط مدیر گروه می‌تواند از آن استفاده کند.`}
               </p>
             </div>
           )}
         </CardContent>
       </Card>
 
-      {loading && <p className="text-purple-400 text-sm">Loading...</p>}
-      {!loading && chats.length === 0 && (
+      {loading && <p role="status" className="text-sm text-purple-300">در حال بارگذاری گروه‌ها و کانال‌ها…</p>}
+      {!loading && loadError && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-100">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>گروه‌ها و کانال‌ها بارگذاری نشدند.</span>
+            <Button size="sm" variant="outline" className="min-h-11 border-red-400/50 text-red-100" onClick={() => void load()}>
+              تلاش دوباره
+            </Button>
+          </div>
+          <p className="mt-2 break-words text-xs text-red-300" dir="ltr">{loadError}</p>
+        </div>
+      )}
+      {!loading && !loadError && chats.length === 0 && (
         <Card className="bg-[#1a1033] border-purple-900/50">
           <CardContent className="py-8 text-center text-purple-300">
-            No chats connected to your account yet. Add the bot to a Telegram group or channel and connect it with a claim code above.
+            هنوز گروه یا کانالی به حساب شما وصل نشده است. GMIB را به گروه یا کانال اضافه کنید و با کد اتصال بالا وصلش کنید.
           </CardContent>
         </Card>
       )}
@@ -543,15 +547,15 @@ export default function ChatsPage() {
           return (
             <Card key={chat.id} className="bg-[#1a1033] border-purple-900/50">
               <CardHeader className="pb-2">
-                <CardTitle className="flex items-center justify-between text-base">
-                  <span>{chat.title}</span>
+                <CardTitle className="flex flex-wrap items-start justify-between gap-3 text-base">
+                  <span dir="auto" className="min-w-0 break-words">{chat.title}</span>
                   <span className="flex items-center gap-2 text-xs font-normal text-purple-400">
                     <Badge className={chat.is_active
                       ? "border border-emerald-600/40 bg-emerald-500/20 text-emerald-300"
                       : "border border-red-600/40 bg-red-500/20 text-red-300"}>
-                      {chat.is_active ? "Active" : "Inactive"}
+                      {chat.is_active ? "فعال" : "خاموش"}
                     </Badge>
-                    {chat.type} · {chat.chat_id}
+                    {chat.type === "channel" ? "کانال" : chat.type === "private" ? "چت خصوصی" : "گروه"} · <span dir="ltr">{chat.chat_id}</span>
                   </span>
                 </CardTitle>
               </CardHeader>
@@ -560,48 +564,48 @@ export default function ChatsPage() {
                   <div className="rounded-md border border-amber-400/40 bg-[#14264a] p-3 space-y-2">
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                       <Badge className="border border-amber-400/50 bg-amber-400/10 text-amber-200">
-                        Onboarding: {chat.onboarding_status}
+                        راه‌اندازی: {chat.onboarding_status === "completed" ? "کامل شده" : chat.onboarding_status === "disabled" ? "خاموش" : "در انتظار تأیید"}
                       </Badge>
                       <span className="text-purple-200">
                         {choicesFromChat(chat.enabled_markets, chat.asset_preferences)
-                          .map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice].en}`)
-                          .join(", ") || "No priority market selected yet"}
+                          .map((choice) => `${ONBOARDING_CHOICE_LABELS[choice].square} ${ONBOARDING_CHOICE_LABELS[choice].fa}`)
+                          .join(", ") || "هنوز بازار اصلی انتخاب نشده است"}
                       </span>
                     </div>
                     {(chat.inferred_choices?.length ?? 0) > 0 && (
                       <p className="text-xs text-purple-300">
-                        Suggested from the title: {chat.inferred_choices!
+                        پیشنهاد بر اساس نام چت: {chat.inferred_choices!
                           .filter((choice): choice is OnboardingChoice =>
                             ["crypto", "forex", "gold", "oil"].includes(choice))
-                          .map((choice) => ONBOARDING_CHOICE_LABELS[choice].en)
+                          .map((choice) => ONBOARDING_CHOICE_LABELS[choice].fa)
                           .join(", ")}
                       </p>
                     )}
                     {chat.type === "channel" && (
                       <p className="text-xs text-purple-300">
-                        Channel setup happens privately with the bot or here; GMIB does not post setup messages in the channel.
+                        راه‌اندازی کانال خصوصی با ربات یا همین‌جا انجام می‌شود؛ GMIB پیام راه‌اندازی داخل کانال پست نمی‌کند.
                       </p>
                     )}
                     {["pending", "inferred"].includes(chat.onboarding_status) && (
                       <div className="flex flex-wrap gap-2">
                         <Button size="sm" disabled={disabled} onClick={() => confirmOnboarding(chat)}
                           className="bg-amber-400 text-[#14264a] hover:bg-amber-300">
-                          Confirm markets · 08:00 & 20:00
+                          تأیید بازارها · ساعت ۰۸:۰۰ و ۲۰:۰۰
                         </Button>
                         <Button size="sm" variant="outline" disabled={disabled}
                           onClick={() => disableOnboarding(chat)}
                           className="border-purple-700 text-purple-200">
-                          Keep reports off
+                          گزارش‌ها خاموش بماند
                         </Button>
                       </div>
                     )}
                   </div>
                 )}
-                <div className="flex flex-wrap items-end gap-6">
+                <div className="grid gap-4 sm:grid-cols-2 xl:flex xl:flex-wrap xl:items-end xl:gap-6">
                   <div>
-                    <div className="text-xs text-purple-400 mb-1">Report language</div>
+                    <div className="text-xs text-purple-400 mb-1">زبان گزارش</div>
                     <Select value={chat.language} onValueChange={(v) => updateChat(chat, { language: v })} disabled={disabled}>
-                      <SelectTrigger className="w-32 bg-[#241546] border-purple-800"><SelectValue /></SelectTrigger>
+                      <SelectTrigger aria-label="زبان گزارش" className="min-h-11 w-full bg-[#241546] border-purple-800 sm:w-40"><SelectValue /></SelectTrigger>
                       <SelectContent className="bg-[#241546] border-purple-800">
                         <SelectItem value="fa">فارسی</SelectItem>
                         <SelectItem value="en">English</SelectItem>
@@ -609,7 +613,7 @@ export default function ChatsPage() {
                     </Select>
                   </div>
                   <div>
-                    <div className="text-xs text-purple-400 mb-1">Timezone (IANA)</div>
+                    <div className="text-xs text-purple-400 mb-1">منطقه زمانی</div>
                     <div className="flex gap-2">
                       <Input
                         list="gmib-timezones"
@@ -617,32 +621,31 @@ export default function ChatsPage() {
                         disabled={disabled}
                         onChange={(e) => setTimezoneDrafts((d) => ({ ...d, [chat.id]: e.target.value }))}
                         onKeyDown={(e) => { if (e.key === "Enter") saveTimezone(chat); }}
-                        className="w-52 bg-[#241546] border-purple-800"
+                        aria-label="منطقه زمانی" dir="ltr" className="min-h-11 min-w-0 flex-1 bg-[#241546] border-purple-800 text-left sm:w-52 sm:flex-none"
                         placeholder="Asia/Tehran"
                       />
                       <Button size="sm" variant="outline" className="border-purple-700 text-purple-200"
                         disabled={disabled || (timezoneDrafts[chat.id] ?? chat.timezone) === chat.timezone}
                         onClick={() => saveTimezone(chat)}>
-                        Save
+                        ذخیره
                       </Button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 pb-2">
-                    <Switch checked={chat.breaking_news_enabled} disabled={disabled}
+                  <div className="flex min-h-11 items-center gap-2">
+                    <Switch aria-label="خبر فوری" checked={chat.breaking_news_enabled} disabled={disabled}
                       onCheckedChange={(v) => updateChat(chat, { breaking_news_enabled: v })} />
-                    <span className="text-sm">Breaking news</span>
+                    <span className="text-sm">خبر فوری</span>
                   </div>
-                  <div className="flex items-center gap-2 pb-2">
-                    <Switch checked={chat.is_active} disabled={disabled}
-                      onCheckedChange={(v) => updateChat(chat, { is_active: v }, v ? "Chat activated" : "Chat deactivated — no reports will be sent")} />
-                    <span className="text-sm">Chat active</span>
+                  <div className="flex min-h-11 items-center gap-2 rounded-lg border border-purple-800/70 bg-white/5 px-3">
+                    <Switch aria-label="فعال بودن چت" checked={chat.is_active} disabled={disabled}
+                      onCheckedChange={(v) => updateChat(chat, { is_active: v }, v ? "چت فعال شد" : "چت خاموش شد؛ گزارشی ارسال نمی‌شود")} />
+                    <span className="text-sm font-semibold">فعال بودن چت</span>
                   </div>
                 </div>
 
                 <div>
                   <div className="text-xs text-purple-400 mb-2">
-                    Markets & daily schedules — turning a market off also disables its schedule;
-                    turning a schedule on also enables its market.
+                    بازارها و ساعت گزارش روزانه — خاموش‌کردن بازار، زمان‌بندی آن را هم خاموش می‌کند؛ روشن‌کردن زمان‌بندی، بازار را هم فعال می‌کند.
                   </div>
                   <div className="divide-y divide-purple-900/40">
                     {MARKETS.map((market) => {
@@ -661,23 +664,24 @@ export default function ChatsPage() {
                         .sort()
                         .at(-1);
                       return (
-                        <div key={market} className="flex flex-wrap items-center gap-3 py-2">
+                        <div key={market} className="grid gap-3 py-3 sm:grid-cols-[minmax(9rem,1fr)_auto] lg:flex lg:flex-wrap lg:items-center">
                           <button
                             disabled={disabled}
                             onClick={() => toggleMarket(chat, market)}
                             aria-pressed={marketOn}
                             style={marketChipStyle(market, marketOn)}
-                            className="min-h-9 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors disabled:opacity-50"
+                            className="min-h-11 px-3 py-2 rounded-full text-xs font-semibold border transition-colors disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-purple-400"
                           >
-                            {MARKET_IDENTITY[market].square} {marketOn ? "✓ " : ""}{MARKET_LABELS[market].en}
+                            {MARKET_IDENTITY[market].square} {marketOn ? "✓ " : ""}{MARKET_LABELS[market].fa}
                           </button>
                           <div className="flex items-center gap-2">
                             <Switch
+                              aria-label={`گزارش روزانه ${MARKET_LABELS[market].fa}`}
                               checked={anyEnabled && marketOn}
                               disabled={disabled}
                               onCheckedChange={(v) => saveSchedule(chat, market, v, marketSchedules[0]?.time_of_day ?? "08:00")}
                             />
-                            <span className="text-xs text-purple-300">Daily</span>
+                            <span className="text-xs text-purple-300">گزارش روزانه</span>
                           </div>
                           {marketSchedules.length ? marketSchedules.map((schedule) => {
                             const draftKey = `${chat.id}:${market}:${schedule.id}`;
@@ -686,7 +690,7 @@ export default function ChatsPage() {
                               <Input
                                 key={schedule.id}
                                 type="time"
-                                aria-label={`${MARKET_LABELS[market].en} report time`}
+                                aria-label={`${MARKET_LABELS[market].fa} report time`}
                                 value={timeValue}
                                 disabled={disabled}
                                 onChange={(e) => setTimeDrafts((d) => ({ ...d, [draftKey]: e.target.value }))}
@@ -695,21 +699,21 @@ export default function ChatsPage() {
                                     void saveSchedule(chat, market, schedule.enabled, timeValue, schedule.id);
                                   }
                                 }}
-                                className="w-28 bg-[#241546] border-purple-800"
+                                dir="ltr" className="min-h-11 w-32 bg-[#241546] border-purple-800 text-left"
                               />
                             );
                           }) : (
-                            <span className="text-xs text-purple-400">Default 08:00 & 20:00 when enabled</span>
+                            <span className="text-xs text-purple-400">با فعال‌کردن، ساعت پیش‌فرض ۰۸:۰۰ و ۲۰:۰۰</span>
                           )}
                           <span className="text-xs text-purple-400">
                             {anyEnabled && marketOn
                               ? chat.is_active
-                                ? `Next: ${nextRun ?? "—"} (${chat.timezone})`
-                                : "Chat inactive — will not send"
+                                ? `گزارش بعدی: ${nextRun ?? "—"} (${chat.timezone})`
+                                : "چت خاموش است؛ گزارش ارسال نمی‌شود"
                               : anyEnabled && !marketOn
-                                ? "Schedule on but market off — will not send"
-                                : "Not scheduled"}
-                            {lastRun ? ` · Last: ${new Date(lastRun).toLocaleString()}` : ""}
+                                ? "زمان‌بندی روشن است اما بازار خاموش است؛ گزارش ارسال نمی‌شود"
+                                : "زمان‌بندی نشده"}
+                            {lastRun ? ` · آخرین گزارش: ${new Date(lastRun).toLocaleString("fa-IR", { timeZone: chat.timezone || "Asia/Tehran" })}` : ""}
                           </span>
                         </div>
                       );
@@ -718,58 +722,61 @@ export default function ChatsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 text-sm">
-                  <span className="text-purple-300">News sources: {summary.text}</span>
+                  <span className="text-purple-300">منابع خبر: {summary.text}</span>
                   <Link href="/dashboard/sources" className="text-purple-200 underline underline-offset-2">
-                    Manage sources
+                    مدیریت منابع
                   </Link>
                   {summary.explicit && (
                     <Button size="sm" variant="outline" className="border-purple-700 text-purple-200"
                       disabled={disabled} onClick={() => resetSources(chat)}>
-                      Reset to defaults
+                      برگرداندن به پیش‌فرض
                     </Button>
                   )}
                 </div>
 
-                <div className="rounded-md border border-purple-900/60 bg-[#120b24] p-3 space-y-3">
-                  <div className="text-sm font-semibold text-purple-100">🔴 Alerts — breaking news, calendar, sharp moves</div>
+                <details className="group rounded-md border border-purple-900/60 bg-[#120b24] p-3">
+                  <summary className="min-h-11 cursor-pointer list-none py-2 text-sm font-semibold text-purple-100 focus:outline-none focus:ring-2 focus:ring-purple-400">
+                    🔴 هشدارها — خبر فوری، تقویم و حرکت تند قیمت
+                    <span className="ms-2 text-xs font-normal text-purple-400">برای تنظیمات باز کنید</span>
+                  </summary>
+                  <div className="space-y-3 pt-2">
                   <p className="text-xs text-purple-300">
-                    Only genuinely important news alerts. Caps, cooldown and quiet hours prevent spam.
-                    Pinning is off unless you enable it (bot needs pin permission; auto-unpin after 6 hours).
+                    فقط خبرهای واقعاً مهم هشدار می‌گیرند. سقف روزانه، فاصله بین هشدارها و ساعت سکوت جلوی شلوغ‌شدن چت را می‌گیرند. پین‌کردن فقط با انتخاب شما فعال می‌شود و بعد از ۶ ساعت خودکار برداشته می‌شود.
                   </p>
                   <div className={`rounded-md border p-2 text-xs ${calendarStatus?.active
                     ? "border-emerald-700/50 bg-emerald-500/10 text-emerald-200"
                     : "border-amber-700/50 bg-amber-500/10 text-amber-200"}`}>
-                    📅 Economic calendar: {calendarStatus
-                      ? `${calendarStatus.active ? "active" : "inactive"} · ${calendarStatus.provider} · ${calendarStatus.reason}`
-                      : "status unavailable until the slice 6 migration is applied; calendar alerts stay safely inactive."}
+                    📅 تقویم اقتصادی: {calendarStatus
+                      ? `${calendarStatus.active ? "فعال" : "غیرفعال"} · ${calendarStatus.provider} · ${calendarStatus.reason}`
+                      : "وضعیت تقویم در دسترس نیست؛ هشدارهای تقویم برای امنیت غیرفعال می‌مانند."}
                     {calendarStatus?.active && !calendarStatus.supports_actual
-                      ? " Result alerts need a provider with actual values."
+                      ? " هشدار نتیجه به منبعی با رقم منتشرشده نیاز دارد."
                       : ""}
                     {calendarStatus?.provider === "official" && (
                       <div className="mt-2 space-y-2">
-                        <div>Official sources only · GMIB impact · no consensus forecast.</div>
+                        <div>فقط منابع رسمی · اهمیت از دید GMIB · بدون پیش‌بینی تحلیلگران.</div>
                         {!!calendarStatus.source_status?.length && (
                           <ul className="space-y-1">
                             {calendarStatus.source_status.map((source) => (
                               <li key={source.source}>
                                 <a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.name}</a>
-                                {` · schedule ${source.schedule} · result ${source.result} · ${source.detail}`}
+                                {` · زمان‌بندی ${source.schedule} · نتیجه ${source.result} · ${source.detail}`}
                               </li>
                             ))}
                           </ul>
                         )}
                         {!!calendarStatus.next_events?.length && (
                           <div>
-                            <div className="font-semibold">Next official events</div>
+                            <div className="font-semibold">رویدادهای رسمی بعدی</div>
                             <ul className="space-y-1">
                               {calendarStatus.next_events.slice(0, 6).map((event, index) => (
                                 <li key={event.id ?? index}>
-                                  {new Date(event.starts_at).toLocaleString()} · {event.currency} · {event.impact} ·{" "}
+                                  {new Date(event.starts_at).toLocaleString("fa-IR", { timeZone: chat.timezone || "Asia/Tehran" })} · {event.currency} · {event.impact} ·{" "}
                                   {event.url
                                     ? <a className="underline" href={event.url} target="_blank" rel="noreferrer">{event.source}</a>
                                     : event.source}
                                   {` · ${chat.language === "fa" && event.title_fa ? event.title_fa : event.title}`}
-                                  {event.actual ? ` · actual ${event.actual}` : event.previous ? ` · previous ${event.previous}` : ""}
+                                  {event.actual ? ` · رقم منتشرشده ${event.actual}` : event.previous ? ` · قبلی ${event.previous}` : ""}
                                   {event.result_status ? ` · ${event.result_status}` : ""}
                                 </li>
                               ))}
@@ -786,14 +793,15 @@ export default function ChatsPage() {
                   </div>
                   <div className="flex flex-wrap gap-x-6 gap-y-2">
                     {([
-                      ["calendar_enabled", "Calendar warnings/results", true],
-                      ["sharp_moves_enabled", "Sharp moves (BTC 3% · gold 1% · oil 2% / 1h)", true],
-                      ["pin_important", "Pin critical alerts (opt-in)", false],
-                      ["quiet_hours_enabled", "Quiet hours", true],
-                      ["quiet_bypass_critical", "Critical alerts bypass quiet hours", true],
+                      ["calendar_enabled", "هشدار و نتیجه تقویم", true],
+                      ["sharp_moves_enabled", "حرکت تند قیمت (بیت‌کوین ۳٪ · طلا ۱٪ · نفت ۲٪ در یک ساعت)", true],
+                      ["pin_important", "پین‌کردن هشدارهای بحرانی", false],
+                      ["quiet_hours_enabled", "ساعت سکوت", true],
+                      ["quiet_bypass_critical", "عبور هشدار بحرانی از ساعت سکوت", true],
                     ] as Array<[string, string, boolean]>).map(([key, label, fallback]) => (
                       <div key={key} className="flex items-center gap-2">
                         <Switch
+                          aria-label={label}
                           checked={Boolean(alertSetting(chat, key, fallback))}
                           disabled={disabled}
                           onCheckedChange={(v) => updateAlertSettings(chat, { [key]: v })}
@@ -803,24 +811,24 @@ export default function ChatsPage() {
                     ))}
                   </div>
                   <div className="flex flex-wrap items-end gap-3 text-xs text-purple-300">
-                    <label>Quiet from
+                    <label>شروع سکوت
                       <Input type="time" className="mt-1 w-28 bg-[#241546] border-purple-800"
                         disabled={disabled}
                         defaultValue={String(alertSetting(chat, "quiet_start", "23:00"))}
                         onBlur={(e) => updateAlertSettings(chat, { quiet_start: e.target.value })} />
                     </label>
-                    <label>Quiet until
+                    <label>پایان سکوت
                       <Input type="time" className="mt-1 w-28 bg-[#241546] border-purple-800"
                         disabled={disabled}
                         defaultValue={String(alertSetting(chat, "quiet_end", "07:00"))}
                         onBlur={(e) => updateAlertSettings(chat, { quiet_end: e.target.value })} />
                     </label>
                     {([
-                      ["breaking_daily_cap", "Breaking / day", 3],
-                      ["breaking_cooldown_minutes", "Breaking cooldown (min)", 60],
-                      ["calendar_daily_cap", "Calendar / day", 6],
-                      ["sharp_daily_cap", "Sharp / day", 3],
-                      ["sharp_cooldown_minutes", "Sharp cooldown (min)", 240],
+                      ["breaking_daily_cap", "خبر فوری در روز", 3],
+                      ["breaking_cooldown_minutes", "فاصله خبر فوری (دقیقه)", 60],
+                      ["calendar_daily_cap", "تقویم در روز", 6],
+                      ["sharp_daily_cap", "حرکت تند در روز", 3],
+                      ["sharp_cooldown_minutes", "فاصله حرکت تند (دقیقه)", 240],
                     ] as Array<[string, string, number]>).map(([key, label, fallback]) => (
                       <label key={key}>{label}
                         <Input type="number" min={0} className="mt-1 w-24 bg-[#241546] border-purple-800"
@@ -829,42 +837,43 @@ export default function ChatsPage() {
                           onBlur={(e) => updateAlertSettings(chat, { [key]: Number(e.target.value) })} />
                       </label>
                     ))}
-                    <span>Times use {chat.timezone}. Oil sharp-move alerts need a licensed intraday feed; daily oil data is never treated as live.</span>
+                    <span>ساعت‌ها بر اساس {chat.timezone} هستند. هشدار حرکت تند نفت به خوراک لحظه‌ای مجاز نیاز دارد و داده روزانه نفت زنده حساب نمی‌شود.</span>
                   </div>
                   <div>
-                    <div className="text-xs text-purple-400 mb-1">Recent alert deliveries</div>
+                    <div className="text-xs text-purple-400 mb-1">هشدارهای اخیر</div>
                     {deliveries.filter((d) => d.chat_id === chat.id).slice(0, 5).length ? (
                       <ul className="space-y-1 text-xs text-purple-200">
                         {deliveries.filter((d) => d.chat_id === chat.id).slice(0, 5).map((d) => (
                           <li key={d.id}>
-                            {new Date(d.created_at).toLocaleString()} · {d.alert_kind} · {d.status}
-                            {d.pin_status !== "not_requested" ? ` · pin: ${d.pin_status}` : ""}
+                            {new Date(d.created_at).toLocaleString("fa-IR", { timeZone: chat.timezone || "Asia/Tehran" })} · {d.alert_kind} · {d.status}
+                            {d.pin_status !== "not_requested" ? ` · پین: ${d.pin_status}` : ""}
                             {d.payload?.title ? ` · ${d.payload.title}` : d.payload?.asset ? ` · ${d.payload.asset}` : ""}
                             {d.last_error ? ` · ${d.last_error}` : ""}
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <p className="text-xs text-purple-400">No alerts delivered or skipped yet.</p>
+                      <p className="text-xs text-purple-400">هنوز هشداری ارسال یا رد نشده است.</p>
                     )}
                   </div>
-                </div>
+                  </div>
+                </details>
 
                 <div className="rounded-md border border-purple-900/60 bg-[#120b24] p-3 space-y-3">
                   <div className="flex flex-wrap items-end gap-3">
                     <div>
-                      <div className="text-xs text-purple-400 mb-1">Test report market</div>
+                      <div className="text-xs text-purple-400 mb-1">بازار گزارش آزمایشی</div>
                       <Select
                         value={chosenTestMarket ?? ""}
                         disabled={disabled || enabledMarkets.length === 0}
                         onValueChange={(v) => setTestMarket((d) => ({ ...d, [chat.id]: v }))}
                       >
                         <SelectTrigger className="w-44 bg-[#241546] border-purple-800">
-                          <SelectValue placeholder="Enable a market first" />
+                          <SelectValue placeholder="اول یک بازار را فعال کنید" />
                         </SelectTrigger>
                         <SelectContent className="bg-[#241546] border-purple-800">
                           {enabledMarkets.map((market) => (
-                            <SelectItem key={market} value={market}>{MARKET_LABELS[market].en}</SelectItem>
+                            <SelectItem key={market} value={market}>{MARKET_LABELS[market].fa}</SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
@@ -877,30 +886,30 @@ export default function ChatsPage() {
                       onClick={() => setConfirmChatId(chat.id)}
                     >
                       <Send className="w-4 h-4 mr-2" />
-                      {isDemoMode ? "Preview test report" : "Send test report"}
+                      {isDemoMode ? "پیش‌نمایش گزارش" : "ارسال گزارش آزمایشی"}
                     </Button>
                     <span className="text-xs text-purple-400">
                       {!chat.is_active
-                        ? "Activate the chat to send a test report."
-                        : "Limit: 1 per chat per 5 minutes, 10 per day."}
+                        ? "برای ارسال گزارش آزمایشی، چت را فعال کنید."
+                        : "محدودیت: هر چت هر ۵ دقیقه یک گزارش، حداکثر ۱۰ گزارش در روز."}
                     </span>
                   </div>
                   {confirmChatId === chat.id && chosenTestMarket && (
                     <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-700/50 bg-amber-500/10 p-3">
                       <span className="text-sm text-amber-200">
                         {isDemoMode
-                          ? `Create a local ${MARKET_LABELS[chosenTestMarket].en} preview for “${chat.title}”? Nothing is sent to Telegram.`
-                          : `Send one ${MARKET_LABELS[chosenTestMarket].en} report now to “${chat.title}” (${chat.type})?`}
+                          ? `پیش‌نمایش محلی گزارش ${MARKET_LABELS[chosenTestMarket].fa} برای «${chat.title}» ساخته شود؟ چیزی به تلگرام ارسال نمی‌شود.`
+                          : `یک گزارش ${MARKET_LABELS[chosenTestMarket].fa} همین حالا به «${chat.title}» ارسال شود؟`}
                       </span>
                       <Button size="sm" className="bg-purple-600 hover:bg-purple-500 text-white"
                         disabled={sendingChatId === chat.id}
                         onClick={() => sendTestReport(chat, chosenTestMarket)}>
-                        {sendingChatId === chat.id ? "Sending..." : "Confirm send"}
+                        {sendingChatId === chat.id ? "در حال ارسال…" : "تأیید ارسال"}
                       </Button>
                       <Button size="sm" variant="ghost" className="text-purple-200"
                         disabled={sendingChatId === chat.id}
                         onClick={() => setConfirmChatId(null)}>
-                        Cancel
+                        لغو
                       </Button>
                     </div>
                   )}
@@ -914,9 +923,9 @@ export default function ChatsPage() {
       {isDemoMode && previewResult && (
         <Card className="mt-6 bg-[#1a1033] border-emerald-700/60">
           <CardHeader>
-            <CardTitle className="text-emerald-300 text-base">Demo preview created successfully</CardTitle>
+            <CardTitle className="text-emerald-300 text-base">پیش‌نمایش نمایشی ساخته شد</CardTitle>
             <p className="text-xs text-purple-300">
-              {previewResult.title} · {new Date(previewResult.generatedAt).toLocaleString()}
+              {previewResult.title} · {new Date(previewResult.generatedAt).toLocaleString("fa-IR")}
             </p>
           </CardHeader>
           <CardContent>
@@ -924,7 +933,7 @@ export default function ChatsPage() {
               {previewResult.text}
             </div>
             <p className="mt-3 text-xs text-emerald-300">
-              Stored in this browser only. No Telegram message was sent and Production was not contacted.
+              فقط در همین مرورگر ذخیره شد؛ پیام تلگرامی ارسال نشد و به نسخه واقعی وصل نشد.
             </p>
           </CardContent>
         </Card>
