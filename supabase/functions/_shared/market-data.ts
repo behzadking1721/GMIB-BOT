@@ -265,7 +265,15 @@ export function rankAndDedupeNews<T extends RankableNews>(
   for (const { item } of scored) {
     const urlKey = item.url.trim().toLowerCase().replace(/\/$/, "");
     if (urlKey && seenUrls.has(urlKey)) continue;
-    if (selected.some((chosen) => headlineSimilarity(chosen.title, item.title) >= 0.55)) continue;
+    if (selected.some((chosen) => {
+      const left = normalizedTokens(chosen.title);
+      const right = normalizedTokens(item.title);
+      const shared = Array.from(left).filter((token) => right.has(token)).length;
+      // Semantic story match: same actor/place/action can be worded very
+      // differently ("another attack possible" vs "attacks successful").
+      return headlineSimilarity(chosen.title, item.title) >= 0.55 ||
+        (shared >= 3 && shared / Math.max(1, Math.min(left.size, right.size)) >= 0.5);
+    })) continue;
     selected.push(item);
     if (urlKey) seenUrls.add(urlKey);
     if (selected.length >= limit) break;

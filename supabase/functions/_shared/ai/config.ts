@@ -12,7 +12,7 @@ export const AI_SETTING_KEYS = [
   "ai_prompt_version",
 ] as const;
 
-export const AI_PROMPT_VERSION = "gmib-ai-v3";
+export const AI_PROMPT_VERSION = "gmib-ai-v4";
 export const DEFAULT_AI_PROVIDER = "cloudflare-workers-ai";
 export const DEFAULT_AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 
