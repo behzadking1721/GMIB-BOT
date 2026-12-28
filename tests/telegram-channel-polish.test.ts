@@ -59,11 +59,11 @@ describe("channel message polish", () => {
       "  <i>منبع: Reuters</i> · ۱۲:۰۰\r\n\r\n\r\n   #GMIB  ",
       "fa",
     );
-    expect(fa).toBe("\u200fمنبع: Reuters · ۱۲:۰۰\n\n\u200f#GMIB");
+    expect(fa).toBe("\u200fمنبع: Reuters · ۱۲:۰۰\n\n\n\u200f#GMIB");
     expect(fa).not.toContain("<i>");
 
     const en = normalizeTelegramMessage("  <em>Source: Reuters</em>\n\n\n  12:00", "en");
-    expect(en).toBe("\u200eSource: Reuters\n\n\u200e12:00");
+    expect(en).toBe("\u200eSource: Reuters\n\n\n\u200e12:00");
   });
 
   it("keeps source-name links and isolates time/numbers in reports", () => {
@@ -90,7 +90,7 @@ describe("channel message polish", () => {
       '<a href="https://example.com/story">\u2066CoinDesk\u2069</a>',
     );
     expect(text).toContain("\u206697,250.00 USD ▲ +2.40%\u2069");
-    expect(text).not.toMatch(/<i>|<\/i>|\n{3,}|^[ \t]/m);
+    expect(text).not.toMatch(/<i>|<\/i>|\n{4,}|^[ \t]/m);
     expect(text.split("\n").filter(Boolean).every((line) =>
       line.startsWith("\u200f") || line.startsWith("</blockquote>"))).toBe(true);
   });

@@ -503,9 +503,12 @@ export function formatBreakingAlert(args: {
   return normalizeTelegramMessage([
     `${square} ${args.critical ? "🔴" : "🟠"} <b>${fa ? (args.critical ? "خبر فوری بسیار مهم" : "خبر فوری") : (args.critical ? "Critical breaking news" : "Breaking news")}</b>`,
     "",
+    "",
     `<blockquote>${body}</blockquote>`,
     "",
+    "",
     `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "این پیام صرفاً اطلاع‌رسانی است و توصیهٔ خرید یا فروش نیست" : "Information only, not buy/sell advice"}`,
+    "",
     alertHashtags(args.market, args.lang, "breaking"),
   ].join("\n"), args.lang);
 }
@@ -530,7 +533,8 @@ export function formatCalendarAlert(args: {
     `${isolateAuto(escapeAlertHtml(title))} · ${isolateLtr(escapeAlertHtml(args.currency))}`,
     "",
     `${fa ? "زمان انتشار" : "Release time"}: ${isolateAuto(escapeAlertHtml(args.timeText))}`,
-    ...(args.impact ? [`${fa ? "اهمیت رویداد" : "Expected impact"}: ${isolateAuto(escapeAlertHtml(args.impact))}`] : []),
+    ...(args.impact ? ["", `${fa ? "اهمیت رویداد" : "Expected impact"}: ${isolateAuto(escapeAlertHtml(args.impact))}`] : []),
+    "",
   ];
   if (args.kind === "result") {
     if (args.actual) rows.push(`${fa ? "رقم منتشرشده" : "Actual"}: <b>${isolateLtr(escapeAlertHtml(args.actual))}</b>`);
@@ -556,9 +560,12 @@ export function formatCalendarAlert(args: {
   return normalizeTelegramMessage([
     `${square} ${headingIcon} <b>${heading}</b>`,
     "",
+    "",
     `<blockquote>${rows.join("\n")}</blockquote>`,
     "",
+    "",
     `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"}`,
+    "",
     alertHashtags(market, args.lang, "calendar"),
   ].join("\n"), args.lang);
 }
@@ -584,6 +591,7 @@ export function formatSharpMoveAlert(args: {
     `${up ? "🟢 ▲" : "🔴 ▼"} ${isolateAuto(escapeAlertHtml(meta[args.lang]))} · ${isolateLtr(`${up ? "+" : ""}${move.changePct.toFixed(2)}%`)} ${fa ? "طی حدود یک ساعت" : "in about one hour"}`,
     "",
     `${fa ? "قیمت کنونی" : "Current"}: ${isolateLtr(`${fmt(move.current.price)} USD`)} · ${isolateAuto(escapeAlertHtml(args.timeText))}`,
+    "",
     `${fa ? "قیمت حدود یک ساعت قبل" : "About one hour ago"}: ${isolateLtr(`${fmt(move.baseline.price)} USD`)} · ${isolateAuto(escapeAlertHtml(args.baselineTimeText))}`,
     "",
     sourceLine(args.lang, move.current.source, move.current.sourceUrl, ""),
@@ -591,9 +599,12 @@ export function formatSharpMoveAlert(args: {
   return normalizeTelegramMessage([
     `${square} ${move.critical ? "🔴" : "🟠"} <b>${fa ? "جهش یا افت شدید قیمت" : "Sharp market move"}</b>`,
     "",
+    "",
     `<blockquote>${body}</blockquote>`,
     "",
+    "",
     `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "این پیام صرفاً اطلاع‌رسانی است و توصیهٔ خرید یا فروش نیست" : "Information only, not buy/sell advice"}`,
+    "",
     alertHashtags(meta.market, args.lang, "sharp"),
   ].join("\n"), args.lang);
 }

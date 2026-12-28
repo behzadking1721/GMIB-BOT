@@ -439,12 +439,12 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     : data.dataQuality;
 
   const sections: string[] = [
-    `${square} ${icon} <b><u>${escapeHtml(title)}</u></b>\n` +
+    `${square} ${icon} <b><u>${escapeHtml(title)}</u></b>\n\n` +
       `📅 ${isolateAuto(escapeHtml(dateTime(data.lastUpdated, lang, timeZone)))} · ${isolateAuto(escapeHtml(zoneLabel))} · ${isolateAuto(QUALITY[shownQuality][lang])}`,
     ...(holiday.closed
       ? [marketHolidayBanner(lang, holidayMarket)]
       : [lang === "fa"
-          ? `<b>📌 جمع‌بندی بازار</b>\n${escapeHtml(hook(type, data, lang, shownNews.length))}`
+          ? `<b>📌 جمع‌بندی بازار</b>\n\n${escapeHtml(hook(type, data, lang, shownNews.length))}`
           : escapeHtml(hook(type, data, lang, shownNews.length))]),
   ];
 
@@ -461,7 +461,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
   if (cards.length) {
     sections.push(
       `<b>${lang === "fa" ? (type === "crypto" ? "📊 قیمت‌ها | تغییر ۲۴ ساعته" : "📊 قیمت‌ها و شاخص‌های مهم") : "📊 Key numbers"}</b>\n\n` +
-        `<blockquote>${cards.join("\n\n")}</blockquote>${contextLine ? `\n${contextLine}` : ""}`,
+        `<blockquote>${cards.join("\n\n")}</blockquote>${contextLine ? `\n\n${contextLine}` : ""}`,
     );
   } else if (!shownNews.length) {
     sections.push(lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable market data is available.");
@@ -484,7 +484,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     sections.push(
       `<b>${lang === "fa" ? "🗓 رویدادهای پیش‌رو" : "🗓 Upcoming events"}</b>\n\n` +
         `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>` +
-        (official ? `\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی تحلیلگران" : "Official calendar; no consensus forecast"}` : ""),
+        (official ? `\n\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی تحلیلگران" : "Official calendar; no consensus forecast"}` : ""),
     );
   }
 
@@ -516,10 +516,10 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const meta = [sourceText, time ? isolateAuto(escapeHtml(time)) : ""]
       .filter(Boolean).join(" · ");
     const aiSummary = index < 2 && item.ai_summary && item.ai_origin !== "fallback"
-      ? `\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(item.ai_summary)}`
+      ? `\n\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(item.ai_summary)}`
       : "";
     return `${importance}${index + 1}. ${escapeHtml(topic + headline)}${aiSummary}` +
-      (meta ? `\n${meta}` : "");
+      (meta ? `\n\n${meta}` : "");
   };
 
   if (shownNews.length) {
@@ -565,9 +565,9 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       ? "فقط برای اطلاعه، نه توصیه خرید یا فروش"
       : "Information only, not buy/sell advice"}`,
     hashtags,
-  ].join("\n");
+  ].join("\n\n");
   sections.push(footer);
-  return normalizeTelegramMessage(sections.join("\n\n"), lang);
+  return normalizeTelegramMessage(sections.join("\n\n\n"), lang);
 }
 
 export interface ReportButton { text: string; url?: string; callback_data?: string; }

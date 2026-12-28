@@ -928,7 +928,7 @@ export function formatPrivatePrices(args: {
     `${label.square} ${label.icon} <b><u>${escapeTelegramHtml(title)}</u></b>`,
     ...(holiday.closed ? [marketHolidayBanner(lang, market)] : []),
     cards.length
-      ? `<blockquote>${cards.join("\n\n")}</blockquote>${meta ? `\n${meta}` : ""}`
+      ? `<blockquote>${cards.join("\n\n")}</blockquote>${meta ? `\n\n${meta}` : ""}`
       : (lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable price data is available."),
   ];
   for (const attribution of Array.from(new Set(args.attributions ?? []))) {

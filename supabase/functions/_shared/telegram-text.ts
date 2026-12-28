@@ -63,7 +63,7 @@ export function inferTelegramLang(text: string): TelegramLang {
 
 /**
  * Normalize every user-visible Telegram message at the transport boundary:
- * no italics, no ragged indentation, no runs of blank lines, and one stable
+ * no italics, no ragged indentation, at most two blank lines between major sections, and one stable
  * direction mark per line. HTML structure and links are preserved.
  */
 export function normalizeTelegramMessage(
@@ -77,7 +77,7 @@ export function normalizeTelegramMessage(
     .split("\n")
     .map((line) => line.replace(/^[ \t]+/, "").replace(/[ \t]+$/, ""))
     .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\n{4,}/g, "\n\n\n")
     .trim();
 
   if (!cleaned) return cleaned;

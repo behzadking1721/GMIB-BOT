@@ -310,3 +310,19 @@ describe("market reports Persian/no-data rules", () => {
     }] })).toBe(true);
   });
 });
+
+describe("telegram message spacing", () => {
+  it.each(["crypto", "forex", "gold", "oil"] as const)(
+    "keeps %s header, summary, prices, news and footer visually separated",
+    (market) => {
+      const html = reportPreviewText(market, "fa");
+      expect(html).toContain("</u></b>\n\n\u200f📅");
+      expect(html).toContain("📌 جمع‌بندی بازار</b>\n\n");
+      expect(html).toContain("</blockquote>\n\n\u200fمنبع:");
+      expect(html).toMatch(/خلاصه: [^\n]+\n\n\u200fمنبع:/);
+      expect(html).toContain("\n\n\n\u200f<b>📰 مهم‌ترین خبرها</b>");
+      expect(html).not.toContain("\n\n\n\n");
+      expect(html.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
+    },
+  );
+});
