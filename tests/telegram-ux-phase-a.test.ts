@@ -182,7 +182,8 @@ describe("group settings Phase A", () => {
     const keyboard = telegramSettingsKeyboard("fa", "main", row, "https://example.com");
     expect(labels(keyboard)).toContain("هشدارها");
     expect(labels(keyboard)).toContain("ساعت گزارش");
-    expect(labels(keyboard)).toContain("زبان و ساعت");
+    expect(labels(keyboard)).toContain("🌐 زبان");
+    expect(labels(keyboard)).not.toContain("زبان و ساعت");
     for (const hidden of ["وضعیت تنظیمات", "راه‌اندازی بازارها", "اخبار", "افزودن", "اشتراک"]) {
       expect(labels(keyboard)).not.toContain(hidden);
     }
@@ -231,10 +232,12 @@ describe("private submenus and back/home", () => {
     const settings = privateSettingsKeyboard("fa", "https://example.com", {
       supportAvailable: true,
     });
-    expect(labels(settings)).toContain("زبان و ساعت");
+    expect(labels(settings)).toContain("🌐 زبان");
+    expect(labels(settings)).not.toContain("زبان و ساعت");
     expect(labels(settings)).toContain("حمایت از GMIB");
     expect(labels(settings)).toContain("داشبورد GMIB");
-    expect(privateSettingsText("fa", prefs)).toContain("تهران");
+    expect(privateSettingsText("fa", prefs)).toContain("زبان: <b>فارسی</b>");
+    expect(privateSettingsText("fa", prefs)).not.toContain("تهران");
     expect(privateSettingsText("fa", prefs)).not.toContain("Asia/Tehran");
   });
 
@@ -244,8 +247,10 @@ describe("private submenus and back/home", () => {
     expect(callbacks(privateAssetKeyboard("en", "crypto"))).toContain("pv:prices");
     expect(callbacks(privateAssetKeyboard("en", "crypto"))).toContain("pv:menu");
     const language = privateLanguageKeyboard("en", "Asia/Tehran");
-    expect(labels(language)).toContain("Tehran");
+    expect(labels(language)).toContain("English");
+    expect(labels(language)).not.toContain("Tehran");
     expect(labels(language)).not.toContain("Asia/Tehran");
+    expect(callbacks(language).some((callback) => callback.includes("settz"))).toBe(false);
     expect(callbacks(language)).toContain("pv:settings");
     expect(callbacks(language)).toContain("pv:menu");
   });

@@ -9,7 +9,7 @@ import {
   normalizeEnabledMarkets, type Market,
 } from "./chat-settings.ts";
 import {
-  buildOnboardingCallback, choicesFromChat, COMMON_TIMEZONES,
+  buildOnboardingCallback, choicesFromChat,
   escapeTelegramHtml, ONBOARDING_CHOICES, ONBOARDING_CHOICE_LABELS,
   timezoneLabel, type OnboardingChoice,
 } from "./onboarding.ts";
@@ -188,19 +188,11 @@ export function telegramSettingsKeyboard(
   const page = normalizeTelegramSettingsPage(pageInput);
 
   if (page === "language") {
-    const zoneRows: TelegramSettingsButton[][] = [];
-    for (let i = 0; i < COMMON_TIMEZONES.length; i += 2) {
-      zoneRows.push(COMMON_TIMEZONES.slice(i, i + 2).map((zone) => ({
-        text: `${row.timezone === zone ? "✅ " : "🕒 "}${timezoneLabel(zone, lang)}`,
-        callback_data: `gmib:settz:${zone}`,
-      })));
-    }
     return [
       [
         { text: `${lang === "fa" ? "✅ " : ""}فارسی`, callback_data: "gmib:setlang:fa" },
         { text: `${lang === "en" ? "✅ " : ""}English`, callback_data: "gmib:setlang:en" },
       ],
-      ...zoneRows,
       [backButton(lang)],
     ];
   }
@@ -352,7 +344,7 @@ export function telegramSettingsKeyboard(
     ],
     [
       { text: fa ? "🔔 هشدارها" : "🔔 Alerts", callback_data: "gmib:alerts" },
-      { text: fa ? "🌐 زبان و ساعت" : "🌐 Language & time", callback_data: "gmib:language" },
+      { text: fa ? "🌐 زبان" : "🌐 Language", callback_data: "gmib:language" },
     ],
     [
       {
@@ -377,8 +369,8 @@ export function telegramSettingsText(
 
   if (page === "language") {
     return fa
-      ? `<b>🌐 زبان و ساعت</b>\n\nیکی را انتخاب کن.\nالان: <b>${zone}</b>`
-      : `<b>🌐 Language & time</b>\n\nPick one.\nNow: <b>${zone}</b>`;
+      ? "<b>🌐 زبان</b>\n\nزبان را انتخاب کن."
+      : "<b>🌐 Language</b>\n\nChoose a language.";
   }
   if (page === "markets") {
     return fa
@@ -452,7 +444,7 @@ export function telegramSettingsText(
       `ساعت گزارش: <b>${times.length ? `${times.map((time) => displayTime(time, lang)).join(" و ")} (${zone})` : "ندارد"}</b>`,
       `⏭️ ${escapeTelegramHtml(nextReportText(row, lang))}`,
       `هشدارها: <b>${alertNames.length ? alertNames.join("، ") : "خاموش"}</b>`,
-      `زبان: <b>${lang === "fa" ? "فارسی" : "English"}</b> · ساعت: <b>${zone}</b>`,
+      `زبان: <b>${lang === "fa" ? "فارسی" : "English"}</b>`,
     ].filter(Boolean).join("\n");
   }
   return [
@@ -462,6 +454,6 @@ export function telegramSettingsText(
     `Times: <b>${times.length ? `${times.join(" and ")} (${zone})` : "none"}</b>`,
     `⏭️ ${escapeTelegramHtml(nextReportText(row, lang))}`,
     `Alerts: <b>${alertNames.length ? alertNames.join(", ") : "off"}</b>`,
-    `Language: <b>English</b> · Time: <b>${zone}</b>`,
+    `Language: <b>English</b>`,
   ].filter(Boolean).join("\n");
 }

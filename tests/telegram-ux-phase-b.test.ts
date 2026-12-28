@@ -140,12 +140,15 @@ describe("Phase B group schedule and language/time", () => {
     expect(telegramSettingsText("fa", "schedule", row)).toContain("روی هر ساعت بزن");
   });
 
-  it("keeps language and local time on one settings page", () => {
+  it("keeps only language on the language settings page", () => {
     const keyboard = telegramSettingsKeyboard("fa", "language", row, "https://example.com");
     expect(labels(keyboard)).toContain("فارسی");
     expect(labels(keyboard)).toContain("English");
-    expect(labels(keyboard)).toContain("تهران");
-    expect(telegramSettingsText("fa", "language", row)).toContain("زبان و ساعت");
+    expect(labels(keyboard)).not.toContain("تهران");
+    expect(callbacks(keyboard).some((callback) => callback.includes("settz"))).toBe(false);
+    expect(telegramSettingsText("fa", "language", row)).toContain("🌐 زبان");
+    expect(telegramSettingsText("fa", "language", row)).not.toContain("ساعت");
+    expect(telegramSettingsText("fa", "main", row)).not.toContain("· ساعت:");
   });
 });
 
