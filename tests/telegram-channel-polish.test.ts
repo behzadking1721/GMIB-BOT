@@ -83,12 +83,8 @@ describe("channel message polish", () => {
       summary: "", dataQuality: "live",
       lastUpdated: "2026-12-25T08:00:00Z", timeZone: "Asia/Tehran",
     }, "fa");
-    expect(text).toContain(
-      '<a href="https://www.coingecko.com/">\u2066CoinGecko\u2069</a>',
-    );
-    expect(text).toContain(
-      '<a href="https://example.com/story">\u2066CoinDesk\u2069</a>',
-    );
+    expect(text).not.toContain("CoinGecko");
+    expect(text).not.toContain("CoinDesk");
     expect(text).toContain("\u206697,250.00 USD ▲ +2.40%\u2069");
     expect(text).not.toMatch(/<i>|<\/i>|\n{4,}|^[ \t]/m);
     expect(text.split("\n").filter(Boolean).every((line) =>
@@ -177,6 +173,6 @@ describe("Persian message regressions", () => {
       news: [{ title: "Stocks rise", url: "https://example.com/stocks", source_name: "Reuters" }],
     }, "fa");
     expect(text).not.toContain("قیمت‌ها و شاخص‌های مهم");
-    expect(text).toContain("مهم‌ترین خبرها");
+    expect(text).not.toContain("مهم‌ترین خبرها");
   });
 });

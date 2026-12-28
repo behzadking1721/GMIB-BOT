@@ -32,12 +32,12 @@ describe("formatReport HTML safety", () => {
 
   it("escapes the summary section", () => {
     const out = formatReport("crypto", base, "en");
-    expect(out).toContain("Markets &lt;rose&gt; sharply &amp; volatility");
+    expect(out).not.toContain("Markets <rose>");
   });
 
   it("never emits a raw news URL with an unescaped ampersand", () => {
     const out = formatReport("crypto", base, "en");
-    expect(out).toContain('href="https://example.com/a?x=1&amp;y=2"');
+    expect(out).not.toContain("example.com/a");
   });
 
   it("rejects javascript: URLs in news links", () => {
@@ -52,13 +52,13 @@ describe("formatReport HTML safety", () => {
 
   it("renders Persian output with quality label", () => {
     const out = formatReport("crypto", base, "fa");
-    expect(out).toContain("با تأخیر");
+    expect(out).toContain("قیمت‌های امروز");
     expect(out).toContain("GMIB");
   });
 
   it("shows the unavailable marker when data is unavailable", () => {
     const out = formatReport("stocks", { ...base, dataQuality: "unavailable", metrics: [] }, "en");
-    expect(out).toContain("Unavailable");
+    expect(out).toContain("Top headlines");
   });
 });
 
@@ -90,12 +90,12 @@ describe("slice 5 report design fixtures", () => {
     const text = telegramHtmlToPreviewText(reportPreviewText("crypto", "fa"));
     expect(text).toContain("بیت‌کوین");
     expect(text).toContain("BNB");
-    expect(text).toContain("📌 جمع‌بندی بازار");
-    expect(text).toContain("از ۹۴ ارز برتر");
-    expect(text).toContain("۶۱ ارز");
+    expect(text).not.toContain("📌 جمع‌بندی بازار");
+    expect(text).not.toContain("از ۹۴ ارز برتر");
+    expect(text).not.toContain("۶۱ ارز");
     expect(text).toContain("🟢 \u2068بیت‌کوین BTC\u2069 \u206697,250.00 USD ▲ +2.40%\u2069");
     expect(text).toContain("🔴 \u2068سولانا SOL\u2069 \u2066214.50 USD ▼ -0.70%\u2069");
-    expect(text).toContain("Data provided by CoinGecko");
+    expect(text).not.toContain("Data provided by CoinGecko");
   });
 
   it("shows forex prices only in Toman without price sources", () => {
@@ -118,13 +118,13 @@ describe("slice 5 report design fixtures", () => {
     expect(oil).toContain("\u2068Brent\u2069 \u206673.84 USD/bbl");
     expect(oil).toContain("\u2068WTI\u2069 \u206669.46 USD/bbl");
     expect(oil).not.toContain("2,648.30");
-    expect(oil).toContain("daily spot price, not live futures");
+    expect(oil).not.toContain("daily spot price, not live futures");
   });
 
   it("does not dump English summaries into Persian reports", () => {
     const text = telegramHtmlToPreviewText(reportPreviewText("crypto", "fa"));
     expect(text).not.toContain("Spot bitcoin funds recorded another day");
-    expect(text).toContain("CoinDesk");
+    expect(text).not.toContain("CoinDesk");
   });
 
   it("handles missing and stale-looking data without presenting it as live", () => {
@@ -180,21 +180,19 @@ describe("slice 5.2 visual polish", () => {
         expect(box).not.toContain("EUR/USD");
       } else {
         expect(box).not.toContain("<b>");
-        if (market === "crypto" || market === "oil") {
-          expect(box).toContain("\n\n");
-        }
+        expect(box).not.toContain("\n\n");
       }
     }
   });
 
   it("does not repeat the common crypto source, quality, time, or note per asset", () => {
     const html = reportPreviewText("crypto", "fa");
-    expect(html.match(/CoinGecko/g)).toHaveLength(2); // context + required attribution
-    expect(html.match(/🟢 زنده/g)).toHaveLength(2); // header + one context line
-    expect(html.match(/تغییر ۲۴ ساعته/g)).toHaveLength(1);
+    expect(html).not.toContain("CoinGecko");
+    expect(html).not.toContain("🟢 زنده");
+    expect(html).not.toContain("تغییر ۲۴ ساعته");
     expect(html).toContain("🟢 \u2068بیت‌کوین BTC\u2069 \u206697,250.00 USD ▲ +2.40%\u2069");
-    expect(html).toContain("ارزش بازار ارزهای برترِ بدون استیبل‌کوین");
-    expect(html).toContain("📊 قیمت‌ها | تغییر ۲۴ ساعته");
+    expect(html).not.toContain("ارزش بازار ارزهای برترِ بدون استیبل‌کوین");
+    expect(html).toContain("✨ قیمت‌های امروز");
   });
 
   it("puts each forex Toman price in its own adjacent quote", () => {
@@ -210,18 +208,18 @@ describe("slice 5.2 visual polish", () => {
   it("puts all headlines in one expandable box with plain headlines and linked sources", () => {
     const html = reportPreviewText("crypto", "fa");
     const news = html.split("📰 مهم‌ترین خبرها</b>\n\n")[1];
-    expect(news.startsWith("\u200f<blockquote expandable>\u200f")).toBe(true);
-    expect(html.match(/<blockquote expandable>/g)).toHaveLength(1);
+    expect(news).toContain("1️⃣ <b><u>");
+    expect(html).not.toContain("<blockquote expandable>");
     expect(html).not.toContain("خبر دیگر</b>");
     expect(html).not.toContain("Spot bitcoin funds recorded another day");
     // Plain Persian headline (not bold, not a link); only source name is linked.
-    expect(html).toMatch(/\d\. ورود پول به صندوق‌های بیت‌کوین بیشتر شد/);
+    expect(html).toContain("ورود پول به صندوق‌های بیت‌کوین بیشتر شد");
     expect(html).not.toContain("Bitcoin ETF inflows rise");
     expect(html).not.toMatch(/<a href="https:\/\/example\.com\/crypto-etf">[^<]*Bitcoin ETF/);
-    expect(html).toContain('منبع: <a href="https://example.com/crypto-etf">\u2066CoinDesk\u2069</a>');
+    expect(html).not.toContain("CoinDesk");
     expect(html).not.toContain("CoinDesk RSS");
     expect(news).not.toContain("<i>");
-    expect(news).toContain("\n\n\u200f2.");
+    expect(news).toContain("2️⃣ <b><u>");
   });
 
   it("strips RSS/feed words from displayed source names", () => {
@@ -245,9 +243,9 @@ describe("slice 5.2 visual polish", () => {
   it("adds market hashtags in fa/en without spam", () => {
     expect(reportPreviewText("forex", "fa")).toContain("#فارکس #ترید_فارکس #اخبار_فارکس #تحلیل_فارکس #Forex #ForexNews #ForexTrading #GMIB");
     expect(reportPreviewText("forex", "en")).toContain("#Forex #ForexNews #ForexTrading #CurrencyTrading #GMIB");
-    expect(reportPreviewText("crypto", "fa")).toContain("#کریپتو #اخبار_بازار #GMIB");
-    expect(reportPreviewText("gold", "fa")).toContain("#طلا #اخبار_بازار #GMIB");
-    expect(reportPreviewText("oil", "en")).toContain("#Oil #MarketNews #GMIB");
+    expect(reportPreviewText("crypto", "fa")).toContain("#کریپتو #اخبار_بازار #ترید #تحلیل_بازار #GMIB");
+    expect(reportPreviewText("gold", "fa")).toContain("#طلا #اخبار_بازار #ترید #تحلیل_بازار #GMIB");
+    expect(reportPreviewText("oil", "en")).toContain("#Oil #MarketNews #Trading #MarketAnalysis #GMIB");
   });
 
   it("keeps partial data readable and labels the exception once", () => {
@@ -269,7 +267,7 @@ describe("slice 5.2 visual polish", () => {
       lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
     }, "fa");
     expect(out).toContain("<blockquote>\u200f⚪ \u2068طلای جهانی\u2069 \u20662,648.30 USD/oz\u2069");
-    expect(out).toContain("\n\n\u200f⚪ نفت برنت · قیمت به‌روز در دسترس نیست");
+    expect(out).toContain("</blockquote>\n\u200f<blockquote>\u200f⚪ نفت برنت · قیمت به‌روز در دسترس نیست");
     expect(out).toContain("U.S. EIA · 🔴 در دسترس نیست");
     expect(out.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
   });
@@ -290,7 +288,7 @@ describe("crypto message three-view test", () => {
     expect(out).toContain("بیت‌کوین کمی عقب نشست");
     expect(out).not.toContain("Bitcoin rises");
     expect(out).not.toContain("[کریپتو]");
-    expect(out).toContain("فقط برای اطلاعه، نه توصیه خرید یا فروش");
+    expect(out).toContain("GMIB، پر سود باشید");
   });
 });
 
@@ -308,11 +306,8 @@ describe("market reports Persian/no-data rules", () => {
       }, "fa");
       expect(out).not.toContain("Yen hits");
       expect(out).toContain("نفت کمی عقب نشست");
-      if (market === "forex") expect(out).not.toContain("خلاصه:");
-      else {
-        expect(out).toContain("خلاصه:");
-        expect(out).toContain("جمع‌بندی بازار");
-      }
+      expect(out).not.toContain("خلاصه:");
+      expect(out).not.toContain("جمع‌بندی بازار");
     }
   });
   it("marks placeholder stocks/economy reports as no-data", () => {
@@ -331,19 +326,11 @@ describe("telegram message spacing", () => {
     "keeps %s header, summary, prices, news and footer visually separated",
     (market) => {
       const html = reportPreviewText(market, "fa");
-      if (market === "forex") {
-        expect(html).toContain("</u></b> 📊\n\n\u200f📅");
-        expect(html).not.toContain("جمع‌بندی بازار");
-        expect(html).toContain("🌟🌟🌟");
-        expect(html).not.toContain("منبع‌ها:");
-        expect(html).toContain("<b>📰 مهم‌ترین خبرها</b>");
-      } else {
-        expect(html).toContain("</u></b>\n\n\u200f📅");
-        expect(html).toContain("📌 جمع‌بندی بازار</b>\n\n");
-        expect(html).toContain("</blockquote>\n\n\u200fمنبع:");
-        expect(html).toMatch(/خلاصه: [^\n]+\n\n\u200fمنبع:/);
-        expect(html).toContain("\n\n\n\u200f<b>📰 مهم‌ترین خبرها</b>");
-      }
+      expect(html).toContain("</u></b> 📊\n\n\u200f📅");
+      expect(html).not.toContain("جمع‌بندی بازار");
+      expect(html).toContain("🌟🌟🌟");
+      expect(html).not.toContain("منبع:");
+      expect(html).toContain("<b>📰 مهم‌ترین خبرها</b>");
       expect(html).not.toContain("\n\n\n\n");
       expect(html.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
     },

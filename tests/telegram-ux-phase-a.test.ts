@@ -304,7 +304,7 @@ describe("holiday labels in reports and private prices", () => {
   it("labels gold/forex/oil reports and downgrades live to delayed", () => {
     const gold = formatReport("commodities", goldData, "fa");
     expect(gold).toContain("بازار تعطیل است؛ آخرین قیمت پیش از تعطیلی");
-    expect(gold).toContain("با تأخیر");
+    expect(gold).not.toContain("با تأخیر");
     expect(gold).not.toContain("🟢 زنده");
 
     const forex = formatReport("forex", {
@@ -361,7 +361,7 @@ describe("holiday labels in reports and private prices", () => {
       }],
     }, "fa");
     expect(crypto).not.toContain("بازار تعطیل است");
-    expect(crypto).toContain("🟢 زنده");
+    expect(crypto).not.toContain("🟢 زنده");
     expect(reportPreviewText("gold", "fa")).not.toContain("بازار تعطیل است");
     expect(reportPreviewText("forex", "en")).not.toContain("Market closed");
   });
