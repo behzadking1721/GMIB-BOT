@@ -51,7 +51,7 @@ describe("red calendar pin", () => {
 });
 
 describe("forex report calendar and summary", () => {
-  it("selects only red/orange events for forex", () => {
+  it("selects only red/yellow events for forex", () => {
     const low = { ...red, id: "low", impact: "low" as const };
     expect(selectUpcomingEvents([low, orange, red], now, 6, ["high", "medium"]).map((e) => e.id))
       .toEqual([red.id, orange.id]);
@@ -67,12 +67,12 @@ describe("forex report calendar and summary", () => {
       news: [], economicEvents: [red, orange],
     }, "fa");
     expect(text).toContain("دلار امروز قوی‌تر شده");
-    expect(text).toContain("رویدادهای مهم امروز و پیش‌رو");
+    expect(text).toContain("رویدادهای مهم فارکس");
     expect(text).toContain("🔴 اثر بالا");
-    expect(text).toContain("🟠 اثر متوسط");
+    expect(text).toContain("🟡 اثر متوسط");
     expect(text).toContain("۳۰ دقیقه مانده");
   });
-  it("always shows forex calendar section, explicitly empty when no red/orange", () => {
+  it("always shows forex calendar section, explicitly empty when no red/yellow", () => {
     const text = formatReport("forex", {
       metrics: [], summary: "", dataQuality: "delayed",
       lastUpdated: now.toISOString(), generatedAt: now.toISOString(), timeZone: "Asia/Tehran",
@@ -83,8 +83,8 @@ describe("forex report calendar and summary", () => {
       ],
       economicEvents: [],
     }, "fa");
-    expect(text).toContain("رویدادهای مهم امروز و پیش‌رو");
-    expect(text).toContain("رویداد قرمز یا نارنجی پیش‌رو");
+    expect(text).toContain("رویدادهای مهم فارکس");
+    expect(text).toContain("رویداد قرمز یا زرد پیش‌رو");
     expect(text.match(/کوبا/g)).toHaveLength(1);
   });
   it("dedupes similar Cuba and yen stories", () => {

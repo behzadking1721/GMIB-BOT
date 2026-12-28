@@ -103,7 +103,7 @@ describe("telegram report design", () => {
       new Date("2026-12-25T10:00:00Z"),
     );
     const text = formatReport("forex", { ...base, economicEvents: events }, "fa");
-    expect(text).toContain("رویدادهای مهم امروز و پیش‌رو");
+    expect(text).toContain("رویدادهای مهم فارکس");
     expect(text).toContain("NFP");
     expect(text).toContain("پیش‌بینی");
     expect(text).toContain("Forex Factory");

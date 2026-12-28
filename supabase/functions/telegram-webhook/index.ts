@@ -105,7 +105,6 @@ const messages = {
     start: "سلام! GMIB هستم؛ اخبار و قیمت بازار را کوتاه و با منبع می‌فرستم.\n\nبرای تنظیم این گروه: /settings",
     help: "<b>❓ راهنمای مدیر گروه</b>\n\n/settings — بازارها، ساعت گزارش و هشدارها\n/report — ارسال فوری گزارش\n/ask سؤال — پاسخ با منبع در همین گروه\n/claim CODE — اتصال گروه به داشبورد\n\nقیمت، خبر و تقویم شخصی در چت خصوصی GMIB است.",
     settings: (c: string) => `تنظیمات «${c}»`,
-    report: "در حال تهیهٔ گزارش…",
     language: "زبان تنظیم شد.",
     languageCurrent: "زبان فعلی: فارسی. برای تغییر: /language en",
     marketsHelp: "بازارهای قابل انتخاب:\n",
@@ -132,7 +131,6 @@ const messages = {
     start: "Hello! I am GMIB — short, sourced market news and prices.\n\nConfigure this group with /settings.",
     help: "<b>❓ Group admin help</b>\n\n/settings — markets, report times, and alerts\n/report — send a report now\n/ask question — sourced answer in this group\n/claim CODE — connect this group to the dashboard\n\nPersonal prices, headlines, and calendar are in GMIB private chat.",
     settings: (c: string) => `Settings for "${c}"`,
-    report: "Preparing report...",
     language: "Language updated.",
     languageCurrent: "Current: English. To switch: /language fa",
     marketsHelp: "Available markets:\n",
@@ -1974,7 +1972,7 @@ async function handleCommand(msg: any): Promise<void> {
       });
       return;
     }
-    await tg("sendMessage", { chat_id: chat.id, text: t.report });
+    // No preparing message: the report itself is the next message.
     const response = await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
       method: "POST", headers: { "Content-Type": "application/json", "x-gmib-internal-secret": INTERNAL_SECRET },
       body: JSON.stringify({ chat_db_id: row.id, manual: true }),
@@ -2342,7 +2340,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
         await answer(lang === "en" ? "Choose a market and start reports first." : "اول بازار را انتخاب و گزارش‌ها را شروع کن.");
         return true;
       }
-      await answer(lang === "en" ? "Preparing a test report…" : "گزارش آزمایشی در حال آماده‌شدن است…");
+      await answer();
       const response = await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-gmib-internal-secret": INTERNAL_SECRET },
