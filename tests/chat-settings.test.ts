@@ -106,33 +106,10 @@ describe("manual report authorization", () => {
 describe("manual report rate limit", () => {
   const now = Date.parse("2026-06-01T12:00:00Z");
 
-  it("allows the first request", () => {
-    expect(evaluateManualRateLimit([], now)).toEqual({
+  it("is temporarily disabled, including after 10 claims in 24 hours", () => {
+    const previous = Array.from({ length: 10 }, (_, i) => now - i * 1000);
+    expect(evaluateManualRateLimit(previous, now)).toEqual({
       allowed: true, reason: "ok", retryAfterSeconds: 0,
     });
-  });
-
-  it("blocks a second request within 1 minute", () => {
-    const result = evaluateManualRateLimit([now - 30_000], now);
-    expect(result.allowed).toBe(false);
-    expect(result.reason).toBe("too-soon");
-    expect(result.retryAfterSeconds).toBe(30);
-  });
-
-  it("allows again after 1 minute", () => {
-    expect(evaluateManualRateLimit([now - 60_000], now).allowed).toBe(true);
-  });
-
-  it("blocks the 11th request in 24 hours", () => {
-    const previous = Array.from({ length: 10 }, (_, i) => now - (i + 1) * 60 * 60_000);
-    const result = evaluateManualRateLimit(previous, now);
-    expect(result.allowed).toBe(false);
-    expect(result.reason).toBe("daily-limit");
-    expect(result.retryAfterSeconds).toBeGreaterThan(0);
-  });
-
-  it("ignores claims older than 24 hours", () => {
-    const previous = Array.from({ length: 10 }, (_, i) => now - (25 + i) * 60 * 60_000);
-    expect(evaluateManualRateLimit(previous, now).allowed).toBe(true);
   });
 });

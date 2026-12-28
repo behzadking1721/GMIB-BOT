@@ -142,7 +142,9 @@ export function scheduleState(
 
 // ---- Manual test report authorization + rate limit ----
 
-export const MANUAL_MIN_INTERVAL_MS = 60 * 1000;
+export const MANUAL_RATE_LIMIT_ENABLED = false;
+// Intended future cooldown is 10 minutes, but it is temporarily disabled.
+export const MANUAL_MIN_INTERVAL_MS = 10 * 60 * 1000;
 export const MANUAL_DAILY_LIMIT = 10;
 export const MANUAL_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -160,14 +162,17 @@ export interface ManualRateLimitResult {
 }
 
 /**
- * Pure mirror of the claim_manual_report RPC rules: at most one manual
- * report per chat per minute and 10 per rolling 24 hours. Timestamps
- * are previous claim instants (any status) for the same chat.
+ * Pure mirror of the claim_manual_report RPC rules. The manual-report
+ * timer and daily cap are temporarily disabled; the intended future
+ * cooldown is 10 minutes. Timestamps are previous claim instants.
  */
 export function evaluateManualRateLimit(
   previousClaimMs: number[],
   nowMs: number,
 ): ManualRateLimitResult {
+  if (!MANUAL_RATE_LIMIT_ENABLED) {
+    return { allowed: true, reason: "ok", retryAfterSeconds: 0 };
+  }
   const inDay = previousClaimMs.filter((t) => t > nowMs - MANUAL_DAILY_WINDOW_MS && t <= nowMs);
   if (inDay.length >= MANUAL_DAILY_LIMIT) {
     const oldest = Math.min(...inDay);

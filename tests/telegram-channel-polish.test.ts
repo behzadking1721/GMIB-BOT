@@ -127,7 +127,7 @@ describe("channel message polish", () => {
     );
     expect(webhook).not.toContain("✅ Test report sent.");
     expect(webhook).not.toContain("✅ گزارش آزمایشی ارسال شد.");
-    expect(webhook).toContain("A test report was sent recently.");
+    expect(webhook).toContain("A test report cannot be sent right now.");
     expect(webhook).toContain("Test report failed. Try again later.");
   });
 });
