@@ -40,6 +40,9 @@ import {
 } from "../_shared/donations.ts";
 import { normalizeTelegramMessage } from "../_shared/telegram-text.ts";
 import {
+  operationalCooldownSeconds, operationalFingerprint,
+} from "../_shared/operational-log.ts";
+import {
   AiProviderRegistry, AiService, AI_SETTING_KEYS,
   createCloudflareAiProvider, formatAiTelegramMessage,
   detectQuestionMarket, normalizeAiConfig, rankDocumentsForQuestion,
@@ -1474,7 +1477,37 @@ const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolea
 type ProcessChatResult = { sentCount: number; failedCount: number; messageIds: number[]; errors: string[]; };
 
 async function logWorker(level: "info" | "warn" | "error", message: string) {
-  const { error } = await db.from("system_logs").insert({ scope: "worker-tick", level, message: message.slice(0, 4000) });
+  const clean = message.slice(0, 4000);
+  if (level !== "info") {
+    const { data: claim, error: claimError } = await db.rpc("claim_operational_log", {
+      p_fingerprint: operationalFingerprint("worker-tick", level, clean),
+      p_scope: "worker-tick",
+      p_level: level,
+      p_message: clean,
+      p_cooldown_seconds: operationalCooldownSeconds(level),
+    });
+    const row = Array.isArray(claim) ? claim[0] : claim;
+    if (!claimError && row && row.should_log === false) return;
+    if (claimError) console.error("operational log claim failed", claimError.message);
+    const occurrence = Number(row?.occurrence_count ?? 1);
+    const visible = occurrence > 1 ? `${clean} (occurrence ${occurrence})` : clean;
+    const { error } = await db.from("system_logs").insert({
+      scope: "worker-tick", level, message: visible.slice(0, 4000),
+      meta: { occurrence_count: row?.occurrence_count ?? null },
+    });
+    if (error) console.error("worker log insert failed", error.message);
+    // Optional private ops alert. Unset by default: no message is sent
+    // until Behzad explicitly configures his private Telegram chat id.
+    // Fail closed: only alert when the dedupe claim succeeded.
+    const opsChatId = Number(Deno.env.get("GMIB_OPS_ALERT_TELEGRAM_CHAT_ID") ?? "");
+    if (!claimError && row?.should_log === true && level === "error" &&
+        Number.isSafeInteger(opsChatId) && opsChatId > 0) {
+      await sendTelegram(opsChatId, `⚠️ GMIB worker error\n${clean.slice(0, 1000)}`)
+        .catch(() => null);
+    }
+    return;
+  }
+  const { error } = await db.from("system_logs").insert({ scope: "worker-tick", level, message: clean });
   if (error) console.error("worker log insert failed", error.message);
 }
 
