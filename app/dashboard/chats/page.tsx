@@ -1054,7 +1054,7 @@ export default function ChatsPage() {
                     <span className="text-xs text-purple-400">
                       {!chat.is_active
                         ? "برای ارسال گزارش آزمایشی، چت را فعال کنید."
-                        : "محدودیت: هر چت هر ۱ دقیقه یک گزارش، حداکثر ۱۰ گزارش در روز."}
+                        : "محدودیت گزارش دستی فعلاً غیرفعال است."}
                     </span>
                   </div>
                   {confirmChatId === chat.id && chosenTestMarket && (
