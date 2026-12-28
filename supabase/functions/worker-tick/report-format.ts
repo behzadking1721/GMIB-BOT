@@ -298,7 +298,6 @@ function datumCard(
     `${isolateLtr(escapeHtml(formatNumber(datum.value, datum.decimals ?? 2) + unit) + changePart)}${exceptionLine}`;
 }
 
-const NEWS_SEPARATOR = "┈┈┈┈┈┈┈┈┈┈┈┈";
 const EMOJI_NUMBERS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
 
 function faGrouped(value: number): string {
@@ -550,11 +549,11 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       .filter((d) => forexOrder.includes(d.symbol.toUpperCase()) && d.value !== null && d.quality !== "unavailable")
       .map((d) => shortSourceName(d.source)).filter(Boolean)));
     const sourceQuote = sources.length
-      ? `\n<blockquote>${lang === "fa" ? "منبع‌ها" : "Sources"}: ${escapeHtml(sources.join(" · "))}</blockquote>`
+      ? `<blockquote>${lang === "fa" ? "منبع‌ها" : "Sources"}: ${escapeHtml(sources.join(" · "))}</blockquote>`
       : "";
     sections.push(
       `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n` +
-        `${cards.join("\n")}${sourceQuote}`,
+        `${cards.join("")}${sourceQuote}`,
     );
   } else if (cards.length) {
     sections.push(
@@ -603,10 +602,10 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       sections.push(
         `-----------       🌟🌟🌟       ---------\n\n<b>${lang === "fa" ? "🗓️ رویدادهای مهم فارکس" : "🗓️ Key forex events"}</b>\n\n` +
           (eventCards.length
-            ? eventCards.join(`\n\n${NEWS_SEPARATOR}\n\n`)
+            ? eventCards.join("\n\n")
             : (lang === "fa"
-              ? "😌 فعلاً خبر قرمز یا زردی جلوی راه بازار نیست؛ از این جهت فضا آروم‌تره. با این حال چشم از تقویم برندار، چون یه خبر ناگهانی همیشه می‌تونه بازی رو عوض کنه."
-              : "⚪ No upcoming red or yellow event.")) +
+              ? (holiday.closed ? "بازار بسته است." : "خبری نیست.")
+              : (holiday.closed ? "Market closed." : "No news."))) +
           "",
       );
     } else {
@@ -671,7 +670,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
         ? (type === "forex" ? "📰 مهم‌ترین خبرها" : "📰 مهم‌ترین خبرها")
         : (type === "forex" ? "📰 Top forex headlines" : "📰 Top headlines")}</b>\n\n` +
         (type === "forex"
-          ? shownNews.map((item, i) => newsCard(item, i)).join(`\n\n${NEWS_SEPARATOR}\n\n`)
+          ? shownNews.map((item, i) => newsCard(item, i)).join("\n\n")
           : `<blockquote expandable>${shownNews.map(newsCard).join("\n\n")}</blockquote>`),
     );
   } else {

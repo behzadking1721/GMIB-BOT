@@ -198,7 +198,7 @@ describe("slice 5.2 visual polish", () => {
   it("puts each forex Toman price in its own adjacent quote", () => {
     const html = reportPreviewText("forex", "fa");
     expect(html).not.toContain("EUR/USD");
-    expect(html).toContain("<blockquote>\u200f🟢 💵 دلار │ ۱۴۰٬۰۰۰ تومان │ +۰٫۴۰٪</blockquote>\n\u200f<blockquote>\u200f🟢 🥇 طلا (اونس)");
+    expect(html).toContain("<blockquote>\u200f🟢 💵 دلار │ ۱۴۰٬۰۰۰ تومان │ +۰٫۴۰٪</blockquote><blockquote>\u200f🟢 🥇 طلا (اونس)");
     expect(html).toContain("🔴 🥈 نقره (اونس)");
   });
 
@@ -343,7 +343,7 @@ describe("telegram message spacing", () => {
 
 
 describe("final forex template", () => {
-  it("uses dotted news separators, emoji numbers, compact sources and online footer", () => {
+  it("uses adjacent price quotes, no news separators, emoji numbers and compact sources", () => {
     const out = formatReport("forex", {
       metrics: [], summary: "", dataQuality: "delayed",
       lastUpdated: "2026-12-28T16:38:00Z", generatedAt: "2026-12-28T16:38:00Z",
@@ -375,12 +375,14 @@ describe("final forex template", () => {
     expect(out).not.toContain("با تأخیر");
     expect(out).not.toContain("شاخص رسمی ICE نیست");
     expect(out).not.toContain("آمار بانک مرکزی اروپا از طریق");
+    expect(out).toContain("</blockquote><blockquote>");
+    expect(out).not.toContain("</blockquote>\n<blockquote>");
     expect(out).toContain("🗓️ رویدادهای مهم فارکس");
-    expect(out).toContain("فعلاً خبر قرمز یا زردی جلوی راه بازار نیست");
+    expect(out).toContain("خبری نیست.");
     expect(out).toContain("<blockquote>");
     expect(out).toContain("1️⃣ <b><u>دلار قوی‌تر شد</u></b>");
     expect(out).toContain("2️⃣ <b><u>ین عقب نشست</u></b>");
-    expect(out).toContain("┈┈┈┈┈┈┈┈┈┈┈┈");
+    expect(out).not.toContain("┈┈┈┈┈┈┈┈┈┈┈┈");
     expect(out).toContain("<blockquote>\u200f🔗 <a href=\"https://example.com/1\">");
     expect(out).not.toContain("منبع: <a href=\"https://example.com/1\">");
     expect(out).toContain("💰 <b>GMIB، پر سود باشید</b> ✨\n\n\u200f🌱");
