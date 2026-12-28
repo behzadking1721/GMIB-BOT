@@ -67,7 +67,8 @@ describe("dashboard source health", () => {
   });
 
   it("keeps ordinary users scoped to default and own source health", () => {
-    expect(page).toContain("منابع شخصی کاربران دیگر نمایش داده نمی‌شوند");
+    expect(page).toContain("منابع دیگران نمایش داده نمی‌شوند");
+    expect(page).toContain("owner_chat_id");
     expect(page).toContain("isAdmin && <SelectItem value=\"users\">منابع کاربران</SelectItem>");
     expect(migration).toContain("s.owner_id IS NULL OR s.owner_id = auth.uid()");
     expect(migration).toContain("private.is_main_admin()");

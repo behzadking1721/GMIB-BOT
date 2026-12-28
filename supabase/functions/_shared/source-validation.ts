@@ -1,4 +1,4 @@
-// Pure + injectable validation helpers for user-supplied RSS feeds.
+// Pure + injectable validation helpers for user-supplied RSS/Atom/JSON feeds.
 // The Edge Functions provide fetch/DNS implementations; tests provide fakes.
 
 export const SOURCE_CATEGORIES = ["crypto", "forex", "stocks", "iranian", "economy", "commodities"] as const;
@@ -165,10 +165,24 @@ export async function assertPublicHostname(url: URL, resolveDns?: DnsResolver): 
   }
 }
 
+export type FeedFormat = "rss" | "atom" | "json";
+
+export interface FeedItem {
+  title: string;
+  url: string;
+  summary: string | null;
+  publishedAt: string | null;
+}
+
 export interface FeedInspection {
   finalUrl: string;
+  format: FeedFormat;
+  feedTitle: string | null;
+  language: SourceLanguage;
   itemCount: number;
   sampleTitles: string[];
+  latestItem: FeedItem | null;
+  items: FeedItem[];
   contentType: string | null;
 }
 
@@ -176,23 +190,219 @@ function decodeBasicEntities(value: string): string {
   return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
-export function inspectFeedBody(body: string, contentType: string | null): { itemCount: number; sampleTitles: string[] } {
-  const head = body.slice(0, 4096).trimStart().toLowerCase();
-  const looksXml = head.startsWith("<?xml") || head.startsWith("<rss") || head.startsWith("<feed") || head.startsWith("<rdf");
-  const hasFeedRoot = /<(?:rss|feed|rdf:rdf)\b/i.test(body.slice(0, 20000));
-  const items = body.match(/<(?:item|entry)\b[^>]*>[\s\S]*?<\/(?:item|entry)\s*>/gi) ?? [];
-  const titles = items.map((item) => {
-    const title = item.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title\s*>/i)?.[1];
-    return title ? decodeBasicEntities(title).slice(0, 160) : "";
-  }).filter(Boolean);
-  const typeOk = !contentType || /(?:rss|atom|xml|text\/plain|application\/octet-stream)/i.test(contentType);
-  if (!looksXml || !hasFeedRoot || !typeOk || titles.length === 0) {
-    throw new SourceValidationError("not_a_feed", "The URL did not return a readable RSS/Atom feed with items.", 422);
+function cleanText(value: unknown, max = 300): string {
+  if (typeof value !== "string" && typeof value !== "number") return "";
+  return decodeBasicEntities(String(value)).slice(0, max).trim();
+}
+
+function validItemUrl(value: unknown, base?: string): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const url = new URL(decodeBasicEntities(value), base);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return null;
   }
-  return { itemCount: items.length, sampleTitles: titles.slice(0, 3) };
+}
+
+function validDate(value: unknown): string | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function detectLanguage(...values: Array<string | null | undefined>): SourceLanguage {
+  return /[\u0600-\u06ff]/.test(values.filter(Boolean).join(" ")) ? "fa" : "en";
+}
+
+function tagText(block: string, tag: string): string {
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = block.match(new RegExp("<" + escaped + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + escaped + "\\s*>", "i"));
+  return match ? cleanText(match[1], 2000) : "";
+}
+
+function xmlItemLink(block: string): string | null {
+  const textLink = tagText(block, "link");
+  if (textLink) return validItemUrl(textLink);
+  const links = Array.from(block.matchAll(/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*>/gi));
+  const preferred = links.find((match) => !/\brel=["'](?:self|enclosure)["']/i.test(match[0])) ?? links[0];
+  return preferred ? validItemUrl(preferred[1]) : null;
+}
+
+function inspectXmlFeed(body: string): Omit<FeedInspection, "finalUrl" | "contentType"> {
+  const head = body.slice(0, 4096).trimStart().toLowerCase();
+  const looksXml = head.startsWith("<?xml") || head.startsWith("<rss") ||
+    head.startsWith("<feed") || head.startsWith("<rdf");
+  const root = body.slice(0, 20000).match(/<(rss|feed|rdf:rdf)\b/i)?.[1]?.toLowerCase();
+  if (!looksXml || !root) {
+    throw new SourceValidationError("not_a_feed", "The URL did not return a readable RSS/Atom/JSON feed with items.", 422);
+  }
+  const format: FeedFormat = root === "feed" ? "atom" : "rss";
+  const firstItemAt = body.search(/<(?:item|entry)\b/i);
+  const header = firstItemAt >= 0 ? body.slice(0, firstItemAt) : body.slice(0, 20000);
+  const feedTitle = cleanText(tagText(header, "title"), 80) || null;
+  const declaredLanguage = tagText(header, "language").toLowerCase();
+  const blocks = body.match(/<(?:item|entry)\b[^>]*>[\s\S]*?<\/(?:item|entry)\s*>/gi) ?? [];
+  const items = blocks.map((block): FeedItem | null => {
+    const title = cleanText(tagText(block, "title"), 300);
+    const url = xmlItemLink(block);
+    if (!title || !url) return null;
+    const summary = cleanText(
+      tagText(block, "description") || tagText(block, "summary") ||
+      tagText(block, "content:encoded") || tagText(block, "content"),
+      2000,
+    ) || null;
+    const publishedAt = validDate(
+      tagText(block, "pubDate") || tagText(block, "published") ||
+      tagText(block, "updated") || tagText(block, "dc:date"),
+    );
+    return { title, url, summary, publishedAt };
+  }).filter((item): item is FeedItem => item !== null);
+  if (!items.length) {
+    throw new SourceValidationError("not_a_feed", "The feed has no readable news item with a title and link.", 422);
+  }
+  return {
+    format,
+    feedTitle,
+    language: declaredLanguage.startsWith("fa") ? "fa" : detectLanguage(feedTitle, items[0].title),
+    itemCount: items.length,
+    sampleTitles: items.slice(0, 3).map((item) => item.title.slice(0, 160)),
+    latestItem: items[0],
+    items,
+  };
+}
+
+function firstString(record: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value;
+    if (typeof value === "number") return String(value);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const nested = firstString(value as Record<string, unknown>, ["url", "href", "link", "name", "title"]);
+      if (nested) return nested;
+    }
+  }
+  return "";
+}
+
+function jsonItemsFrom(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return [];
+  const record = value as Record<string, unknown>;
+  for (const key of ["items", "articles", "results", "data", "news", "entries", "posts"]) {
+    if (Array.isArray(record[key])) return record[key] as unknown[];
+    const nested = jsonItemsFrom(record[key]);
+    if (nested.length) return nested;
+  }
+  return [];
+}
+
+function inspectJsonFeed(body: string): Omit<FeedInspection, "finalUrl" | "contentType"> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw new SourceValidationError("not_a_feed", "The URL did not return a readable RSS/Atom/JSON feed with items.", 422);
+  }
+  const root = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown>
+    : {};
+  const feedTitle = cleanText(firstString(root, ["title", "name", "source", "feed_title"]), 80) || null;
+  const rawItems = jsonItemsFrom(parsed);
+  const items = rawItems.map((raw): FeedItem | null => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const record = raw as Record<string, unknown>;
+    const title = cleanText(firstString(record, ["title", "headline", "name"]), 300);
+    const url = validItemUrl(firstString(record, ["url", "link", "href", "permalink", "external_url"]));
+    if (!title || !url) return null;
+    const summary = cleanText(firstString(record, [
+      "summary", "description", "content_text", "content", "excerpt", "body",
+    ]), 2000) || null;
+    const publishedAt = validDate(firstString(record, [
+      "date_published", "published_at", "publishedAt", "published", "date", "time", "updated_at",
+    ]));
+    return { title, url, summary, publishedAt };
+  }).filter((item): item is FeedItem => item !== null);
+  if (!items.length) {
+    throw new SourceValidationError("not_a_feed", "The JSON has no readable news item with a title and link.", 422);
+  }
+  const declaredLanguage = firstString(root, ["language", "lang"]).toLowerCase();
+  return {
+    format: "json",
+    feedTitle,
+    language: declaredLanguage.startsWith("fa") ? "fa" : detectLanguage(feedTitle, items[0].title),
+    itemCount: items.length,
+    sampleTitles: items.slice(0, 3).map((item) => item.title.slice(0, 160)),
+    latestItem: items[0],
+    items,
+  };
+}
+
+export function inspectFeedBody(
+  body: string,
+  contentType: string | null,
+): Omit<FeedInspection, "finalUrl" | "contentType"> {
+  const trimmed = body.trimStart();
+  const type = (contentType ?? "").toLowerCase();
+  const looksJson = trimmed.startsWith("{") || trimmed.startsWith("[") ||
+    /(?:application\/json|application\/feed\+json|\+json)/i.test(type);
+  const typeOk = !contentType ||
+    /(?:rss|atom|xml|json|text\/plain|application\/octet-stream)/i.test(contentType);
+  if (!typeOk) {
+    throw new SourceValidationError("not_a_feed", "The URL did not return a readable RSS/Atom/JSON feed with items.", 422);
+  }
+  return looksJson ? inspectJsonFeed(body) : inspectXmlFeed(body);
+}
+
+export function friendlyFeedError(error: unknown, lang: "fa" | "en" = "fa"): string {
+  const code = error instanceof SourceValidationError ? error.code : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const fa: Record<string, string> = {
+    invalid_feed_url: "این لینک درست نیست؛ لینک کامل خوراک خبر را بفرست.",
+    https_required: "لینک باید با https شروع شود.",
+    url_credentials_forbidden: "نام کاربری یا رمز را داخل لینک نگذار.",
+    url_port_forbidden: "این لینک پورت غیرمعمول دارد و قبولش نمی‌کنم.",
+    private_feed_url: "این لینک عمومی نیست و نمی‌توانم بررسی‌اش کنم.",
+    known_dead_feed: "این منبع قدیمی دیگر کار نمی‌کند؛ یک منبع دیگر بفرست.",
+    feed_host_not_found: "سایت این لینک پیدا نشد.",
+    not_a_feed: "این لینک خوراک خبر نیست؛ لینک RSS، Atom یا JSON خبری بفرست، نه صفحه معمولی سایت.",
+    feed_http_error: "سایت منبع جواب درستی نداد؛ لینک را چک کن و دوباره بفرست.",
+    feed_too_large: "پاسخ این منبع خیلی بزرگ است و نمی‌توانم بخوانمش.",
+    too_many_redirects: "این لینک زیادی جابه‌جا می‌شود؛ لینک مستقیم خوراک را بفرست.",
+    feed_fetch_failed: "به این منبع وصل نشدم؛ چند لحظه بعد دوباره بفرست.",
+    duplicate_source: "این منبع قبلاً برای همین گروه یا کانال ثبت شده است.",
+    rate_limited: "چند لینک پشت سر هم بررسی شد؛ کمی صبر کن و دوباره بفرست.",
+    source_limit: "برای این گروه یا کانال همین تعداد منبع کافی است.",
+  };
+  const en: Record<string, string> = {
+    invalid_feed_url: "That link is not valid; send the full news-feed link.",
+    https_required: "The link must start with https.",
+    url_credentials_forbidden: "Do not put a username or password in the link.",
+    url_port_forbidden: "That link uses an unusual port, so I cannot accept it.",
+    private_feed_url: "That link is not public, so I cannot check it.",
+    known_dead_feed: "That old source no longer works; send another source.",
+    feed_host_not_found: "That site could not be found.",
+    not_a_feed: "That is not a news feed; send an RSS, Atom, or news JSON link, not a normal web page.",
+    feed_http_error: "The source did not answer properly; check the link and send it again.",
+    feed_too_large: "That source response is too large for me to read.",
+    too_many_redirects: "That link redirects too much; send the direct feed link.",
+    feed_fetch_failed: "I could not connect to that source; try again shortly.",
+    duplicate_source: "That source is already registered for this group or channel.",
+    rate_limited: "Several links were checked in a row; wait a bit and try again.",
+    source_limit: "This group or channel already has enough sources.",
+  };
+  if (/abort|timed out|timeout/i.test(message)) {
+    return lang === "fa" ? "پاسخ منبع طول کشید؛ دوباره بفرست." : "The source took too long; send it again.";
+  }
+  return (lang === "fa" ? fa : en)[code] ??
+    (lang === "fa" ? "این لینک را نتوانستم بررسی کنم؛ دوباره بفرست." : "I could not check that link; send it again.");
 }
 
 export interface SafeFetchOptions {
@@ -222,7 +432,7 @@ export async function safeFetchFeed(rawUrl: string, options: SafeFetchOptions = 
         signal: controller.signal,
         headers: {
           "User-Agent": "GMIB/2.0 (+https://t.me/GMIB_GlobalBot; news feed reader)",
-          "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.1",
+          "Accept": "application/rss+xml, application/atom+xml, application/feed+json, application/json, application/xml, text/xml;q=0.9, */*;q=0.1",
           ...(options.headers ?? {}),
         },
       });

@@ -113,6 +113,9 @@ Deno.serve(async (req: Request) => {
         final_url: inspected.finalUrl,
         item_count: inspected.itemCount,
         sample_titles: inspected.sampleTitles,
+        format: inspected.format,
+        feed_title: inspected.feedTitle,
+        latest_title: inspected.latestItem?.title ?? null,
       });
     }
 
@@ -123,12 +126,13 @@ Deno.serve(async (req: Request) => {
       category: input.category,
       language: input.language,
       kind: "rss",
+      feed_format: inspected.format,
       website: inspected.finalUrl,
       feed_url: inspected.finalUrl,
       status: "green",
       reliability: 3,
       active: true,
-    }).select("id,name,category,language,kind,website,feed_url,status,reliability,active,owner_id,created_at").single();
+    }).select("id,name,category,language,kind,feed_format,website,feed_url,status,reliability,active,owner_id,owner_chat_id,created_at").single();
     if (error) {
       const duplicate = /duplicate|unique/i.test(error.message);
       return json({
@@ -152,6 +156,9 @@ Deno.serve(async (req: Request) => {
       final_url: inspected.finalUrl,
       item_count: inspected.itemCount,
       sample_titles: inspected.sampleTitles,
+      format: inspected.format,
+      feed_title: inspected.feedTitle,
+      latest_title: inspected.latestItem?.title ?? null,
     }, 201);
   } catch (error) {
     if (error instanceof SourceValidationError) {

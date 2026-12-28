@@ -16,7 +16,8 @@ import {
 
 export type TelegramSettingsPage =
   | "main" | "language" | "markets" | "alerts" | "schedule" | "scheduleinfo"
-  | "scheduleadd" | "scheduletime" | "scheduledelete" | "test";
+  | "scheduleadd" | "scheduletime" | "scheduledelete" | "test"
+  | "sources" | "sourceadd" | "sourcelink" | "sourceconfirm" | "sourcedelete";
 
 export const PRESET_REPORT_TIMES = ["07:30", "08:00", "12:00", "20:00"] as const;
 export const MAX_REPORT_TIMES_PER_MARKET = 8;
@@ -25,6 +26,29 @@ export interface TelegramSettingsSchedule {
   report_type: string;
   enabled: boolean;
   time_of_day: string;
+}
+
+export interface TelegramSettingsSource {
+  id: string;
+  name: string;
+  category: string;
+  feed_url?: string | null;
+  feed_format?: string | null;
+  active: boolean;
+  enabled: boolean;
+  healthy: boolean;
+  health_error?: string | null;
+  owner_chat_id?: string | null;
+}
+
+export interface TelegramPendingSource {
+  market: string;
+  url: string;
+  name: string;
+  format: string;
+  itemCount: number;
+  latestTitle?: string | null;
+  latestUrl?: string | null;
 }
 
 export interface TelegramSettingsRow {
@@ -39,7 +63,10 @@ export interface TelegramSettingsRow {
   alert_settings?: unknown;
   is_active?: boolean | null;
   onboarding_status?: string | null;
+  source_selection_mode?: string | null;
   _schedules?: TelegramSettingsSchedule[];
+  _sources?: TelegramSettingsSource[];
+  _pendingSource?: TelegramPendingSource | null;
 }
 
 export interface TelegramSettingsButton {
@@ -53,9 +80,12 @@ const SECONDARY_MARKETS: Market[] = ["stocks", "iranian", "economy"];
 export function normalizeTelegramSettingsPage(page: string): TelegramSettingsPage {
   if (page === "news" || page === "alerts") return "alerts";
   if (page === "language" || page === "markets" || page === "schedule" ||
-      page === "scheduleinfo" || page === "scheduleadd" || page === "test") return page;
+      page === "scheduleinfo" || page === "scheduleadd" || page === "test" ||
+      page === "sources" || page === "sourceadd" || page === "sourceconfirm") return page;
   if (page.startsWith("scheduletime:")) return "scheduletime";
   if (page.startsWith("scheduledelete:")) return "scheduledelete";
+  if (page.startsWith("sourcelink:")) return "sourcelink";
+  if (page.startsWith("sourcedelete:")) return "sourcedelete";
   return "main"; // menu, status, and unknown old callbacks land on main.
 }
 
@@ -169,6 +199,49 @@ function nextReportText(
   return lang === "fa"
     ? `گزارش بعدی: ${market}، ${when} (${timezoneLabel(row.timezone, lang)})`
     : `Next: ${market}, ${when} (${timezoneLabel(row.timezone, lang)})`;
+}
+
+export function sourceMarketFromPage(pageInput: string): Market | null {
+  const market = pageInput.split(":")[1];
+  return isMarket(market) ? market : null;
+}
+
+export function sourceHealthReason(
+  error: string | null | undefined,
+  lang: "fa" | "en",
+): string {
+  const text = (error ?? "").toLowerCase();
+  const fa = lang === "fa";
+  if (/http 4\d\d|http 5\d\d|feed returned http/.test(text)) {
+    return fa ? "سایت منبع جواب درستی نمی‌دهد" : "the source site is not answering properly";
+  }
+  if (/abort|timed out|timeout/.test(text)) {
+    return fa ? "پاسخ منبع طول می‌کشد" : "the source is too slow";
+  }
+  if (/not_a_feed|readable|no readable|json|rss|atom/.test(text)) {
+    return fa ? "دیگر خوراک خبر خوانا نیست" : "it is no longer a readable news feed";
+  }
+  if (/private|credentials|port|https/.test(text)) {
+    return fa ? "لینک دیگر امن یا عمومی نیست" : "the link is no longer safe or public";
+  }
+  if (/not found|nxdomain|resolve/.test(text)) {
+    return fa ? "سایت منبع پیدا نمی‌شود" : "the source site cannot be found";
+  }
+  if (/too large/.test(text)) {
+    return fa ? "پاسخ منبع خیلی بزرگ شده" : "the source response became too large";
+  }
+  if (/redirect/.test(text)) {
+    return fa ? "لینک زیادی جابه‌جا می‌شود" : "the link redirects too much";
+  }
+  if (/missing|inactive/.test(text)) {
+    return fa ? "لینک منبع کامل نیست" : "the source link is incomplete";
+  }
+  return fa ? "فعلاً وصل نمی‌شوم" : "I cannot connect right now";
+}
+
+function sourceStatusIcon(source: TelegramSettingsSource): string {
+  if (!source.enabled || !source.active) return "⚪";
+  return source.healthy ? "🟢" : "🔴";
 }
 
 function backButton(lang: "fa" | "en", page: TelegramSettingsPage = "main"): TelegramSettingsButton {
@@ -356,6 +429,66 @@ export function telegramSettingsKeyboard(
     return [[backButton(lang, "schedule")]];
   }
 
+  if (page === "sources") {
+    const rows: TelegramSettingsButton[][] = (row._sources ?? []).slice(0, 20).map((source) => [
+      {
+        text: `${sourceStatusIcon(source)} ${source.name.slice(0, 42)}`,
+        callback_data: `gmib:sourcetoggle:${source.id}`,
+      },
+      {
+        text: fa ? "🗑 حذف" : "🗑 Delete",
+        callback_data: `gmib:sourcedelete:${source.id}`,
+      },
+    ]);
+    rows.push([{
+      text: fa ? "➕ منبع تازه" : "➕ New source",
+      callback_data: "gmib:sourceadd",
+    }]);
+    rows.push([backButton(lang)]);
+    return rows;
+  }
+
+  if (page === "sourceadd") {
+    const enabled = normalizeEnabledMarkets(row.enabled_markets);
+    const rows: TelegramSettingsButton[][] = [];
+    for (let i = 0; i < MARKETS.length; i += 2) {
+      rows.push(MARKETS.slice(i, i + 2).map((market) => ({
+        text: `${enabled.includes(market) ? "📰" : "▫️"} ${reportMarketLabel(row, market, lang)}`,
+        callback_data: `gmib:sourceaddmarket:${market}`,
+      })));
+    }
+    rows.push([backButton(lang, "sources")]);
+    return rows;
+  }
+
+  if (page === "sourcelink") {
+    return [[backButton(lang, "sourceadd")]];
+  }
+
+  if (page === "sourceconfirm") {
+    return [
+      [{
+        text: fa ? "✅ آره، ثبتش کن" : "✅ Yes, add it",
+        callback_data: "gmib:sourceconfirm",
+      }],
+      [{
+        text: fa ? "✖️ نه، لغو" : "✖️ Cancel",
+        callback_data: "gmib:sourcecancel",
+      }],
+    ];
+  }
+
+  if (page === "sourcedelete") {
+    const sourceId = pageInput.split(":")[1] ?? "";
+    return [
+      [{
+        text: fa ? "🗑 آره، حذفش کن" : "🗑 Yes, delete it",
+        callback_data: `gmib:deletesource:${sourceId}`,
+      }],
+      [backButton(lang, "sources")],
+    ];
+  }
+
   return [
     [
       { text: fa ? "📊 بازارها" : "📊 Markets", callback_data: "gmib:markets" },
@@ -363,15 +496,16 @@ export function telegramSettingsKeyboard(
     ],
     [
       { text: fa ? "🔔 هشدارها" : "🔔 Alerts", callback_data: "gmib:alerts" },
-      { text: fa ? "🌐 زبان" : "🌐 Language", callback_data: "gmib:language" },
+      { text: fa ? "📰 منبع خبر" : "📰 News sources", callback_data: "gmib:sources" },
     ],
     [
+      { text: fa ? "🌐 زبان" : "🌐 Language", callback_data: "gmib:language" },
       {
         text: fa ? "🧪 تست گزارش" : "🧪 Test report",
         callback_data: "gmib:test",
       },
-      { text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: dashboardUrl },
     ],
+    [{ text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: dashboardUrl }],
     [{ text: fa ? "✖️ بستن" : "✖️ Close", callback_data: "gmib:close" }],
   ];
 }
@@ -449,6 +583,79 @@ export function telegramSettingsText(
     return fa
       ? `<b>ℹ️ ساعت‌ها</b>\n\nهمه به وقت ${zone} هستند.`
       : `<b>ℹ️ Times</b>\n\nAll use ${zone} time.`;
+  }
+
+  if (page === "sources") {
+    const sources = (row._sources ?? []).slice(0, 20);
+    const defaultsNote = row.source_selection_mode === "explicit" && sources.length
+      ? (fa
+        ? "انتخاب اختصاصی داشبورد فعال است؛ منبع‌های پیش‌فرض جدا از این فهرست‌اند."
+        : "The dashboard's exact selection is active; defaults are separate from this list.")
+      : (fa
+        ? "منبع‌های پیش‌فرض GMIB هم فعال‌اند."
+        : "GMIB default sources are active too.");
+    const lines = sources.map((source) => {
+      const market = isMarket(source.category)
+        ? reportMarketLabel(row, source.category, lang)
+        : source.category;
+      const state = !source.enabled || !source.active
+        ? (fa ? "خاموش" : "off")
+        : source.healthy
+          ? (fa ? "سالم" : "healthy")
+          : (fa
+            ? `خراب — ${sourceHealthReason(source.health_error, lang)}`
+            : `broken — ${sourceHealthReason(source.health_error, lang)}`);
+      return `${sourceStatusIcon(source)} <b>${isolateAuto(escapeTelegramHtml(source.name))}</b> · ${escapeTelegramHtml(market)} · ${escapeTelegramHtml(state)}`;
+    });
+    return [
+      fa ? "<b>📰 منبع خبر</b>" : "<b>📰 News sources</b>",
+      "",
+      ...(lines.length
+        ? lines
+        : [fa ? "هنوز منبع تازه‌ای برای این چت ثبت نشده." : "No custom source yet for this chat."]),
+      "",
+      defaultsNote,
+      fa
+        ? "روی منبع بزن تا روشن یا خاموش شود؛ 🗑 حذف هم پاکش می‌کند."
+        : "Tap a source to turn it on or off; 🗑 Delete removes it.",
+    ].join("\n");
+  }
+  if (page === "sourceadd") {
+    return fa
+      ? "<b>➕ منبع تازه</b>\n\nاین منبع برای کدام بازار است؟"
+      : "<b>➕ New source</b>\n\nWhich market is this source for?";
+  }
+  if (page === "sourcelink") {
+    const market = sourceMarketFromPage(pageInput) ?? "crypto";
+    const label = reportMarketLabel(row, market, lang);
+    return fa
+      ? `<b>📰 منبع ${escapeTelegramHtml(label)}</b>\n\nلینک خوراک خبر را همین‌جا بفرست؛ یعنی لینک <b>RSS</b>، <b>Atom</b> یا <b>JSON خبری</b> که با <code>https://</code> شروع شود.\nمثلاً: <code>https://example.com/feed</code>\n\nلینک صفحه معمولی سایت کار نمی‌کند. رمز یا کلید API را داخل لینک نگذار.`
+      : `<b>📰 ${escapeTelegramHtml(label)} source</b>\n\nSend the news-feed link here: an <b>RSS</b>, <b>Atom</b>, or <b>news JSON</b> link starting with <code>https://</code>.\nFor example: <code>https://example.com/feed</code>\n\nA normal web-page link will not work. Do not put a password or API key in the link.`;
+  }
+  if (page === "sourceconfirm") {
+    const pending = row._pendingSource;
+    if (!pending) {
+      return fa
+        ? "<b>📰 منبع خبر</b>\n\nاین درخواست تمام شده؛ دوباره منبع را اضافه کن."
+        : "<b>📰 News source</b>\n\nThat request expired; add the source again.";
+    }
+    const market = isMarket(pending.market)
+      ? reportMarketLabel(row, pending.market, lang)
+      : pending.market;
+    const latest = pending.latestTitle
+      ? `\n${fa ? "آخرین خبر" : "Latest"}: <b>${isolateAuto(escapeTelegramHtml(pending.latestTitle.slice(0, 220)))}</b>`
+      : "";
+    return fa
+      ? `<b>🟢 منبع سالم است</b>\n\nنام: <b>${isolateAuto(escapeTelegramHtml(pending.name))}</b>\nبازار: <b>${escapeTelegramHtml(market)}</b>\nقالب: <b>${escapeTelegramHtml(pending.format.toUpperCase())}</b> · ${pending.itemCount.toLocaleString("fa-IR")} خبر${latest}\n\nثبتش کنم؟`
+      : `<b>🟢 Source is healthy</b>\n\nName: <b>${isolateAuto(escapeTelegramHtml(pending.name))}</b>\nMarket: <b>${escapeTelegramHtml(market)}</b>\nFormat: <b>${escapeTelegramHtml(pending.format.toUpperCase())}</b> · ${pending.itemCount} items${latest}\n\nAdd it?`;
+  }
+  if (page === "sourcedelete") {
+    const sourceId = pageInput.split(":")[1] ?? "";
+    const source = (row._sources ?? []).find((item) => item.id === sourceId);
+    const name = source?.name ?? (fa ? "این منبع" : "this source");
+    return fa
+      ? `<b>🗑 حذف منبع؟</b>\n\n<b>${isolateAuto(escapeTelegramHtml(name))}</b> از این چت پاک شود؟`
+      : `<b>🗑 Delete source?</b>\n\nRemove <b>${isolateAuto(escapeTelegramHtml(name))}</b> from this chat?`;
   }
 
   const enabled = normalizeEnabledMarkets(row.enabled_markets);

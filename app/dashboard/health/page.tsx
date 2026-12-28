@@ -27,7 +27,8 @@ import {
 } from "@/lib/source-health";
 
 interface Source {
-  id: string; owner_id: string | null; name: string; category: string;
+  id: string; owner_id: string | null; owner_chat_id: string | null;
+  name: string; category: string;
   language: string | null; kind: string; website: string | null;
   feed_url: string | null; status: string; reliability: number | null;
   active: boolean;
@@ -95,7 +96,7 @@ export default function HealthPage() {
     setLoadError(null);
     const [sourceResult, healthResult, successResult] = await Promise.all([
       supabase.from("news_sources")
-        .select("id,owner_id,name,category,language,kind,website,feed_url,status,reliability,active")
+        .select("id,owner_id,owner_chat_id,name,category,language,kind,website,feed_url,status,reliability,active")
         .order("category, name"),
       supabase.from("source_health")
         .select("id,source_id,checked_at,ok,latency_ms,error")
@@ -154,8 +155,9 @@ export default function HealthPage() {
       state: dashboardSourceHealthState(source, latest, nowMs),
       successRate: recentSuccessRate(history),
       averageLatency: averageLatencyMs(history),
-      scope: source.owner_id === null ? "default"
-        : source.owner_id === user?.id ? "mine" : "users",
+      scope: source.owner_chat_id !== null ? "mine"
+        : source.owner_id === null ? "default"
+          : source.owner_id === user?.id ? "mine" : "users",
     };
   }), [historyBySource, lastSuccessBySource, latestBySource, nowMs, sources, user]);
 
@@ -221,8 +223,8 @@ export default function HealthPage() {
           </p>
           <p className="mt-1 text-xs leading-6 text-purple-400">
             {isAdmin
-              ? "به‌عنوان مدیر اصلی، منابع پیش‌فرض، شخصی خودتان و منابع کاربران را می‌بینید."
-              : "منابع پیش‌فرض GMIB و منابع شخصی خودتان را می‌بینید؛ منابع شخصی کاربران دیگر نمایش داده نمی‌شوند."}
+              ? "به‌عنوان مدیر اصلی، منابع پیش‌فرض، شخصی، گروه‌ها/کانال‌ها و کاربران را می‌بینید."
+              : "منابع پیش‌فرض GMIB، شخصی خودتان و گروه‌ها/کانال‌هایتان را می‌بینید؛ منابع دیگران نمایش داده نمی‌شوند."}
           </p>
         </div>
         <Button type="button" variant="outline"
@@ -299,7 +301,7 @@ export default function HealthPage() {
               <SelectContent>
                 <SelectItem value="all">همه منابع</SelectItem>
                 <SelectItem value="default">پیش‌فرض GMIB</SelectItem>
-                <SelectItem value="mine">شخصی من</SelectItem>
+                <SelectItem value="mine">شخصی و چت‌های من</SelectItem>
                 {isAdmin && <SelectItem value="users">منابع کاربران</SelectItem>}
               </SelectContent>
             </Select>
@@ -382,8 +384,9 @@ export default function HealthPage() {
             const { source, latest, state } = item;
             const isOpen = openSourceIds?.includes(source.id) ?? false;
             const detailsId = `source-health-details-${source.id}`;
-            const scopeLabel = item.scope === "default" ? "پیش‌فرض GMIB"
-              : item.scope === "mine" ? "شخصی من" : "منبع کاربر";
+            const scopeLabel = source.owner_chat_id !== null ? "منبع گروه/کانال"
+              : item.scope === "default" ? "پیش‌فرض GMIB"
+                : item.scope === "mine" ? "شخصی من" : "منبع کاربر";
             return (
               <Card key={source.id} className="overflow-hidden border-purple-900/50 bg-[#1a1033]">
                 <button type="button"
