@@ -12,7 +12,8 @@ import {
   authorizeOnboardingCallback, type OnboardingChoice,
 } from "../_shared/onboarding.ts";
 import {
-  normalizeTelegramSettingsPage, telegramSettingsKeyboard, telegramSettingsText,
+  MAX_REPORT_TIMES_PER_MARKET, normalizeTelegramSettingsPage,
+  parseCustomScheduleCommand, telegramSettingsKeyboard, telegramSettingsText,
 } from "../_shared/telegram-settings.ts";
 import { alertSettingsToJson, normalizeAlertSettings } from "../_shared/alerts.ts";
 import {
@@ -103,7 +104,7 @@ const marketNames: Record<string, { fa: string; en: string }> = MARKET_LABELS;
 const messages = {
   fa: {
     start: "سلام! GMIB هستم؛ اخبار و قیمت بازار را کوتاه و با منبع می‌فرستم.\n\nبرای تنظیم این گروه: /settings",
-    help: "<b>❓ راهنمای مدیر گروه</b>\n\n/settings — بازارها، ساعت گزارش و هشدارها\n/report — ارسال فوری گزارش\n/ask سؤال — پاسخ با منبع در همین گروه\n/claim CODE — اتصال گروه به داشبورد\n\nقیمت، خبر و تقویم شخصی در چت خصوصی GMIB است.",
+    help: "<b>❓ راهنمای مدیر گروه</b>\n\n/settings — بازارها، ساعت گزارش و هشدارها\n/scheduletime crypto 09:45 — ساعت دلخواه\n/report — ارسال فوری گزارش\n/ask سؤال — پاسخ با منبع در همین گروه\n/claim CODE — اتصال گروه به داشبورد\n\nقیمت، خبر و تقویم شخصی در چت خصوصی GMIB است.",
     settings: (c: string) => `تنظیمات «${c}»`,
     language: "زبان تنظیم شد.",
     languageCurrent: "زبان فعلی: فارسی. برای تغییر: /language en",
@@ -129,7 +130,7 @@ const messages = {
   },
   en: {
     start: "Hello! I am GMIB — short, sourced market news and prices.\n\nConfigure this group with /settings.",
-    help: "<b>❓ Group admin help</b>\n\n/settings — markets, report times, and alerts\n/report — send a report now\n/ask question — sourced answer in this group\n/claim CODE — connect this group to the dashboard\n\nPersonal prices, headlines, and calendar are in GMIB private chat.",
+    help: "<b>❓ Group admin help</b>\n\n/settings — markets, report times, and alerts\n/scheduletime crypto 09:45 — custom time\n/report — send a report now\n/ask question — sourced answer in this group\n/claim CODE — connect this group to the dashboard\n\nPersonal prices, headlines, and calendar are in GMIB private chat.",
     settings: (c: string) => `Settings for "${c}"`,
     language: "Language updated.",
     languageCurrent: "Current: English. To switch: /language fa",
@@ -1854,6 +1855,49 @@ async function sendGroupPrivateRedirect(
   });
 }
 
+
+async function handlePrivateCustomSchedule(msg: any): Promise<boolean> {
+  const parsed = parseCustomScheduleCommand(msg.text ?? "");
+  if (!parsed?.target || !msg.from) return false;
+  const prefs = await loadPrivatePreferences(msg);
+  const lang = prefs.language;
+  const fail = (fa: string, en: string) =>
+    sendPrivateMessage(msg.chat.id, lang === "en" ? en : fa, privateErrorKeyboard(lang));
+  const target = await resolveTelegramChat(parsed.target);
+  if (!target || !["channel", "group", "supergroup"].includes(target.type)) {
+    await fail("گروه یا کانال پیدا نشد.", "Group or channel not found.");
+    return true;
+  }
+  if (!(await isAdmin(String(target.id), msg.from.id))) {
+    await fail(
+      "فقط سازنده یا مدیر همان گروه/کانال می‌تواند ساعت گزارش را تغییر دهد.",
+      "Only that group/channel's creator or an admin can change report times.",
+    );
+    return true;
+  }
+  const me = await tg("getMe", {});
+  const botMember = me?.result?.id
+    ? await tg("getChatMember", { chat_id: target.id, user_id: me.result.id })
+    : null;
+  if (!["administrator", "member"].includes(botMember?.result?.status)) {
+    await fail("اول GMIB را به گروه/کانال اضافه کن.", "Add GMIB to the group/channel first.");
+    return true;
+  }
+  const registered = await registerChat(target, botMember.result.status);
+  const row = await loadChatSettings(registered.chat_id);
+  try {
+    const result = await addScheduleTime(row, parsed.market, parsed.timeOfDay);
+    await renderSettings(
+      msg.chat.id, undefined, "schedule",
+      scheduleNotice(lang, result, parsed.market, parsed.timeOfDay),
+      registered.chat_id,
+    );
+  } catch {
+    await fail("ذخیره ساعت ناموفق بود؛ دوباره تلاش کن.", "Could not save the time; try again.");
+  }
+  return true;
+}
+
 async function handleCommand(msg: any): Promise<void> {
   const chat = msg.chat;
   if (!chat) return;
@@ -1862,6 +1906,7 @@ async function handleCommand(msg: any): Promise<void> {
     const channelClaim = parseChannelClaimCommand(text);
     const startPayload = /^\/start(?:@\w+)?\s+(\S+)$/i.exec(text.trim())?.[1];
     const setupMatch = /^\/setup(?:@\w+)?\s+(@[A-Za-z0-9_]{5,32}|-\d+)$/i.exec(text.trim());
+    if (await handlePrivateCustomSchedule(msg)) return;
     if (channelClaim) await handleChannelClaim(msg, channelClaim.code, channelClaim.target);
     else if (startPayload?.startsWith("setup_")) await handlePrivateSetup(msg, startPayload.slice("setup_".length));
     else if (setupMatch) await handlePrivateSetup(msg, setupMatch[1]);
@@ -1922,7 +1967,7 @@ async function handleCommand(msg: any): Promise<void> {
       return;
     }
   }
-  const configCommands = ["/settings", "/report", "/language", "/markets", "/timezone"];
+  const configCommands = ["/settings", "/report", "/language", "/markets", "/timezone", "/scheduletime"];
   if (chat.type === "channel" && configCommands.includes(command)) return;
   if (configCommands.includes(command) && (!from || !(await isAdmin(String(chat.id), from.id)))) {
     const username = await getBotUsername();
@@ -1995,6 +2040,30 @@ async function handleCommand(msg: any): Promise<void> {
           dashboardButton(lang),
         ]] },
       });
+    }
+  } else if (command === "/scheduletime") {
+    const parsed = parseCustomScheduleCommand(text);
+    if (!parsed || parsed.target) {
+      await renderSettings(
+        chat.id, undefined, "scheduleadd",
+        lang === "fa"
+          ? "دستور ساعت دلخواه این است: /scheduletime crypto 09:45"
+          : "Custom-time command: /scheduletime crypto 09:45",
+      );
+    } else {
+      const settingsRow = await loadChatSettings(chat.id);
+      try {
+        const result = await addScheduleTime(settingsRow, parsed.market, parsed.timeOfDay);
+        await renderSettings(
+          chat.id, undefined, "schedule",
+          scheduleNotice(lang, result, parsed.market, parsed.timeOfDay),
+        );
+      } catch {
+        await renderSettings(
+          chat.id, undefined, "schedule",
+          lang === "fa" ? "ذخیره ساعت ناموفق بود؛ دوباره تلاش کن." : "Could not save the time; try again.",
+        );
+      }
     }
   } else if (command === "/timezone") {
     const arg = text.trim().split(/\s+/)[1];
@@ -2075,6 +2144,118 @@ async function handleCommand(msg: any): Promise<void> {
   }
 }
 
+
+async function ensureScheduleMarketEnabled(row: any, market: string): Promise<void> {
+  if (!normalizeEnabledMarkets(row.enabled_markets).includes(market as any)) {
+    const { error } = await db.from("chats").update({
+      enabled_markets: [...normalizeEnabledMarkets(row.enabled_markets), market],
+      is_active: true,
+      ...(market === "commodities"
+        ? { asset_preferences: row.asset_preferences ?? { commodities: ["gold", "oil"] } }
+        : {}),
+    }).eq("id", row.id);
+    if (error) throw error;
+  }
+}
+
+type AddScheduleResult = "added" | "enabled" | "duplicate" | "limit";
+
+async function addScheduleTime(
+  row: any,
+  market: string,
+  timeOfDay: string,
+): Promise<AddScheduleResult> {
+  const schedules = row._schedules ?? [];
+  const existing = schedules.find((item: any) =>
+    item.report_type === market && item.time_of_day === timeOfDay);
+  if (existing?.enabled &&
+      normalizeEnabledMarkets(row.enabled_markets).includes(market as any)) {
+    return "duplicate";
+  }
+  if (!existing &&
+      schedules.filter((item: any) => item.report_type === market).length >=
+        MAX_REPORT_TIMES_PER_MARKET) {
+    return "limit";
+  }
+  await ensureScheduleMarketEnabled(row, market);
+  const { error } = await db.from("schedules").upsert(
+    { chat_id: row.id, report_type: market, time_of_day: timeOfDay, enabled: true },
+    { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: false },
+  );
+  if (error) throw error;
+  return existing ? "enabled" : "added";
+}
+
+async function toggleScheduleTime(
+  row: any,
+  market: string,
+  timeOfDay: string,
+): Promise<boolean> {
+  const schedule = (row._schedules ?? []).find((item: any) =>
+    item.report_type === market && item.time_of_day === timeOfDay);
+  if (!schedule) return false;
+  const currentlyOn = schedule.enabled &&
+    normalizeEnabledMarkets(row.enabled_markets).includes(market as any);
+  if (!currentlyOn) await ensureScheduleMarketEnabled(row, market);
+  const { error } = await db.from("schedules")
+    .update(currentlyOn ? { enabled: false, next_run_at: null } : { enabled: true })
+    .eq("chat_id", row.id).eq("report_type", market).eq("time_of_day", timeOfDay);
+  if (error) throw error;
+  return true;
+}
+
+function scheduleNotice(
+  lang: "fa" | "en",
+  result: AddScheduleResult,
+  market: string,
+  timeOfDay: string,
+): string {
+  const label = MARKET_LABELS[market as keyof typeof MARKET_LABELS]?.[lang] ?? market;
+  const time = lang === "fa"
+    ? timeOfDay.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])
+    : timeOfDay;
+  if (result === "duplicate") {
+    return lang === "fa"
+      ? `✅ ساعت ${time} برای ${label} از قبل فعال بود؛ تکراری ساخته نشد.`
+      : `✅ ${label} at ${time} was already on; no duplicate was created.`;
+  }
+  if (result === "limit") {
+    return lang === "fa"
+      ? `برای هر بازار حداکثر ${MAX_REPORT_TIMES_PER_MARKET} ساعت می‌توانی داشته باشی.`
+      : `Each market can have at most ${MAX_REPORT_TIMES_PER_MARKET} report times.`;
+  }
+  return lang === "fa"
+    ? `✅ ساعت ${time} برای ${label} فعال شد.`
+    : `✅ ${label} report at ${time} is on.`;
+}
+
+function targetScheduleKeyboard(
+  keyboard: any[][],
+  targetChatId: number | string,
+): any[][] {
+  const mapCallback = (callback: string): string => {
+    const parts = callback.split(":");
+    if (parts[0] !== "gmib") return callback;
+    if (parts[1] === "menu") return buildOnboardingCallback("menu", targetChatId);
+    if (["schedule", "scheduleadd", "scheduleinfo"].includes(parts[1])) {
+      return buildOnboardingCallback(parts[1] as any, targetChatId);
+    }
+    if (parts[1] === "scheduleaddmarket") {
+      return buildOnboardingCallback("schedulemarket", targetChatId, parts[2]);
+    }
+    if (parts[1] === "addscheduletime") {
+      return buildOnboardingCallback("schedulepreset", targetChatId, `${parts[2]}_${parts[3]}`);
+    }
+    if (parts[1] === "togglescheduletime") {
+      return buildOnboardingCallback("scheduletoggle", targetChatId, `${parts[2]}_${parts[3]}`);
+    }
+    return callback;
+  };
+  return keyboard.map((row) => row.map((button) => button.callback_data
+    ? { ...button, callback_data: mapCallback(button.callback_data) }
+    : button));
+}
+
 async function loadChatSettings(chatId: number): Promise<any> {
   const { data: row } = await db.from("chats").select("*").eq("chat_id", chatId).maybeSingle();
   if (!row) return null;
@@ -2087,19 +2268,22 @@ async function renderSettings(
   messageId: number | undefined,
   page: string,
   notice?: string,
+  targetChatId: number = chatId,
 ): Promise<void> {
-  const row = await loadChatSettings(chatId);
+  const row = await loadChatSettings(targetChatId);
   if (!row) return;
   const lang = row.language === "en" ? "en" : "fa";
-  const normalized = normalizeTelegramSettingsPage(page);
+  const normalized = page.startsWith("scheduletime:")
+    ? page
+    : normalizeTelegramSettingsPage(page);
+  let keyboard = telegramSettingsKeyboard(lang, normalized, row, DASHBOARD_URL);
+  if (targetChatId !== chatId) keyboard = targetScheduleKeyboard(keyboard, targetChatId);
   const payload: any = {
     chat_id: chatId,
     text: `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${telegramSettingsText(lang, normalized, row)}`,
     parse_mode: "HTML",
     disable_web_page_preview: true,
-    reply_markup: {
-      inline_keyboard: telegramSettingsKeyboard(lang, normalized, row, DASHBOARD_URL),
-    },
+    reply_markup: { inline_keyboard: keyboard },
   };
   if (messageId) payload.message_id = messageId;
   await tg(messageId ? "editMessageText" : "sendMessage", payload);
@@ -2360,6 +2544,33 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
         });
       }
       return true;
+    } else if (["schedule", "scheduleadd", "scheduleinfo"].includes(parsed.action)) {
+      await renderSettings(callbackChat.id, messageId, parsed.action, undefined, row.chat_id);
+      await answer();
+      return true;
+    } else if (parsed.action === "schedulemarket" && parsed.value) {
+      await renderSettings(
+        callbackChat.id, messageId, `scheduletime:${parsed.value}`, undefined, row.chat_id,
+      );
+      await answer();
+      return true;
+    } else if (
+      (parsed.action === "schedulepreset" || parsed.action === "scheduletoggle") &&
+      parsed.value
+    ) {
+      const [market, compactTime] = parsed.value.split("_");
+      const timeOfDay = `${compactTime.slice(0, 2)}:${compactTime.slice(2)}`;
+      const settingsRow = await loadChatSettings(row.chat_id);
+      let notice: string | undefined;
+      if (parsed.action === "schedulepreset") {
+        const result = await addScheduleTime(settingsRow, market, timeOfDay);
+        notice = scheduleNotice(lang, result, market, timeOfDay);
+      } else {
+        await toggleScheduleTime(settingsRow, market, timeOfDay);
+      }
+      await renderSettings(callbackChat.id, messageId, "schedule", notice, row.chat_id);
+      await answer();
+      return true;
     } else if (parsed.action === "help") {
       await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیران می‌توانند تنظیمات را تغییر دهند.");
       return true;
@@ -2484,51 +2695,46 @@ async function handleSettingsCallback(q: any): Promise<void> {
     if (page === "togglecalpin") cfg.pinRedCalendarEvents = !cfg.pinRedCalendarEvents;
     await db.from("chats").update({ alert_settings: alertSettingsToJson(cfg) }).eq("id", row.id);
     await renderSettings(chatId, messageId, "alerts");
+  } else if (page === "scheduleadd") {
+    await renderSettings(chatId, messageId, "scheduleadd");
+  } else if (page === "scheduleaddmarket" && markets.includes(action[2] as any)) {
+    await renderSettings(chatId, messageId, `scheduletime:${action[2]}`);
   } else if (
-    (page === "togglescheduletime" || page === "adddefaults") &&
+    (page === "togglescheduletime" || page === "addscheduletime" || page === "adddefaults") &&
     markets.includes(action[2] as any)
   ) {
-    const market = action[2];
-    const ensureMarketEnabled = async () => {
-      if (!normalizeEnabledMarkets(row.enabled_markets).includes(market as any)) {
-        await db.from("chats").update({
-          enabled_markets: [...normalizeEnabledMarkets(row.enabled_markets), market],
-          is_active: true,
-          ...(market === "commodities"
-            ? { asset_preferences: row.asset_preferences ?? { commodities: ["gold", "oil"] } }
-            : {}),
-        }).eq("id", row.id);
-      }
-    };
-    if (page === "adddefaults") {
-      await ensureMarketEnabled();
-      await db.from("schedules").upsert(
-        buildDefaultScheduleRows(row.id, [market as any]),
-        { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: true },
-      );
-    } else {
-      const compactTime = action[3] ?? "";
-      const timeOfDay = /^(?:[01]\d|2[0-3])[0-5]\d$/.test(compactTime)
-        ? `${compactTime.slice(0, 2)}:${compactTime.slice(2)}`
-        : null;
-      const schedule = timeOfDay
-        ? row._schedules.find((item: any) =>
-            item.report_type === market && item.time_of_day === timeOfDay)
-        : null;
-      if (schedule && timeOfDay) {
-        const currentlyOn = schedule.enabled &&
-          normalizeEnabledMarkets(row.enabled_markets).includes(market as any);
-        if (!currentlyOn) await ensureMarketEnabled();
-        await db.from("schedules")
-          .update(currentlyOn
-            ? { enabled: false, next_run_at: null }
-            : { enabled: true })
-          .eq("chat_id", row.id)
-          .eq("report_type", market)
-          .eq("time_of_day", timeOfDay);
-      }
+    // Telegram can retry a callback; claim it once so a toggle is not
+    // applied twice for one tap.
+    if (!(await claimOnboardingEvent(row.id, "callback", `callback:${q.id}`, userId))) {
+      await renderSettings(chatId, messageId, "schedule");
+      await answer();
+      return;
     }
-    await renderSettings(chatId, messageId, "schedule");
+    const market = action[2];
+    let notice: string | undefined;
+    try {
+      if (page === "adddefaults") {
+        await ensureScheduleMarketEnabled(row, market);
+        await db.from("schedules").upsert(
+          buildDefaultScheduleRows(row.id, [market as any]),
+          { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: true },
+        );
+      } else {
+        const compactTime = action[3] ?? "";
+        const timeOfDay = /^(?:[01]\d|2[0-3])[0-5]\d$/.test(compactTime)
+          ? `${compactTime.slice(0, 2)}:${compactTime.slice(2)}`
+          : null;
+        if (timeOfDay && page === "addscheduletime") {
+          const result = await addScheduleTime(row, market, timeOfDay);
+          notice = scheduleNotice(lang, result, market, timeOfDay);
+        } else if (timeOfDay) {
+          await toggleScheduleTime(row, market, timeOfDay);
+        }
+      }
+    } catch {
+      notice = fa ? "ذخیره ساعت ناموفق بود؛ دوباره تلاش کن." : "Could not save the time; try again.";
+    }
+    await renderSettings(chatId, messageId, "schedule", notice);
   } else if (page === "toggleschedule" && markets.includes(action[2] as any)) {
     const market = action[2];
     const currentRows = row._schedules.filter((s: any) => s.report_type === market);
