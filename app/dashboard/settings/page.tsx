@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle, Bot, CalendarClock, ChevronDown, Copy, Heart,
@@ -17,6 +17,8 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { DashboardLoading } from "@/components/dashboard-loading";
+import { readDashboardCache, writeDashboardCache } from "@/lib/dashboard-cache";
 import {
   LANGUAGE_LABELS_FA,
   changedConfigRows,
@@ -42,13 +44,15 @@ function readStoredSections(): string[] | null {
 
 export default function SettingsPage() {
   const { toast } = useToast();
-  const { role, loading: authLoading } = useAuth();
+  const { session, role, loading: authLoading } = useAuth();
   const isMainAdmin = role === "main_admin";
-  const [loading, setLoading] = useState(true);
+  const preloadStartedFor = useRef<string | null>(null);
+  const cached = readDashboardCache<DashboardConfigSnapshot>("settings");
+  const [loading, setLoading] = useState(!cached);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<DashboardConfigSnapshot>(DEFAULT_SNAPSHOT);
-  const [language, setLanguage] = useState<DashboardLanguage>("fa");
+  const [snapshot, setSnapshot] = useState<DashboardConfigSnapshot>(cached ?? DEFAULT_SNAPSHOT);
+  const [language, setLanguage] = useState<DashboardLanguage>(cached?.language ?? "fa");
   const [confirming, setConfirming] = useState(false);
   const [openSections, setOpenSections] = useState<string[] | null>(null);
 
@@ -59,12 +63,12 @@ export default function SettingsPage() {
   const changedRows = changedConfigRows(snapshot, language);
   const needsConfirm = languageChangeNeedsConfirm(snapshot, language);
 
-  const load = useCallback(async () => {
-    if (!isMainAdmin) {
+  const load = useCallback(async (preload = false) => {
+    if (!isMainAdmin && !preload) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!readDashboardCache("settings")) setLoading(true);
     setLoadError(null);
     const { data, error } = await supabase.from("app_settings")
       .select("key, value").eq("key", "default_language").maybeSingle();
@@ -74,6 +78,7 @@ export default function SettingsPage() {
     } else {
       const next = normalizeDashboardLanguage(data?.value);
       setSnapshot(next);
+      if (isMainAdmin) writeDashboardCache("settings", next);
       setLanguage(next.language);
       setConfirming(false);
     }
@@ -81,8 +86,16 @@ export default function SettingsPage() {
   }, [isMainAdmin]);
 
   useEffect(() => {
-    if (!authLoading && role !== null) void load();
-  }, [authLoading, role, load]);
+    // Start the data queries while the role query is still running. RLS
+    // protects the data and nothing renders until main_admin is verified.
+    const userId = session?.user?.id;
+    if (!authLoading && userId && role === null && preloadStartedFor.current !== userId) {
+      preloadStartedFor.current = userId;
+      void load(true);
+    } else if (!authLoading && role !== null && preloadStartedFor.current !== userId) {
+      void load();
+    }
+  }, [authLoading, role, load, session]);
 
   useEffect(() => {
     if (openSections === null) {
@@ -123,7 +136,9 @@ export default function SettingsPage() {
       const { error } = await supabase.from("app_settings")
         .upsert(changedRows, { onConflict: "key" });
       if (error) throw new Error(error.message);
-      setSnapshot({ language, missing: false, invalid: false });
+      const next = { language, missing: false, invalid: false };
+      setSnapshot(next);
+      if (isMainAdmin) writeDashboardCache("settings", next);
       setConfirming(false);
       toast({
         title: "تنظیمات عمومی ذخیره شد",
@@ -155,12 +170,7 @@ export default function SettingsPage() {
   };
 
   if (authLoading || role === null || loading) {
-    return (
-      <div dir="rtl" lang="fa" className="py-12 text-center text-sm text-purple-300"
-        role="status" aria-live="polite">
-        در حال بارگذاری تنظیمات…
-      </div>
-    );
+    return <DashboardLoading title="تنظیمات" />;
   }
 
   if (!isMainAdmin) {

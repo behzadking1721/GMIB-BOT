@@ -89,7 +89,7 @@
   --gmib-surface-2: #1f1538;
   --gmib-border: rgba(139, 92, 246, 0.28);
   --gmib-text: #f5f0ff;
-  --gmib-muted: #c4b5e8;
+  --gmib-muted: #ddd6fe;
   --market-crypto: #fb923c;
   --market-forex: #38bdf8;
   --market-stocks: #4ade80;
@@ -122,3 +122,19 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Readability pass: Persian UI needs a larger optical size and brighter
+   secondary text than the default purple scale on the navy surfaces. */
+body {
+  font-family: var(--font-vazirmatn), system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.8;
+  letter-spacing: 0;
+}
+.text-purple-500 { color: #c4b5fd; }
+.text-purple-400 { color: #d8ccff; }
+.text-purple-300 { color: #e9e4ff; }
+.text-purple-200 { color: #f3efff; }
+.text-slate-400, .text-slate-500 { color: #cbd5e1; }
+input, textarea, select { font-size: 16px; }
+input::placeholder, textarea::placeholder { color: #c4b5fd; opacity: 0.9; }
