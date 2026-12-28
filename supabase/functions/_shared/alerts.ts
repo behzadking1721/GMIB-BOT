@@ -62,7 +62,9 @@ export function normalizeAlertSettings(raw: unknown, breakingNewsEnabled = true)
   const r = raw && typeof raw === "object" && !Array.isArray(raw)
     ? raw as Record<string, unknown> : {};
   return {
-    breakingEnabled: bool(r.breaking_enabled, breakingNewsEnabled),
+    // chats.breaking_news_enabled is the single source of truth; ignore
+    // any stale breaking_enabled copy inside alert_settings JSON.
+    breakingEnabled: breakingNewsEnabled,
     calendarEnabled: bool(r.calendar_enabled, true),
     sharpMovesEnabled: bool(r.sharp_moves_enabled, true),
     pinImportant: bool(r.pin_important, false),

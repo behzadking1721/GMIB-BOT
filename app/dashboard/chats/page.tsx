@@ -291,7 +291,11 @@ export default function ChatsPage() {
   const alertSetting = (chat: Chat, key: string, fallback: unknown) =>
     chat.alert_settings && key in chat.alert_settings ? chat.alert_settings[key] : fallback;
   const updateAlertSettings = (chat: Chat, patch: Record<string, unknown>) =>
-    updateChat(chat, { alert_settings: { ...(chat.alert_settings ?? {}), ...patch } }, "تنظیمات هشدار ذخیره شد");
+    updateChat(chat, { alert_settings: {
+      ...(chat.alert_settings ?? {}), ...patch,
+      // Red-event pin depends on calendar alerts; keep the switches connected.
+      ...(patch.pin_red_calendar_events === true ? { calendar_enabled: true } : {}),
+    } }, "تنظیمات هشدار ذخیره شد");
 
   const saveSchedule = (
     chat: Chat,
