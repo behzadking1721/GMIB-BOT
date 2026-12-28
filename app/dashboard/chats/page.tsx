@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { MARKET_IDENTITY, marketChipStyle } from "@/lib/market-theme";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Copy, Link2, Send } from "lucide-react";
+import { ChevronDown, Copy, Link2, Search, Send } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   isValidTimeOfDay,
@@ -82,6 +82,21 @@ interface ChatSource { chat_id: string; source_id: string; enabled: boolean; }
 interface Source { id: string; name: string; owner_id: string | null; active: boolean; kind: string; }
 
 const TIME_ZONES = listTimeZones();
+const OPEN_CHATS_STORAGE_KEY = "gmib-groups-open-chats-v1";
+
+function normalizeSearch(value: string): string {
+  return value
+    .toLocaleLowerCase("fa-IR")
+    .replace(/[يى]/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .trim();
+}
+
+function chatTypeLabel(type: string): string {
+  return type === "channel" ? "کانال" : type === "private" ? "چت خصوصی" : "گروه";
+}
 
 function formatNextRun(chat: Chat, schedule: Schedule | undefined): string | null {
   if (!schedule?.enabled || !chat.is_active) return null;
@@ -117,6 +132,10 @@ export default function ChatsPage() {
   const [confirmChatId, setConfirmChatId] = useState<string | null>(null);
   const [sendingChatId, setSendingChatId] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<{ chatId: string; title: string; generatedAt: string; text: string } | null>(null);
+  const [openChatIds, setOpenChatIds] = useState<string[] | null>(null);
+  const [chatQuery, setChatQuery] = useState("");
+  const [chatTypeFilter, setChatTypeFilter] = useState("all");
+  const [chatStatusFilter, setChatStatusFilter] = useState("all");
 
   const [claimCode, setClaimCode] = useState<{ code: string; expiresAt: string; purpose: "group" | "channel" } | null>(null);
   const [generatingClaim, setGeneratingClaim] = useState(false);
@@ -198,6 +217,43 @@ export default function ChatsPage() {
   }, [toast]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (loading || openChatIds !== null) return;
+    let stored: string[] | null = null;
+    try {
+      const raw = window.localStorage.getItem(OPEN_CHATS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(parsed)) stored = parsed.filter((id): id is string => typeof id === "string");
+    } catch {
+      stored = null;
+    }
+    if (stored) {
+      const known = new Set(chats.map((chat) => chat.id));
+      setOpenChatIds(stored.filter((id) => known.has(id)));
+      return;
+    }
+    const needsSetup = chats
+      .filter((chat) => ["pending", "inferred"].includes(chat.onboarding_status ?? ""))
+      .map((chat) => chat.id);
+    setOpenChatIds(needsSetup.length ? needsSetup : chats.length === 1 ? [chats[0].id] : []);
+  }, [chats, loading, openChatIds]);
+
+  useEffect(() => {
+    if (openChatIds === null) return;
+    try {
+      window.localStorage.setItem(OPEN_CHATS_STORAGE_KEY, JSON.stringify(openChatIds));
+    } catch {
+      // Storage can be unavailable in some embedded browsers; the accordion still works.
+    }
+  }, [openChatIds]);
+
+  const toggleChatOpen = useCallback((chatId: string) => {
+    setOpenChatIds((current) => {
+      const open = current ?? [];
+      return open.includes(chatId) ? open.filter((id) => id !== chatId) : [...open, chatId];
+    });
+  }, []);
 
   const schedulesFor = useCallback(
     (chatId: string, market: Market) =>
@@ -447,6 +503,29 @@ export default function ChatsPage() {
     };
   };
 
+  const nextReportFor = (chat: Chat): string | null => {
+    if (!chat.is_active) return null;
+    const enabledMarkets = new Set(normalizeEnabledMarkets(chat.enabled_markets));
+    const nextSchedule = schedules
+      .filter((schedule) => schedule.chat_id === chat.id && schedule.enabled && enabledMarkets.has(schedule.report_type as Market))
+      .map((schedule) => ({ schedule, next: nextRunUtc(new Date(), schedule.time_of_day, chat.timezone || "Asia/Tehran") }))
+      .filter((item) => item.next)
+      .sort((a, b) => a.next!.getTime() - b.next!.getTime())[0]?.schedule;
+    return formatNextRun(chat, nextSchedule);
+  };
+
+  const normalizedQuery = normalizeSearch(chatQuery);
+  const visibleChats = chats.filter((chat) => {
+    if (chatTypeFilter !== "all" && chat.type !== chatTypeFilter) return false;
+    if (chatStatusFilter === "active" && !chat.is_active) return false;
+    if (chatStatusFilter === "inactive" && chat.is_active) return false;
+    if (!normalizedQuery) return true;
+    const markets = normalizeEnabledMarkets(chat.enabled_markets)
+      .map((market) => MARKET_LABELS[market].fa)
+      .join(" ");
+    return normalizeSearch(`${chat.title} ${chatTypeLabel(chat.type)} ${chat.chat_id} ${markets}`).includes(normalizedQuery);
+  });
+
   const disabled = isReadOnlyPreview || busyKey !== null;
 
   return (
@@ -533,33 +612,121 @@ export default function ChatsPage() {
         </Card>
       )}
 
+      {!loading && !loadError && chats.length > 1 && (
+        <Card className="mb-4 border-purple-900/50 bg-[#1a1033]">
+          <CardContent className="space-y-3 py-4">
+            <div className="relative">
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-purple-400" aria-hidden="true" />
+              <Input
+                value={chatQuery}
+                onChange={(event) => setChatQuery(event.target.value)}
+                aria-label="جست‌وجوی گروه یا کانال"
+                placeholder="جست‌وجوی نام گروه یا کانال…"
+                className="min-h-11 border-purple-800 bg-[#241546] ps-10"
+              />
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Select value={chatTypeFilter} onValueChange={setChatTypeFilter}>
+                <SelectTrigger aria-label="فیلتر نوع چت" className="min-h-11 border-purple-800 bg-[#241546]"><SelectValue /></SelectTrigger>
+                <SelectContent className="border-purple-800 bg-[#241546]">
+                  <SelectItem value="all">همه نوع‌ها</SelectItem>
+                  <SelectItem value="group">فقط گروه‌ها</SelectItem>
+                  <SelectItem value="channel">فقط کانال‌ها</SelectItem>
+                  <SelectItem value="private">فقط چت‌های خصوصی</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={chatStatusFilter} onValueChange={setChatStatusFilter}>
+                <SelectTrigger aria-label="فیلتر وضعیت چت" className="min-h-11 border-purple-800 bg-[#241546]"><SelectValue /></SelectTrigger>
+                <SelectContent className="border-purple-800 bg-[#241546]">
+                  <SelectItem value="all">فعال و خاموش</SelectItem>
+                  <SelectItem value="active">فقط فعال</SelectItem>
+                  <SelectItem value="inactive">فقط خاموش</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-purple-300">
+              <span>{visibleChats.length.toLocaleString("fa-IR")} از {chats.length.toLocaleString("fa-IR")} چت نمایش داده می‌شود.</span>
+              <span className="flex gap-2">
+                <Button type="button" size="sm" variant="outline" className="min-h-11 border-purple-700 text-purple-200"
+                  onClick={() => setOpenChatIds((current) => Array.from(new Set([...(current ?? []), ...visibleChats.map((chat) => chat.id)])))}>
+                  باز کردن همه
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="min-h-11 border-purple-700 text-purple-200"
+                  onClick={() => setOpenChatIds((current) => (current ?? []).filter((id) => !visibleChats.some((chat) => chat.id === id)))}>
+                  بستن همه
+                </Button>
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {!loading && !loadError && chats.length > 0 && visibleChats.length === 0 && (
+        <Card className="mb-4 border-purple-900/50 bg-[#1a1033]">
+          <CardContent className="space-y-3 py-8 text-center text-purple-300">
+            <p>گروه یا کانالی با این جست‌وجو و فیلتر پیدا نشد.</p>
+            <Button type="button" variant="outline" className="min-h-11 border-purple-700 text-purple-200"
+              onClick={() => { setChatQuery(""); setChatTypeFilter("all"); setChatStatusFilter("all"); }}>
+              پاک کردن جست‌وجو و فیلترها
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       <datalist id="gmib-timezones">
         {TIME_ZONES.map((zone) => <option key={zone} value={zone} />)}
       </datalist>
 
       <div className="space-y-4">
-        {chats.map((chat) => {
+        {visibleChats.map((chat) => {
           const enabledMarkets = normalizeEnabledMarkets(chat.enabled_markets);
           const summary = sourceSummary(chat);
+          const isOpen = openChatIds?.includes(chat.id) ?? false;
+          const nextReport = nextReportFor(chat);
+          const settingsId = `chat-settings-${chat.id}`;
+          const toggleId = `chat-toggle-${chat.id}`;
           const chosenTestMarket = (testMarket[chat.id] && enabledMarkets.includes(testMarket[chat.id] as Market)
             ? testMarket[chat.id]
             : enabledMarkets[0]) as Market | undefined;
           return (
             <Card key={chat.id} className="bg-[#1a1033] border-purple-900/50">
-              <CardHeader className="pb-2">
-                <CardTitle className="flex flex-wrap items-start justify-between gap-3 text-base">
-                  <span dir="auto" className="min-w-0 break-words">{chat.title}</span>
-                  <span className="flex items-center gap-2 text-xs font-normal text-purple-400">
-                    <Badge className={chat.is_active
-                      ? "border border-emerald-600/40 bg-emerald-500/20 text-emerald-300"
-                      : "border border-red-600/40 bg-red-500/20 text-red-300"}>
-                      {chat.is_active ? "فعال" : "خاموش"}
-                    </Badge>
-                    {chat.type === "channel" ? "کانال" : chat.type === "private" ? "چت خصوصی" : "گروه"} · <span dir="ltr">{chat.chat_id}</span>
-                  </span>
-                </CardTitle>
+              <CardHeader className="p-3 sm:p-4">
+                <div className="flex items-start gap-2">
+                  <button
+                    id={toggleId}
+                    type="button"
+                    aria-expanded={isOpen}
+                    aria-controls={settingsId}
+                    aria-label={`${isOpen ? "بستن" : "باز کردن"} تنظیمات ${chat.title}`}
+                    onClick={() => toggleChatOpen(chat.id)}
+                    className="min-h-11 min-w-0 flex-1 rounded-lg px-2 py-1 text-start focus:outline-none focus:ring-2 focus:ring-purple-400"
+                  >
+                    <span className="flex min-w-0 items-start gap-2">
+                      <ChevronDown className={`mt-1 h-5 w-5 shrink-0 text-purple-300 transition-transform ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+                      <span className="min-w-0 flex-1">
+                        <span dir="auto" className="block break-words text-base font-bold leading-7">{chat.title}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-normal text-purple-300">
+                          <Badge className={chat.is_active
+                            ? "border border-emerald-600/40 bg-emerald-500/20 text-emerald-300"
+                            : "border border-red-600/40 bg-red-500/20 text-red-300"}>
+                            {chat.is_active ? "فعال" : "خاموش"}
+                          </Badge>
+                          <span>{chatTypeLabel(chat.type)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{nextReport ? `گزارش بعدی: ${nextReport}` : chat.is_active ? "گزارش بعدی زمان‌بندی نشده" : "گزارش خودکار خاموش است"}</span>
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                  <div className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-purple-800/70 bg-white/5 px-2 sm:px-3">
+                    <Switch aria-label={`فعال بودن ${chat.title}`} checked={chat.is_active} disabled={disabled}
+                      onCheckedChange={(v) => updateChat(chat, { is_active: v }, v ? "چت فعال شد" : "چت خاموش شد؛ گزارشی ارسال نمی‌شود")} />
+                    <span className="hidden text-sm font-semibold sm:inline">فعال بودن چت</span>
+                  </div>
+                </div>
               </CardHeader>
-              <CardContent className="space-y-5">
+              {isOpen && (
+              <CardContent id={settingsId} role="region" aria-labelledby={toggleId} className="space-y-5 border-t border-purple-900/50 pt-5">
                 {chat.onboarding_status && chat.onboarding_status !== "legacy" && (
                   <div className="rounded-md border border-amber-400/40 bg-[#14264a] p-3 space-y-2">
                     <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -635,11 +802,6 @@ export default function ChatsPage() {
                     <Switch aria-label="خبر فوری" checked={chat.breaking_news_enabled} disabled={disabled}
                       onCheckedChange={(v) => updateChat(chat, { breaking_news_enabled: v })} />
                     <span className="text-sm">خبر فوری</span>
-                  </div>
-                  <div className="flex min-h-11 items-center gap-2 rounded-lg border border-purple-800/70 bg-white/5 px-3">
-                    <Switch aria-label="فعال بودن چت" checked={chat.is_active} disabled={disabled}
-                      onCheckedChange={(v) => updateChat(chat, { is_active: v }, v ? "چت فعال شد" : "چت خاموش شد؛ گزارشی ارسال نمی‌شود")} />
-                    <span className="text-sm font-semibold">فعال بودن چت</span>
                   </div>
                 </div>
 
@@ -915,6 +1077,7 @@ export default function ChatsPage() {
                   )}
                 </div>
               </CardContent>
+              )}
             </Card>
           );
         })}
