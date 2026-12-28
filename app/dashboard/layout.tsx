@@ -18,7 +18,7 @@ const NAV = [
   { href: "/dashboard/sources", label: "منابع خبر", icon: Newspaper },
   { href: "/dashboard/schedules", label: "زمان‌بندی‌ها", icon: CalendarClock },
   { href: "/dashboard/health", label: "سلامت منابع", icon: HeartPulse },
-  { href: "/dashboard/logs", label: "System Logs", icon: ScrollText },
+  { href: "/dashboard/logs", label: "گزارش‌های سیستم", icon: ScrollText },
   { href: "/dashboard/donations", label: "Donations", icon: Heart },
   { href: "/dashboard/ai", label: "AI", icon: Bot },
   { href: "/dashboard/settings", label: "Configuration", icon: Settings },
@@ -35,7 +35,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [loading, session, router]);
 
   const visibleNav = NAV.filter((item) =>
-    !["/dashboard/donations", "/dashboard/ai"].includes(item.href) ||
+    !["/dashboard/logs", "/dashboard/donations", "/dashboard/ai"].includes(item.href) ||
       role === "main_admin");
 
   const handleSignOut = async () => {
