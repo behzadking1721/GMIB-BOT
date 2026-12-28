@@ -189,3 +189,17 @@ describe("alert formatting", () => {
     expect(text).toContain("#کریپتو");
   });
 });
+
+describe("alert message spacing", () => {
+  it("separates alert heading, body, footer and hashtags", () => {
+    const breaking = formatBreakingAlert({
+      lang: "fa", market: "crypto", title: "بیت‌کوین جهش کرد",
+      summary: "قیمت در چند دقیقه بالا رفت.", sourceName: "CoinDesk",
+      url: "https://example.com/btc", timeText: "۱۸:۳۰",
+    });
+    expect(breaking).toContain("</b>\n\n\n\u200f<blockquote>");
+    expect(breaking).toContain("</blockquote>\n\n\n");
+    expect(breaking).toMatch(/GMIB \| اخبار بازار[^\n]*\n\n\u200f#کریپتو/);
+    expect(breaking).not.toContain("\n\n\n\n");
+  });
+});
