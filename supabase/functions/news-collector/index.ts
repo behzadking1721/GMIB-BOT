@@ -11,6 +11,9 @@ import {
   validPublishedAt,
 } from "../_shared/news-helpers.ts";
 import { safeFetchFeed } from "../_shared/source-validation.ts";
+import {
+  operationalCooldownSeconds, operationalFingerprint,
+} from "../_shared/operational-log.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -237,13 +240,26 @@ Deno.serve(async (req: Request) => {
     const totalInserted = results.reduce((sum, result) => sum + result.inserted, 0);
     const failed = results.filter((result) => result.error).length;
     const meta = { sources: results, source_count: results.length, failed_count: failed, inserted_count: totalInserted };
-    const { error: logError } = await db.from("system_logs").insert({
-      scope: "news-collector",
-      level: failed ? "warn" : "info",
-      message: `Collected ${totalInserted} new news items from ${results.length} RSS sources (${failed} failed)`,
-      meta,
-    });
-    if (logError) console.error("collector log insert failed", logError.message);
+    const level = failed ? "warn" : "info";
+    const message = `Collected ${totalInserted} new news items from ${results.length} RSS sources (${failed} failed)`;
+    let shouldLog = true;
+    if (failed) {
+      const failedNames = results.filter((r) => r.error).map((r) => r.source).sort().join(",");
+      const { data: claim, error: claimError } = await db.rpc("claim_operational_log", {
+        p_fingerprint: operationalFingerprint("news-collector", level, `sources failed: ${failedNames}`),
+        p_scope: "news-collector", p_level: level, p_message: message,
+        p_cooldown_seconds: operationalCooldownSeconds(level),
+      });
+      const row = Array.isArray(claim) ? claim[0] : claim;
+      if (!claimError && row?.should_log === false) shouldLog = false;
+      if (claimError) console.error("operational log claim failed", claimError.message);
+    }
+    if (shouldLog) {
+      const { error: logError } = await db.from("system_logs").insert({
+        scope: "news-collector", level, message, meta,
+      });
+      if (logError) console.error("collector log insert failed", logError.message);
+    }
 
     return new Response(JSON.stringify({
       ok: true,
