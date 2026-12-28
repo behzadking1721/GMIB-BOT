@@ -16,7 +16,7 @@ const NAV = [
   { href: "/dashboard/chats", label: "Groups & Channels", icon: Users },
   { href: "/dashboard/markets", label: "تنظیم بازارها", icon: LineChart },
   { href: "/dashboard/sources", label: "منابع خبر", icon: Newspaper },
-  { href: "/dashboard/schedules", label: "Schedules", icon: CalendarClock },
+  { href: "/dashboard/schedules", label: "زمان‌بندی‌ها", icon: CalendarClock },
   { href: "/dashboard/health", label: "Source Health", icon: HeartPulse },
   { href: "/dashboard/logs", label: "System Logs", icon: ScrollText },
   { href: "/dashboard/donations", label: "Donations", icon: Heart },
