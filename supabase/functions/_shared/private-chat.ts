@@ -463,17 +463,16 @@ export function privateSettingsText(
   prefs: PrivatePreferences,
 ): string {
   const favorite = PRIVATE_MARKET_LABELS[prefs.favoriteMarket];
-  const zone = escapeTelegramHtml(timezoneLabel(prefs.timezone, lang));
   return lang === "en"
     ? [
         "<b>⚙️ My settings</b>",
         `Favorite market: ${favorite.square} <b>${favorite.en}</b>`,
-        `Language: <b>English</b> · Time zone: <b>${zone}</b>`,
+        `Language: <b>English</b>`,
       ].join("\n\n")
     : [
         "<b>⚙️ تنظیمات من</b>",
         `بازار محبوب: ${favorite.square} <b>${favorite.fa}</b>`,
-        `زبان: <b>فارسی</b> · منطقهٔ زمانی: <b>${zone}</b>`,
+        `زبان: <b>فارسی</b>`,
       ].join("\n\n");
 }
 
@@ -485,7 +484,7 @@ export function privateSettingsKeyboard(
   const fa = lang === "fa";
   const rows: PrivateButton[][] = [
     [
-      button(fa ? "🌐 زبان و ساعت" : "🌐 Language & time zone", { action: "language" }),
+      button(fa ? "🌐 زبان" : "🌐 Language", { action: "language" }),
       button(fa ? "📌 بازار محبوب" : "📌 Favorite market", { action: "markets" }),
     ],
   ];
@@ -546,23 +545,14 @@ export function privateAssetKeyboard(
 
 export function privateLanguageKeyboard(
   lang: PrivateLang,
-  timezone: string,
+  _timezone?: string,
   parent: PrivateCallback = { action: "settings" },
 ): PrivateButton[][] {
-  const zoneRows: PrivateButton[][] = [];
-  for (let i = 0; i < PRIVATE_TIMEZONES.length; i += 2) {
-    zoneRows.push(PRIVATE_TIMEZONES.slice(i, i + 2).map((zone) =>
-      button(
-        `${zone === timezone ? "✅ " : "🕒 "}${timezoneLabel(zone, lang)}`,
-        { action: "settz", timezone: zone },
-      )));
-  }
   return [
     [
       button(`${lang === "fa" ? "✅ " : ""}فارسی`, { action: "setlang", language: "fa" }),
       button(`${lang === "en" ? "✅ " : ""}English`, { action: "setlang", language: "en" }),
     ],
-    ...zoneRows,
     privateBackKeyboard(lang, parent)[0],
   ];
 }
@@ -623,14 +613,14 @@ export function privateHelpText(
     return fa
       ? [
           "<b>⚙️ راهنمای مدیران</b>",
-          "<code>/settings</code> — بازارها، ساعت‌های گزارش، هشدارها، زبان و ساعت",
+          "<code>/settings</code> — بازارها، ساعت‌های گزارش، هشدارها و زبان",
           "<code>/report</code> — گزارش فوری",
           "<code>/ask سؤال</code> — پاسخ هوش مصنوعی در همان گروه",
           "برای منبع شخصی و تنظیم دقیق‌تر، گروه یا کانال را از داشبورد وصل کن. اتصال کانال در <b>افزودن GMIB</b> توضیح داده شده است.",
         ].join("\n\n")
       : [
           "<b>⚙️ Admin help</b>",
-          "<code>/settings</code> — markets, each report time, alerts, language, and local time",
+          "<code>/settings</code> — markets, each report time, alerts, and language",
           "<code>/report</code> — send a report now",
           "<code>/ask question</code> — AI answer in the same group",
           "Connect the group or channel in the dashboard for personal sources and finer settings. Channel connection is explained under <b>Add GMIB</b>.",

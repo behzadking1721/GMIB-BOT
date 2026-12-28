@@ -790,10 +790,9 @@ async function renderPrivateLanguage(
   notice?: string,
 ): Promise<void> {
   const fa = prefs.language === "fa";
-  const zone = escapeTelegramHtml(timezoneLabel(prefs.timezone, prefs.language));
   const text = fa
-    ? `<b>🌐 زبان و منطقهٔ زمانی</b>\n\nزبان: <b>فارسی</b> · منطقهٔ زمانی: <b>${zone}</b>`
-    : `<b>🌐 Language & time</b>\n\nLanguage: <b>English</b> · Time zone: <b>${zone}</b>`;
+    ? "<b>🌐 زبان</b>\n\nزبان را انتخاب کن."
+    : "<b>🌐 Language</b>\n\nChoose a language.";
   await sendPrivateMessage(
     chatId,
     `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${text}`,
