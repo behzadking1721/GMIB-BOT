@@ -66,7 +66,7 @@ export function validateAiOutput(
   if (input.language === "fa") {
     // Gibberish guard: invented compounds seen live, repeated words, and
     // numbers that do not exist in the source document.
-    const GIBBERISH = /(فدرال\s*سوزن|سودآوری\s+فدرال|سوزن\s+درصدی)/;
+    const GIBBERISH = /(فدرال\s*سوزن|سودآوری\s+فدرال|سوزن\s+درصدی|فورچس|یان\s+ژاپن|احتمالاً\s+است|بازخوردی\s+نشان\s+ندهد)/;
     if (GIBBERISH.test(text) || (headline && GIBBERISH.test(headline))) {
       throw new Error("ai_output_gibberish");
     }

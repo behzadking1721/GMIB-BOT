@@ -170,6 +170,11 @@ export function telegramSettingsKeyboard(
         "gmib:togglesharp",
       ),
       toggle(
+        alerts.pinRedCalendarEvents,
+        fa ? "پین رویداد قرمز تقویم" : "Pin red calendar event",
+        "gmib:togglecalpin",
+      ),
+      toggle(
         alerts.pinImportant,
         fa ? "پین هشدار مهم" : "Pin critical alerts",
         "gmib:togglepin",
@@ -301,6 +306,7 @@ export function telegramSettingsText(
       : "",
     alerts.calendarEnabled ? (fa ? "تقویم" : "calendar") : "",
     alerts.sharpMovesEnabled ? (fa ? "جهش یا افت شدید قیمت" : "sharp moves") : "",
+    alerts.pinRedCalendarEvents ? (fa ? "پین رویداد قرمز" : "red-event pin") : "",
     alerts.pinImportant ? (fa ? "پین" : "pin") : "",
   ].filter(Boolean);
 

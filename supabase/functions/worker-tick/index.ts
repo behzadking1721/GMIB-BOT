@@ -28,6 +28,9 @@ import {
 } from "../_shared/alerts.ts";
 import { fetchOfficialCalendar, type OfficialCalendarResult } from "../_shared/official-calendar.ts";
 import {
+  calendarPinUpdateDue, formatCalendarPin, selectCalendarPinEvent,
+} from "../_shared/calendar-pin.ts";
+import {
   buildDefaultScheduleRows, buildOnboardingCallback, escapeTelegramHtml,
   inferOnboardingChoices, normalizeCommodityAssets, ONBOARDING_CHOICE_LABELS,
   ONBOARDING_TIMEOUT_MS, settingsFromChoices, shouldAutoEnableOnTimeout,
@@ -1003,8 +1006,11 @@ async function loadCalendarEvents(): Promise<EconomicEvent[]> {
   }
 }
 
-async function loadEconomicEvents(): Promise<EconomicEvent[]> {
-  return selectUpcomingEvents(await loadCalendarEvents(), new Date());
+async function loadEconomicEvents(market?: string): Promise<EconomicEvent[]> {
+  const events = await loadCalendarEvents();
+  return market === "forex"
+    ? selectUpcomingEvents(events, new Date(), 6, ["high", "medium"])
+    : selectUpcomingEvents(events, new Date());
 }
 
 // ---- Slice 6 alerts: breaking news, calendar, sharp moves ----
@@ -1259,6 +1265,148 @@ async function sampleSharpPrices(now: Date): Promise<PriceObservation[]> {
   }));
 }
 
+async function processCalendarPins(
+  chats: any[],
+  events: EconomicEvent[],
+  now: Date,
+): Promise<void> {
+  const { data: rows, error } = await db.from("calendar_pin_messages")
+    .select("*")
+    .in("status", ["pending", "pinned", "pin_failed", "unpin_failed"])
+    .limit(200);
+  if (error) {
+    // Pre-migration safety: reports/alerts keep working until migration lands.
+    await logWorker("warn", "calendar pin state unavailable: " + error.message);
+    return;
+  }
+  const byChatEvent = new Map((rows ?? []).map((row: any) => [`${row.chat_id}:${row.event_key}`, row]));
+  const chatById = new Map(chats.map((chat) => [chat.id, chat]));
+  const unpinRow = async (row: any, chat: any, reason: string) => {
+    if (!row.telegram_message_id) {
+      await db.from("calendar_pin_messages").update({
+        status: "unpinned", unpinned_at: now.toISOString(), last_error: reason,
+        updated_at: now.toISOString(),
+      }).eq("id", row.id);
+      return;
+    }
+    const result = await telegramApi("unpinChatMessage", {
+      chat_id: chat.chat_id, message_id: row.telegram_message_id,
+    });
+    await db.from("calendar_pin_messages").update({
+      status: result?.ok ? "unpinned" : "unpin_failed",
+      unpinned_at: result?.ok ? now.toISOString() : null,
+      last_attempt_at: now.toISOString(),
+      last_error: result?.ok ? reason : "Unpin failed: " + String(result?.description ?? "unknown").slice(0, 500),
+      updated_at: now.toISOString(),
+    }).eq("id", row.id);
+  };
+
+  for (const chat of chats) {
+    const lang = chat.language === "en" ? "en" : "fa";
+    const timeZone = chat.timezone || "Asia/Tehran";
+    const settings = normalizeAlertSettings(chat.alert_settings, chat.breaking_news_enabled !== false);
+    const enabledMarkets = normalizeEnabledMarkets(chat.enabled_markets);
+    const optedIn = settings.pinRedCalendarEvents && settings.calendarEnabled &&
+      enabledMarkets.includes("forex");
+    const selection = optedIn
+      ? selectCalendarPinEvent(events, enabledMarkets, commodityAssets(chat.asset_preferences), now)
+      : null;
+
+    // Opt-out / market off / event finished: remove any stale pin.
+    for (const row of rows ?? []) {
+      if (row.chat_id !== chat.id) continue;
+      if (!selection || row.event_key !== calendarEventKey(selection.event)) {
+        await unpinRow(row, chat, optedIn ? "event-finished-or-replaced" : "admin-opted-out");
+        byChatEvent.delete(`${row.chat_id}:${row.event_key}`);
+      }
+    }
+    if (!selection) continue;
+
+    const event = selection.event;
+    const eventKey = calendarEventKey(event);
+    const existing = byChatEvent.get(`${chat.id}:${eventKey}`);
+    const timeText = `${alertTimeText(event.startsAt, lang, timeZone)} (${lang === "fa" ? "به وقت" : ""} ${timezoneLabel(timeZone, lang)})`.replace("( ", "(");
+    const text = formatCalendarPin({
+      lang, event, others: selection.others, timeText, now,
+      otherTimeText: (other) => alertTimeText(other.startsAt, lang, timeZone),
+    });
+    const keyboard = buildAlertButtons({
+      kind: "calendar", lang, privateUrl: await privateDeepLink("calendar"),
+      chatType: chat.type, botUsername: await getBotUsername(),
+      supportAvailable: await isSupportAvailable(),
+    });
+    const unpinAfter = new Date(new Date(event.startsAt).getTime() + 30 * 60_000).toISOString();
+    const payload = { event, others: selection.others };
+
+    if (!existing?.telegram_message_id) {
+      const messageId = keyboard.length
+        ? await sendTelegramWithKeyboard(chat.chat_id, text, keyboard)
+        : await sendTelegram(chat.chat_id, text);
+      if (!messageId) {
+        await logWorker("warn", `calendar pin message failed for chat ${chat.id}`);
+        continue;
+      }
+      const pinned = await telegramApi("pinChatMessage", {
+        chat_id: chat.chat_id, message_id: messageId, disable_notification: true,
+      });
+      const { error: upsertError } = await db.from("calendar_pin_messages").upsert({
+        chat_id: chat.id, event_key: eventKey, telegram_message_id: messageId,
+        event_payload: payload,
+        status: pinned?.ok ? "pinned" : "pin_failed",
+        pinned_at: pinned?.ok ? now.toISOString() : null,
+        last_edited_at: now.toISOString(), last_attempt_at: now.toISOString(),
+        unpin_after: unpinAfter,
+        last_error: pinned?.ok ? null : "Pin failed: " + String(pinned?.description ?? "bot lacks pin permission").slice(0, 500),
+        updated_at: now.toISOString(),
+      }, { onConflict: "chat_id,event_key" });
+      if (upsertError) await logWorker("warn", "calendar pin state save failed: " + upsertError.message);
+      if (!pinned?.ok) await logWorker("warn", `calendar red-event pin failed for chat ${chat.id}; bot may lack pin permission`);
+      continue;
+    }
+
+    // Retry a failed pin at most every 10 minutes; edit countdown on cadence.
+    if (existing.status === "pin_failed") {
+      const lastAttempt = existing.last_attempt_at ? new Date(existing.last_attempt_at).getTime() : 0;
+      if (now.getTime() - lastAttempt >= 10 * 60_000) {
+        const pinned = await telegramApi("pinChatMessage", {
+          chat_id: chat.chat_id, message_id: existing.telegram_message_id,
+          disable_notification: true,
+        });
+        await db.from("calendar_pin_messages").update({
+          status: pinned?.ok ? "pinned" : "pin_failed",
+          pinned_at: pinned?.ok ? now.toISOString() : existing.pinned_at,
+          last_attempt_at: now.toISOString(),
+          last_error: pinned?.ok ? null : "Pin failed: " + String(pinned?.description ?? "bot lacks pin permission").slice(0, 500),
+          updated_at: now.toISOString(),
+        }).eq("id", existing.id);
+      }
+    }
+    if (calendarPinUpdateDue(event, existing.last_edited_at, now)) {
+      const edited = await telegramApi("editMessageText", {
+        chat_id: chat.chat_id, message_id: existing.telegram_message_id,
+        text, parse_mode: "HTML", disable_web_page_preview: true,
+        ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+      });
+      const notModified = /message is not modified/i.test(String(edited?.description ?? ""));
+      await db.from("calendar_pin_messages").update({
+        event_payload: payload, unpin_after: unpinAfter,
+        last_edited_at: edited?.ok || notModified ? now.toISOString() : existing.last_edited_at,
+        last_error: edited?.ok || notModified ? null : "Edit failed: " + String(edited?.description ?? "unknown").slice(0, 500),
+        updated_at: now.toISOString(),
+      }).eq("id", existing.id);
+    }
+  }
+
+  // Rows whose chat is no longer active/loaded still get unpinned when due.
+  for (const row of rows ?? []) {
+    if (chatById.has(row.chat_id)) continue;
+    if (row.unpin_after && new Date(row.unpin_after).getTime() <= now.getTime()) {
+      const { data: chat } = await db.from("chats").select("id, chat_id").eq("id", row.chat_id).maybeSingle();
+      if (chat) await unpinRow(row, chat, "event-finished");
+    }
+  }
+}
+
 async function processAlerts(now = new Date()): Promise<void> {
   await unpinDueAlerts(now);
   const { data: chats, error: chatsError } = await db.from("chats")
@@ -1308,6 +1456,7 @@ async function processAlerts(now = new Date()): Promise<void> {
     .slice(0, 20);
 
   const calendarEvents = await loadCalendarEvents();
+  await processCalendarPins(activeChats, calendarEvents, now);
   const observations = await sampleSharpPrices(now);
   const sharpMoves = (["BTC", "GOLD", "BRENT", "WTI"] as const)
     .map((asset) => evaluateSharpMove(observations, asset, now))
@@ -1572,7 +1721,7 @@ async function processChat(
         scope: { kind: "chat", chatDbId: chatId },
       }).catch((error) => logWorker("warn", "AI report enrichment skipped: " + String(error?.message ?? error)));
       if (type === "forex" || type === "economy") {
-        const events = await loadEconomicEvents();
+        const events = await loadEconomicEvents(type === "forex" ? "forex" : undefined);
         if (events.length) data.economicEvents = events;
       }
       if (!hasUsableReportData(data)) {
@@ -1828,7 +1977,7 @@ async function privatePreview(body: any): Promise<Response> {
   }
 
   if (reportMarket === "forex" || reportMarket === "economy") {
-    const events = await loadEconomicEvents();
+    const events = await loadEconomicEvents(reportMarket === "forex" ? "forex" : undefined);
     if (events.length) data.economicEvents = events;
   }
   return jsonResponse({
