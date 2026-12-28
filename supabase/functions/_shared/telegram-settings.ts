@@ -16,7 +16,7 @@ import {
 
 export type TelegramSettingsPage =
   | "main" | "language" | "markets" | "alerts" | "schedule" | "scheduleinfo"
-  | "scheduleadd" | "scheduletime";
+  | "scheduleadd" | "scheduletime" | "scheduledelete";
 
 export const PRESET_REPORT_TIMES = ["07:30", "08:00", "12:00", "20:00"] as const;
 export const MAX_REPORT_TIMES_PER_MARKET = 8;
@@ -55,6 +55,7 @@ export function normalizeTelegramSettingsPage(page: string): TelegramSettingsPag
   if (page === "language" || page === "markets" || page === "schedule" ||
       page === "scheduleinfo" || page === "scheduleadd") return page;
   if (page.startsWith("scheduletime:")) return "scheduletime";
+  if (page.startsWith("scheduledelete:")) return "scheduledelete";
   return "main"; // menu, status, and unknown old callbacks land on main.
 }
 
@@ -275,20 +276,20 @@ export function telegramSettingsKeyboard(
       .map((schedule) => {
         const market = schedule.report_type as Market;
         const on = schedule.enabled && enabled.includes(market);
-        return [{
-          text: `${on ? "🟢" : "⚪"} ${reportMarketLabel(row, market, lang)} · ${displayTime(schedule.time_of_day, lang)}`,
-          callback_data: `gmib:togglescheduletime:${market}:${schedule.time_of_day.replace(":", "")}`,
-        }];
+        return [
+          {
+            text: `${on ? "🟢" : "⚪"} ${reportMarketLabel(row, market, lang)} · ${displayTime(schedule.time_of_day, lang)}`,
+            callback_data: `gmib:togglescheduletime:${market}:${schedule.time_of_day.replace(":", "")}`,
+          },
+          {
+            text: fa ? "🗑 حذف" : "🗑 Delete",
+            callback_data: `gmib:scheduledelete:${market}:${schedule.time_of_day.replace(":", "")}`,
+          },
+        ];
       });
     rows.push([{
       text: fa ? "➕ ساعت تازه" : "➕ New time",
       callback_data: "gmib:scheduleadd",
-    }]);
-    rows.push([{
-      text: fa
-        ? `ℹ️ به وقت ${timezoneLabel(row.timezone, lang)}`
-        : `ℹ️ ${timezoneLabel(row.timezone, lang)} time`,
-      callback_data: "gmib:scheduleinfo",
     }]);
     rows.push([backButton(lang)]);
     return rows;
@@ -326,11 +327,22 @@ export function telegramSettingsKeyboard(
     return rows;
   }
 
+  if (page === "scheduledelete") {
+    const [, marketInput, compactTime] = pageInput.split(":");
+    const market = isMarket(marketInput) ? marketInput : "crypto";
+    const time = /^(?:[01]\d|2[0-3])[0-5]\d$/.test(compactTime ?? "")
+      ? `${compactTime.slice(0, 2)}:${compactTime.slice(2)}` : "";
+    return [
+      [{
+        text: fa ? "🗑 آره، حذفش کن" : "🗑 Yes, delete it",
+        callback_data: `gmib:deletescheduletime:${market}:${time.replace(":", "")}`,
+      }],
+      [backButton(lang, "schedule")],
+    ];
+  }
+
   if (page === "scheduleinfo") {
-    return [[
-      backButton(lang, "schedule"),
-      { text: fa ? "🏠 برگرد" : "🏠 Home", callback_data: "gmib:menu" },
-    ]];
+    return [[backButton(lang, "schedule")]];
   }
 
   return [
@@ -381,8 +393,8 @@ export function telegramSettingsText(
   if (page === "schedule") {
     const next = nextReportText(row, lang);
     return fa
-      ? `<b>🕒 ساعت گزارش</b>\n\nروی هر ساعت بزن تا روشن یا خاموش شود.\n⏭️ <b>${escapeTelegramHtml(next)}</b>`
-      : `<b>🕒 Report times</b>\n\nTap a time to turn it on or off.\n⏭️ <b>${escapeTelegramHtml(next)}</b>`;
+      ? `<b>🕒 ساعت گزارش</b>\n\nروی هر ساعت بزن تا روشن یا خاموش شود؛ برای پاک‌کردنش 🗑 حذف را بزن.\n⏭️ <b>${escapeTelegramHtml(next)}</b>`
+      : `<b>🕒 Report times</b>\n\nTap a time to turn it on or off; tap 🗑 Delete to remove it.\n⏭️ <b>${escapeTelegramHtml(next)}</b>`;
   }
   if (page === "scheduleadd") {
     return fa
@@ -395,6 +407,16 @@ export function telegramSettingsText(
     return fa
       ? `<b>🕒 ساعت ${escapeTelegramHtml(marketLabel)}</b>\n\nیک ساعت آماده انتخاب کن، یا ساعتت را همین‌جا بفرست؛ مثلاً <code>09:45</code>`
       : `<b>🕒 ${escapeTelegramHtml(marketLabel)} time</b>\n\nPick a preset, or just send your time here, like <code>09:45</code>`;
+  }
+  if (page === "scheduledelete") {
+    const [, marketInput, compactTime] = pageInput.split(":");
+    const market = isMarket(marketInput) ? marketInput : "crypto";
+    const time = /^(?:[01]\d|2[0-3])[0-5]\d$/.test(compactTime ?? "")
+      ? `${compactTime.slice(0, 2)}:${compactTime.slice(2)}` : "";
+    const label = reportMarketLabel(row, market, lang);
+    return fa
+      ? `<b>🗑 حذف ساعت؟</b>\n\nساعت <b>${displayTime(time, lang)}</b> برای <b>${escapeTelegramHtml(label)}</b> پاک شود؟`
+      : `<b>🗑 Delete this time?</b>\n\nRemove <b>${time}</b> for <b>${escapeTelegramHtml(label)}</b>?`;
   }
   if (page === "scheduleinfo") {
     return fa
