@@ -85,7 +85,7 @@ describe("forex report calendar and summary", () => {
       economicEvents: [],
     }, "fa");
     expect(text).toContain("رویدادهای مهم فارکس");
-    expect(text).toContain("فعلاً خبر قرمز یا زردی");
+    expect(text).toContain("خبری نیست.");
     expect(text.match(/کوبا/g)).toHaveLength(1);
   });
   it("dedupes similar Cuba and yen stories", () => {
