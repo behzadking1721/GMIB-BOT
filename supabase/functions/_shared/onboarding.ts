@@ -313,6 +313,8 @@ export function parseOnboardingCallback(data: unknown): OnboardingCallback | nul
   if (action === "market" && !isOnboardingChoice(value)) return null;
   if (action === "language" && value !== "fa" && value !== "en") return null;
   if (action === "timezone" && !value) return null;
+  if (action === "test" && value !== undefined &&
+      !["crypto", "forex", "stocks", "iranian", "economy", "commodities"].includes(value)) return null;
   if (action === "schedulemarket" &&
       !["crypto", "forex", "stocks", "iranian", "economy", "commodities"].includes(value ?? "")) return null;
   if ((action === "schedulepreset" || action === "scheduletoggle" ||

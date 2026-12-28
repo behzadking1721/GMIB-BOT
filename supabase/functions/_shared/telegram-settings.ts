@@ -16,7 +16,7 @@ import {
 
 export type TelegramSettingsPage =
   | "main" | "language" | "markets" | "alerts" | "schedule" | "scheduleinfo"
-  | "scheduleadd" | "scheduletime" | "scheduledelete";
+  | "scheduleadd" | "scheduletime" | "scheduledelete" | "test";
 
 export const PRESET_REPORT_TIMES = ["07:30", "08:00", "12:00", "20:00"] as const;
 export const MAX_REPORT_TIMES_PER_MARKET = 8;
@@ -53,7 +53,7 @@ const SECONDARY_MARKETS: Market[] = ["stocks", "iranian", "economy"];
 export function normalizeTelegramSettingsPage(page: string): TelegramSettingsPage {
   if (page === "news" || page === "alerts") return "alerts";
   if (page === "language" || page === "markets" || page === "schedule" ||
-      page === "scheduleinfo" || page === "scheduleadd") return page;
+      page === "scheduleinfo" || page === "scheduleadd" || page === "test") return page;
   if (page.startsWith("scheduletime:")) return "scheduletime";
   if (page.startsWith("scheduledelete:")) return "scheduledelete";
   return "main"; // menu, status, and unknown old callbacks land on main.
@@ -186,6 +186,25 @@ export function telegramSettingsKeyboard(
 ): TelegramSettingsButton[][] {
   const fa = lang === "fa";
   const page = normalizeTelegramSettingsPage(pageInput);
+
+  if (page === "test") {
+    const enabled = normalizeEnabledMarkets(row.enabled_markets);
+    if (row.is_active === false || enabled.length === 0) {
+      return [
+        [{ text: fa ? "📊 بازارها" : "📊 Markets", callback_data: "gmib:markets" }],
+        [backButton(lang)],
+      ];
+    }
+    const rows: TelegramSettingsButton[][] = [];
+    for (let i = 0; i < enabled.length; i += 2) {
+      rows.push(enabled.slice(i, i + 2).map((market) => ({
+        text: `🧪 ${reportMarketLabel(row, market, lang)}`,
+        callback_data: `gmib:testmarket:${market}`,
+      })));
+    }
+    rows.push([backButton(lang)]);
+    return rows;
+  }
 
   if (page === "language") {
     return [
@@ -349,7 +368,7 @@ export function telegramSettingsKeyboard(
     [
       {
         text: fa ? "🧪 تست گزارش" : "🧪 Test report",
-        callback_data: buildOnboardingCallback("test", row.chat_id),
+        callback_data: "gmib:test",
       },
       { text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: dashboardUrl },
     ],
@@ -367,6 +386,22 @@ export function telegramSettingsText(
   const zone = escapeTelegramHtml(timezoneLabel(row.timezone, lang));
   const title = isolateAuto(escapeTelegramHtml(row.title ?? "GMIB"));
 
+  if (page === "test") {
+    const enabled = normalizeEnabledMarkets(row.enabled_markets);
+    if (row.is_active === false) {
+      return fa
+        ? "<b>🧪 تست گزارش</b>\n\nگزارش‌ها خاموش‌اند؛ اول از بازارها یکی را روشن کن."
+        : "<b>🧪 Test report</b>\n\nReports are off; turn a market on first.";
+    }
+    if (enabled.length === 0) {
+      return fa
+        ? "<b>🧪 تست گزارش</b>\n\nاول یک بازار را انتخاب کن."
+        : "<b>🧪 Test report</b>\n\nChoose a market first.";
+    }
+    return fa
+      ? "<b>🧪 تست گزارش</b>\n\nبازار را انتخاب کن؛ گزارشش همین حالا می‌آید."
+      : "<b>🧪 Test report</b>\n\nChoose a market; its report will arrive now.";
+  }
   if (page === "language") {
     return fa
       ? "<b>🌐 زبان</b>\n\nزبان را انتخاب کن."
