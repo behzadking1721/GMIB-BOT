@@ -2478,11 +2478,12 @@ async function handleSettingsCallback(q: any): Promise<void> {
   } else if (page === "togglebreaking") {
     await db.from("chats").update({ breaking_news_enabled: row.breaking_news_enabled === false }).eq("id", row.id);
     await renderSettings(chatId, messageId, "alerts");
-  } else if (["togglecalendar", "togglesharp", "togglepin"].includes(page)) {
+  } else if (["togglecalendar", "togglesharp", "togglepin", "togglecalpin"].includes(page)) {
     const cfg = normalizeAlertSettings(row.alert_settings, row.breaking_news_enabled !== false);
     if (page === "togglecalendar") cfg.calendarEnabled = !cfg.calendarEnabled;
     if (page === "togglesharp") cfg.sharpMovesEnabled = !cfg.sharpMovesEnabled;
     if (page === "togglepin") cfg.pinImportant = !cfg.pinImportant;
+    if (page === "togglecalpin") cfg.pinRedCalendarEvents = !cfg.pinRedCalendarEvents;
     await db.from("chats").update({ alert_settings: alertSettingsToJson(cfg) }).eq("id", row.id);
     await renderSettings(chatId, messageId, "alerts");
   } else if (

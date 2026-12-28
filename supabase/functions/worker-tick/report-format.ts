@@ -345,9 +345,23 @@ function dataContextLine(
 function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: number): string {
   if (data.mood) return data.mood[lang];
   if (type === "forex") {
-    return lang === "fa"
-      ? "نرخ مرجع روزانه بانک مرکزی اروپا؛ برای نگاه کلی بازار است، نه قیمت لحظه‌ای معامله."
-      : "Daily ECB reference rates for a market overview, not live tradable quotes.";
+    const points = new Map((data.dataPoints ?? []).map((d) => [d.symbol.toUpperCase(), d]));
+    const dxy = points.get("DXY")?.changePct;
+    const eur = points.get("EURUSD")?.changePct;
+    const gbp = points.get("GBPUSD")?.changePct;
+    const jpy = points.get("USDJPY")?.changePct;
+    const pct = (v: number | null | undefined) => v === null || v === undefined
+      ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+    if (lang === "fa") {
+      const dollar = dxy === null || dxy === undefined ? "جهت دلار روشن نیست"
+        : dxy > 0.02 ? "دلار امروز قوی‌تر شده"
+        : dxy < -0.02 ? "دلار امروز ضعیف‌تر شده" : "دلار تقریباً ثابت مانده";
+      return `${dollar}؛ شاخص دلار ${pct(dxy)}، EUR/USD ${pct(eur)}، GBP/USD ${pct(gbp)} و USD/JPY ${pct(jpy)}. نرخ‌ها مرجع روزانه ECB هستند، نه قیمت لحظه‌ای معامله.`;
+    }
+    const dollar = dxy === null || dxy === undefined ? "Dollar direction is unclear"
+      : dxy > 0.02 ? "The dollar is stronger today"
+      : dxy < -0.02 ? "The dollar is weaker today" : "The dollar is broadly flat";
+    return `${dollar}; DXY ${pct(dxy)}, EUR/USD ${pct(eur)}, GBP/USD ${pct(gbp)}, USD/JPY ${pct(jpy)}. ECB daily reference rates, not live tradable quotes.`;
   }
   const available = (data.dataPoints ?? []).filter((datum) => datum.value !== null);
   const movers = available.filter((datum) => datum.changePct !== null);
@@ -468,7 +482,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
   }
 
   if (data.economicEvents?.length) {
-    const eventCards = data.economicEvents.slice(0, 4).map((event) => {
+    const eventCards = data.economicEvents.slice(0, 6).map((event) => {
       const name = lang === "fa" && event.titleFa ? event.titleFa : event.title;
       const url = safeUrl(event.url);
       const source = displaySourceName(event.sourceName) || event.sourceName;
@@ -477,12 +491,19 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       if (event.actual) figures.push(`${lang === "fa" ? "رقم منتشرشده" : "Actual"}: ${isolateLtr(escapeHtml(event.actual))}`);
       if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی تحلیلگران" : "Forecast"}: ${isolateLtr(escapeHtml(event.forecast))}`);
       if (event.previous) figures.push(`${lang === "fa" ? "رقم قبلی" : "Previous"}: ${isolateLtr(escapeHtml(event.previous))}`);
-      return `${isolateAuto(IMPACT_LABEL[event.impact][lang])} · ${flag(event.currency)} ${isolateLtr(escapeHtml(event.currency))} · ${isolateAuto(escapeHtml(dateTime(event.startsAt, lang, timeZone)))} (${isolateAuto(escapeHtml(zoneLabel))})\n` +
+      const minutes = Math.round((new Date(event.startsAt).getTime() - generatedAt.getTime()) / 60_000);
+      const relative = minutes > 0
+        ? (lang === "fa"
+          ? minutes >= 60 ? `${faDigits(Math.floor(minutes / 60))} ساعت و ${faDigits(minutes % 60)} دقیقه مانده` : `${faDigits(minutes)} دقیقه مانده`
+          : minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m remaining` : `${minutes}m remaining`)
+        : minutes === 0 ? (lang === "fa" ? "همین حالا" : "now")
+        : (lang === "fa" ? `${faDigits(-minutes)} دقیقه پیش` : `${-minutes}m ago`);
+      return `${isolateAuto(IMPACT_LABEL[event.impact][lang])} · ${flag(event.currency)} ${isolateLtr(escapeHtml(event.currency))} · ${isolateAuto(escapeHtml(dateTime(event.startsAt, lang, timeZone)))} (${isolateAuto(escapeHtml(zoneLabel))}) · ${isolateAuto(escapeHtml(relative))}\n` +
         `${isolateAuto(escapeHtml(name))}${figures.length ? `\n${figures.join(" · ")}` : ""}\n${sourceText}`;
     });
     const official = data.economicEvents.some((e) => e.provider === "official");
     sections.push(
-      `<b>${lang === "fa" ? "🗓 رویدادهای پیش‌رو" : "🗓 Upcoming events"}</b>\n\n` +
+      `<b>${lang === "fa" ? "📅 رویدادهای مهم امروز و پیش‌رو" : "📅 Important events today & ahead"}</b>\n\n` +
         `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>` +
         (official ? `\n\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی تحلیلگران" : "Official calendar; no consensus forecast"}` : ""),
     );

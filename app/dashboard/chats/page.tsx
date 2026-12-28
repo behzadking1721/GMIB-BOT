@@ -903,7 +903,7 @@ export default function ChatsPage() {
                   </summary>
                   <div className="space-y-3 pt-2">
                   <p className="text-xs text-purple-300">
-                    فقط خبرهای واقعاً مهم هشدار می‌گیرند. سقف روزانه، فاصله بین هشدارها و ساعت سکوت جلوی شلوغ‌شدن چت را می‌گیرند. پین‌کردن فقط با انتخاب شما فعال می‌شود و بعد از ۶ ساعت خودکار برداشته می‌شود.
+                    فقط خبرهای واقعاً مهم هشدار می‌گیرند. سقف روزانه، فاصله بین هشدارها و ساعت سکوت جلوی شلوغ‌شدن چت را می‌گیرند. پین‌کردن فقط با انتخاب شما فعال می‌شود. رویداد قرمز تقویم از یک ساعت قبل با شمارش معکوس پین می‌شود و ۳۰ دقیقه بعد از انتشار خودکار برداشته می‌شود؛ ربات باید اجازه پین داشته باشد.
                   </p>
                   <div className={`rounded-md border p-2 text-xs ${calendarStatus?.active
                     ? "border-emerald-700/50 bg-emerald-500/10 text-emerald-200"
@@ -957,6 +957,7 @@ export default function ChatsPage() {
                     {([
                       ["calendar_enabled", "هشدار و نتیجه تقویم", true],
                       ["sharp_moves_enabled", "حرکت تند قیمت (بیت‌کوین ۳٪ · طلا ۱٪ · نفت ۲٪ در یک ساعت)", true],
+                      ["pin_red_calendar_events", "پین رویداد قرمز تقویم با شمارش معکوس", false],
                       ["pin_important", "پین‌کردن هشدارهای بحرانی", false],
                       ["quiet_hours_enabled", "ساعت سکوت", true],
                       ["quiet_bypass_critical", "عبور هشدار بحرانی از ساعت سکوت", true],

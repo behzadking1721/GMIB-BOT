@@ -154,6 +154,7 @@ export function selectUpcomingEvents(
   events: EconomicEvent[],
   now: Date,
   limit = 5,
+  impacts: CalendarImpact[] = ["high", "medium", "low", "unknown"],
 ): EconomicEvent[] {
   const from = now.getTime() - 2 * 60 * 60 * 1000;
   const to = now.getTime() + 36 * 60 * 60 * 1000;
@@ -163,7 +164,7 @@ export function selectUpcomingEvents(
   return events
     .filter((event) => {
       const at = new Date(event.startsAt).getTime();
-      return at >= from && at <= to && event.impact !== "holiday";
+      return at >= from && at <= to && impacts.includes(event.impact);
     })
     .sort((a, b) =>
       rank[a.impact] - rank[b.impact] || a.startsAt.localeCompare(b.startsAt))

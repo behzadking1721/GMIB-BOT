@@ -17,6 +17,7 @@ export interface AlertSettings {
   calendarEnabled: boolean;
   sharpMovesEnabled: boolean;
   pinImportant: boolean;
+  pinRedCalendarEvents: boolean;
   quietHoursEnabled: boolean;
   quietStart: string; // HH:MM chat-local
   quietEnd: string;
@@ -33,6 +34,7 @@ export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
   calendarEnabled: true,
   sharpMovesEnabled: true,
   pinImportant: false,
+  pinRedCalendarEvents: false,
   quietHoursEnabled: true,
   quietStart: "23:00",
   quietEnd: "07:00",
@@ -64,6 +66,7 @@ export function normalizeAlertSettings(raw: unknown, breakingNewsEnabled = true)
     calendarEnabled: bool(r.calendar_enabled, true),
     sharpMovesEnabled: bool(r.sharp_moves_enabled, true),
     pinImportant: bool(r.pin_important, false),
+    pinRedCalendarEvents: bool(r.pin_red_calendar_events, false),
     quietHoursEnabled: bool(r.quiet_hours_enabled, true),
     quietStart: timeOfDay(r.quiet_start, DEFAULT_ALERT_SETTINGS.quietStart),
     quietEnd: timeOfDay(r.quiet_end, DEFAULT_ALERT_SETTINGS.quietEnd),
@@ -82,6 +85,7 @@ export function alertSettingsToJson(s: AlertSettings): Record<string, unknown> {
     calendar_enabled: s.calendarEnabled,
     sharp_moves_enabled: s.sharpMovesEnabled,
     pin_important: s.pinImportant,
+    pin_red_calendar_events: s.pinRedCalendarEvents,
     quiet_hours_enabled: s.quietHoursEnabled,
     quiet_start: s.quietStart,
     quiet_end: s.quietEnd,

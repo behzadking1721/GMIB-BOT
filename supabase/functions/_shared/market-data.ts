@@ -215,9 +215,14 @@ export function sourceQualityScore(sourceName: string | undefined, url: string):
 }
 
 function normalizedTokens(title: string): Set<string> {
-  const stop = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "as", "at", "by", "with"]);
+  const stop = new Set(["the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "as", "at", "by", "with", "asia", "fx", "briefly", "another", "more", "says", "said", "flags", "signals", "policy"]);
+  const synonyms: Record<string, string> = {
+    attacks: "attack", strikes: "attack", strike: "attack", japanese: "yen", japan: "yen",
+    months: "month", lows: "low", hits: "hit", falls: "fall", drops: "fall",
+  };
   return new Set(
     title.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff ]+/g, " ").split(/\s+/)
+      .map((token) => synonyms[token] ?? token)
       .filter((token) => token.length > 2 && !stop.has(token)),
   );
 }
@@ -260,7 +265,7 @@ export function rankAndDedupeNews<T extends RankableNews>(
   for (const { item } of scored) {
     const urlKey = item.url.trim().toLowerCase().replace(/\/$/, "");
     if (urlKey && seenUrls.has(urlKey)) continue;
-    if (selected.some((chosen) => headlineSimilarity(chosen.title, item.title) >= 0.72)) continue;
+    if (selected.some((chosen) => headlineSimilarity(chosen.title, item.title) >= 0.55)) continue;
     selected.push(item);
     if (urlKey) seenUrls.add(urlKey);
     if (selected.length >= limit) break;
