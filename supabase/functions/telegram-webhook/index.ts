@@ -2373,6 +2373,11 @@ function targetScheduleKeyboard(
     const parts = callback.split(":");
     if (parts[0] !== "gmib") return callback;
     if (parts[1] === "menu") return buildOnboardingCallback("menu", targetChatId);
+    if (parts[1] === "markets") return buildOnboardingCallback("change", targetChatId);
+    if (parts[1] === "test") return buildOnboardingCallback("test", targetChatId);
+    if (parts[1] === "testmarket") {
+      return buildOnboardingCallback("test", targetChatId, parts[2]);
+    }
     if (["schedule", "scheduleadd", "scheduleinfo"].includes(parts[1])) {
       return buildOnboardingCallback(parts[1] as any, targetChatId);
     }
@@ -2429,6 +2434,48 @@ async function renderSettings(
   };
   if (messageId) payload.message_id = messageId;
   await tg(messageId ? "editMessageText" : "sendMessage", payload);
+}
+
+
+async function sendManualTestReport(
+  row: any,
+  market: string,
+  callbackChatId: number,
+  lang: "fa" | "en",
+): Promise<"sent" | "rate_limited" | "no_data" | "failed"> {
+  const response = await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-gmib-internal-secret": INTERNAL_SECRET },
+    body: JSON.stringify({ chat_db_id: row.id, manual: true, report_type: market }),
+  }).catch(() => null);
+  if (response?.ok) return "sent";
+  if (response?.status === 429) return "rate_limited";
+  const payload: any = await response?.json().catch(() => null);
+  if (Array.isArray(payload?.errors) &&
+      payload.errors.some((error: unknown) => String(error).endsWith(": no_data"))) {
+    return "no_data";
+  }
+  return "failed";
+}
+
+async function reportManualTestFailure(
+  callbackChatId: number,
+  lang: "fa" | "en",
+  result: "rate_limited" | "no_data" | "failed",
+): Promise<void> {
+  const text = result === "rate_limited"
+    ? (lang === "en" ? "A test report cannot be sent right now. Try again shortly." : "گزارش آزمایشی فعلاً قابل ارسال نیست؛ کمی بعد دوباره تلاش کن.")
+    : result === "no_data"
+      ? (lang === "en" ? "This market has no usable data right now, so I did not send an empty report." : "این بازار الان داده قابل استفاده ندارد؛ گزارش خالی نفرستادم.")
+      : (lang === "en" ? "Test report failed. Try again later." : "ارسال گزارش آزمایشی ناموفق بود؛ بعداً تلاش کن.");
+  await tg("sendMessage", {
+    chat_id: callbackChatId,
+    text,
+    reply_markup: { inline_keyboard: [[
+      { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },
+      dashboardButton(lang),
+    ]] },
+  });
 }
 
 async function handleOnboardingCallback(q: any): Promise<boolean> {
@@ -2662,29 +2709,20 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       }
     } else if (parsed.action === "test") {
       const enabled = normalizeEnabledMarkets(row.enabled_markets);
-      if (!enabled.length || row.is_active === false) {
-        await answer(lang === "en" ? "Choose a market and start reports first." : "اول بازار را انتخاب و گزارش‌ها را شروع کن.");
+      if (!parsed.value) {
+        await renderSettings(callbackChat.id, messageId, "test", undefined, row.chat_id);
+        await answer();
+        return true;
+      }
+      if (!enabled.includes(parsed.value as any) || row.is_active === false) {
+        await answer(lang === "en" ? "Choose an enabled market and start reports first." : "یک بازار روشن را انتخاب کن و گزارش‌ها را شروع کن.");
+        await renderSettings(callbackChat.id, messageId, "test", undefined, row.chat_id);
         return true;
       }
       await answer();
-      const response = await fetch(`${SUPABASE_URL}/functions/v1/worker-tick`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-gmib-internal-secret": INTERNAL_SECRET },
-        body: JSON.stringify({ chat_db_id: row.id, manual: true, report_type: enabled[0] }),
-      }).catch(() => null);
+      const result = await sendManualTestReport(row, parsed.value, callbackChat.id, lang);
       // Success needs no extra message: the report itself is the result.
-      if (!response?.ok) {
-        await tg("sendMessage", {
-          chat_id: callbackChat.id,
-          text: response?.status === 429
-            ? (lang === "en" ? "A test report cannot be sent right now. Try again shortly." : "گزارش آزمایشی فعلاً قابل ارسال نیست؛ کمی بعد دوباره تلاش کن.")
-            : (lang === "en" ? "Test report failed. Try again later." : "ارسال گزارش آزمایشی ناموفق بود؛ بعداً تلاش کن."),
-          reply_markup: { inline_keyboard: [[
-            { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },
-            dashboardButton(lang),
-          ]] },
-        });
-      }
+      if (result !== "sent") await reportManualTestFailure(callbackChat.id, lang, result);
       return true;
     } else if (["schedule", "scheduleadd", "scheduleinfo"].includes(parsed.action)) {
       await renderSettings(callbackChat.id, messageId, parsed.action, undefined, row.chat_id);
@@ -2874,6 +2912,23 @@ async function handleSettingsCallback(q: any): Promise<void> {
     }
     await db.from("chats").update({ alert_settings: alertSettingsToJson(cfg) }).eq("id", row.id);
     await renderSettings(chatId, messageId, "alerts");
+  } else if (page === "test") {
+    await renderSettings(chatId, messageId, "test");
+  } else if (page === "testmarket" && markets.includes(action[2] as any)) {
+    const enabled = normalizeEnabledMarkets(row.enabled_markets);
+    if (!enabled.includes(action[2] as any) || row.is_active === false) {
+      await renderSettings(chatId, messageId, "test");
+      await answer(fa ? "یک بازار روشن را انتخاب کن." : "Choose an enabled market.");
+      return;
+    }
+    if (!(await claimOnboardingEvent(row.id, "callback", `callback:${q.id}`, userId))) {
+      await answer();
+      return;
+    }
+    await answer();
+    const result = await sendManualTestReport(row, action[2], chatId, lang);
+    if (result !== "sent") await reportManualTestFailure(chatId, lang, result);
+    return;
   } else if (page === "scheduleadd") {
     await renderSettings(chatId, messageId, "scheduleadd");
   } else if (page === "scheduleaddmarket" && markets.includes(action[2] as any)) {
