@@ -1,6 +1,6 @@
 // GMIB edge function: worker-tick v1
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
-import { buildReportButtons, formatReport, Market, ReportData } from "./report-format.ts";
+import { buildReportButtons, formatReport, hasUsableReportData, Market, ReportData } from "./report-format.ts";
 import {
   classifyFreshness, formatCompactUsd, forexPairValue, normalizeAssetPreferences,
   parseEiaOilPayload, parseFrankfurterSeries, parseOilCsv, percentChange,
@@ -648,7 +648,8 @@ function aiDocument(item: any): AiSourceDocument {
 }
 
 /**
- * Enrich the top five crypto headlines (top two elsewhere). Shared cache means the same
+ * Enrich up to eight Persian headlines in every market (five are shown, so
+ * a failed/gibberish translation can be replaced). Shared cache means the same
  * story is generated once for every chat/language; fallback output is
  * deliberately not injected into reports, preserving slice-5 readability.
  */
@@ -662,7 +663,7 @@ async function enrichReportNewsWithAi(args: {
   if (!config.enabled || !config.tasks.news_summary) return;
   const candidates = (args.data.news ?? [])
     .filter((item: any) => item.id)
-    .slice(0, args.market === "crypto" && args.lang === "fa" ? 5 : 2);
+    .slice(0, args.lang === "fa" ? 8 : 2);
   await Promise.all(candidates.map(async (item: any) => {
     const input: AiTaskInput = {
       task: "news_summary",
@@ -1474,7 +1475,7 @@ const REPORTERS: Record<Market, (lang: "fa" | "en", includeBreakingNews?: boolea
 };
 
 // ---- Scheduled delivery helpers ----
-type ProcessChatResult = { sentCount: number; failedCount: number; messageIds: number[]; errors: string[]; };
+type ProcessChatResult = { sentCount: number; failedCount: number; skippedCount: number; messageIds: number[]; errors: string[]; };
 
 async function logWorker(level: "info" | "warn" | "error", message: string) {
   const clean = message.slice(0, 4000);
@@ -1534,7 +1535,8 @@ async function processChat(
   chatId: string, telegramChatId: number, lang: "fa" | "en", types: Market[],
   triggerKind: "scheduled" | "manual" = "scheduled",
 ): Promise<ProcessChatResult> {
-  const result: ProcessChatResult = { sentCount: 0, failedCount: 0, messageIds: [], errors: [] };
+  types = [...new Set(types)]; // never send the same market twice in one run
+  const result: ProcessChatResult = { sentCount: 0, failedCount: 0, skippedCount: 0, messageIds: [], errors: [] };
   const { data: chatPrefs, error: prefsError } = await db.from("chats")
     .select("type, breaking_news_enabled, timezone, asset_preferences").eq("id", chatId).maybeSingle();
   if (prefsError) {
@@ -1572,6 +1574,18 @@ async function processChat(
       if (type === "forex" || type === "economy") {
         const events = await loadEconomicEvents();
         if (events.length) data.economicEvents = events;
+      }
+      if (!hasUsableReportData(data)) {
+        // No real number/event (e.g. stocks/economy placeholders): sending
+        // an empty shell only annoys the chat. Skip quietly when scheduled;
+        // tell the dashboard why when it was a manual test.
+        result.skippedCount++;
+        if (triggerKind === "manual") {
+          result.errors.push(type + ": no_data");
+        } else {
+          await logWorker("info", "report " + type + " skipped for chat " + chatId + ": no usable data");
+        }
+        continue;
       }
       const message = formatReport(type, data, lang);
       const buttons = buildReportButtons({
@@ -2039,6 +2053,7 @@ Deno.serve(async (req: Request) => {
         ok: result.failedCount === 0,
         sent: result.sentCount,
         failed: result.failedCount,
+        skipped: result.skippedCount,
         errors: result.errors,
         manual: true,
         report_types: types,

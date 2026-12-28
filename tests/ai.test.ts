@@ -142,6 +142,19 @@ describe("AI cache, validation and fallback", () => {
     }), summaryInput)).toThrow(/not_persian/);
   });
 
+  it("rejects gibberish and invented numbers in Persian summaries", () => {
+    expect(() => validateAiOutput(JSON.stringify({
+      text: "سودآوری فدرال سوزن ۰٫۵ درصدی افت کرده است.",
+      headline: "ترامپ و کوبا", source_ids: [doc.id],
+      insufficient_evidence: false,
+    }), summaryInput)).toThrow(/gibberish|invented_number/);
+    expect(() => validateAiOutput(JSON.stringify({
+      text: "بیت‌کوین به ۹۸۷۶۵ دلار رسید و بازار آرام شد.",
+      headline: "بیت‌کوین بالا رفت", source_ids: [doc.id],
+      insufficient_evidence: false,
+    }), summaryInput)).toThrow(/invented_number/);
+  });
+
   it("extractive fallback never invents a cause", () => {
     const result = extractiveFallback({
       task: "why_important", language: "en", documents: [doc],
@@ -492,7 +505,7 @@ describe("Telegram AI UX and formatting", () => {
     }, "fa");
     expect(text).toContain("<blockquote expandable>");
     expect(text).toContain("فدرال رزرو نرخ بهره را ثابت نگه داشت");
-    expect(text).toContain("🤖 فدرال رزرو");
+    expect(text).toContain("خلاصه: فدرال رزرو");
     expect(text).not.toContain("RSS");
   });
 

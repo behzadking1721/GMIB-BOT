@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatReport, ReportData } from "../supabase/functions/worker-tick/report-format";
+import { formatReport, hasUsableReportData, ReportData } from "../supabase/functions/worker-tick/report-format";
 
 const base: ReportData = {
   metrics: [
@@ -218,9 +218,9 @@ describe("slice 5.2 visual polish", () => {
       metrics: [], dataPoints: [], summary: "", dataQuality: "delayed",
       lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
       news: [
-        { title: "Dollar steadies", url: "https://example.com/a", source_name: "ForexLive RSS", published_at: "2026-12-24T07:44:00Z", importance: 3 },
-        { title: "Euro holds", url: "https://example.com/b", source_name: "Investing.com RSS", published_at: "2026-12-24T05:26:00Z", importance: 3 },
-        { title: "Yen moves", url: "https://example.com/c", source_name: "Example - Atom Feed", published_at: "2026-12-24T00:26:00Z", importance: 3 },
+        { title: "Dollar steadies", ai_headline: "دلار ثابت ماند", ai_origin: "ai", url: "https://example.com/a", source_name: "ForexLive RSS", published_at: "2026-12-24T07:44:00Z", importance: 3 },
+        { title: "Euro holds", ai_headline: "یورو ثابت ماند", ai_origin: "ai", url: "https://example.com/b", source_name: "Investing.com RSS", published_at: "2026-12-24T05:26:00Z", importance: 3 },
+        { title: "Yen moves", ai_headline: "ین حرکت کرد", ai_origin: "ai", url: "https://example.com/c", source_name: "Example - Atom Feed", published_at: "2026-12-24T00:26:00Z", importance: 3 },
       ],
     }, "fa");
     expect(out).toContain(">\u2066ForexLive\u2069</a>");
@@ -279,5 +279,34 @@ describe("crypto message three-view test", () => {
     expect(out).not.toContain("Bitcoin rises");
     expect(out).not.toContain("[کریپتو]");
     expect(out).toContain("فقط برای اطلاعه، نه توصیه خرید یا فروش");
+  });
+});
+
+describe("market reports Persian/no-data rules", () => {
+  it("hides untranslated English headlines in every Persian market", () => {
+    for (const market of ["forex", "commodities", "economy", "stocks"] as const) {
+      const out = formatReport(market, {
+        metrics: [], dataPoints: [], summary: "", dataQuality: "delayed",
+        lastUpdated: "2026-12-28T14:40:00Z", timeZone: "Asia/Tehran", marketHoliday: false,
+        news: [
+          { title: "Yen hits five-month low", url: "https://example.com/en", source_name: "Investing.com", importance: 5 },
+          { title: "Oil slips", url: "https://example.com/fa", source_name: "Reuters", importance: 4,
+            ai_headline: "نفت کمی عقب نشست", ai_summary: "فشار فروش کوتاه‌مدت بیشتر شد.", ai_origin: "ai" },
+        ],
+      }, "fa");
+      expect(out).not.toContain("Yen hits");
+      expect(out).toContain("نفت کمی عقب نشست");
+      expect(out).toContain("خلاصه:");
+      expect(out).toContain("جمع‌بندی بازار");
+    }
+  });
+  it("marks placeholder stocks/economy reports as no-data", () => {
+    const empty: ReportData = { metrics: [], dataPoints: [], news: [], summary: "",
+      dataQuality: "unavailable", lastUpdated: "2026-12-28T14:40:00Z" };
+    expect(hasUsableReportData(empty)).toBe(false);
+    expect(hasUsableReportData({ ...empty, economicEvents: [{
+      title: "CPI", currency: "USD", impact: "high",
+      startsAt: "2026-12-29T13:30:00Z", sourceName: "BLS",
+    }] })).toBe(true);
   });
 });

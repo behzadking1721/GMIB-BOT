@@ -44,7 +44,8 @@ function systemPrompt(input: AiTaskInput): string {
     "Distinguish reported facts from possible implications; use cautious wording for implications.",
     "Do not include URLs or HTML. Source links are added by GMIB outside the model output.",
     ...(input.language === "fa" ? [
-      "Persian style: natural financial Persian, correct نیم‌فاصله, Persian digits in prose, and no literal translation of English idioms. Keep tickers and established acronyms such as BTC, CPI, and FOMC in Latin.",
+      "Persian style: simple, friendly, natural financial Persian that an ordinary reader understands in seconds; correct نیم‌فاصله, Persian digits in prose, and no literal translation of English idioms. Keep tickers and established acronyms such as BTC, CPI, and FOMC in Latin.",
+      "Use established Persian terms only: Federal Reserve = فدرال رزرو, yield = بازدهی, trade balance = تراز تجاری, staking = استیکینگ. Never invent a word or compound; if a term is unclear, use a plain description instead of guessing.",
     ] : []),
     "Return ONLY compact valid JSON, no markdown, with keys: text, headline, source_ids, insufficient_evidence. Keep headline under 12 words.",
     "source_ids must contain only supplied document ids that support the text.",
