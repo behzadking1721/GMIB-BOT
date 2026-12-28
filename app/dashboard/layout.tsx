@@ -12,8 +12,8 @@ import {
 } from "lucide-react";
 
 const NAV = [
-  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/dashboard/chats", label: "Groups & Channels", icon: Users },
+  { href: "/dashboard", label: "نمای کلی", icon: LayoutDashboard },
+  { href: "/dashboard/chats", label: "گروه‌ها و کانال‌ها", icon: Users },
   { href: "/dashboard/markets", label: "تنظیم بازارها", icon: LineChart },
   { href: "/dashboard/sources", label: "منابع خبر", icon: Newspaper },
   { href: "/dashboard/schedules", label: "زمان‌بندی‌ها", icon: CalendarClock },
@@ -21,7 +21,7 @@ const NAV = [
   { href: "/dashboard/logs", label: "گزارش‌های سیستم", icon: ScrollText },
   { href: "/dashboard/donations", label: "حمایت‌ها", icon: Heart },
   { href: "/dashboard/ai", label: "هوش مصنوعی", icon: Bot },
-  { href: "/dashboard/settings", label: "Configuration", icon: Settings },
+  { href: "/dashboard/settings", label: "تنظیمات", icon: Settings },
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -35,7 +35,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [loading, session, router]);
 
   const visibleNav = NAV.filter((item) =>
-    !["/dashboard/logs", "/dashboard/donations", "/dashboard/ai"].includes(item.href) ||
+    !["/dashboard/logs", "/dashboard/donations", "/dashboard/ai", "/dashboard/settings"].includes(item.href) ||
       role === "main_admin");
 
   const handleSignOut = async () => {
