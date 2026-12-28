@@ -78,7 +78,7 @@ describe("channel message polish", () => {
       news: [{
         title: "Bitcoin ETF inflows rise", url: "https://example.com/story",
         source_name: "CoinDesk RSS", published_at: "2026-12-25T07:30:00Z",
-        importance: 4,
+        importance: 4, ai_headline: "ورود پول به صندوق‌های بیت‌کوین بیشتر شد", ai_origin: "ai" as const,
       }],
       summary: "", dataQuality: "live",
       lastUpdated: "2026-12-25T08:00:00Z", timeZone: "Asia/Tehran",
