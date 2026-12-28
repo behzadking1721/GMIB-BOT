@@ -578,7 +578,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
   );
   if (cards.length && type === "forex") {
     sections.push(
-      `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n${cards.join("")}`,
+      `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n${cards.join("\n")}`,
     );
   } else if (cards.length) {
     sections.push(
@@ -686,12 +686,8 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       ? `\n\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(body)}`
       : "";
     if (type === "forex") {
-      const currencies = affectedCurrencies(item, lang);
-      const affected = currencies.length
-        ? `\n\n${lang === "fa" ? "ارزهای تحت تأثیر: " : "Affected currencies: "}${escapeHtml(currencies.join(lang === "fa" ? "، " : ", "))}`
-        : `\n\n${lang === "fa" ? "ارز مشخصی در متن خبر نام برده نشده است." : "No specific currency is named in the story."}`;
-      return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b><u>${escapeHtml(topic + headline)}</u></b>${aiSummary}${affected}` +
-        (meta ? `\n<blockquote>${meta}</blockquote>` : "");
+      // For now forex news is headline-only; body/source details return later.
+      return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b><u>${escapeHtml(topic + headline)}</u></b>`;
     }
     return `${importance}${index + 1}. ${escapeHtml(topic + headline)}${aiSummary}` +
       (meta ? `\n\n${meta}` : "");

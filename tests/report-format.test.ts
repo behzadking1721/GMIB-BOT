@@ -200,7 +200,8 @@ describe("slice 5.2 visual polish", () => {
   it("puts each forex Toman price in its own adjacent quote", () => {
     const html = reportPreviewText("forex", "fa");
     expect(html).not.toContain("EUR/USD");
-    expect(html).toContain("<blockquote>\u200f🟢 دلار: ۱۴۰٬۰۰۰ تومان +۰٫۴۰٪</blockquote><blockquote>\u200f🟢 طلای هر اونس:");
+    expect(html).toContain("<blockquote>\u200f🟢 دلار: ۱۴۰٬۰۰۰ تومان +۰٫۴۰٪</blockquote>\n\u200f<blockquote>\u200f🟢 طلای هر اونس:");
+    expect(html).not.toContain("</blockquote>\n\n\u200f<blockquote>\u200f🟢 طلای هر اونس:");
     expect(html).not.toContain("منبع‌ها:");
     expect(html).not.toContain("│");
     expect(html).toContain("🔴 نقره هر اونس:");
@@ -233,9 +234,10 @@ describe("slice 5.2 visual polish", () => {
         { title: "Yen moves", ai_headline: "ین حرکت کرد", ai_origin: "ai", url: "https://example.com/c", source_name: "Example - Atom Feed", published_at: "2026-12-24T00:26:00Z", importance: 3 },
       ],
     }, "fa");
-    expect(out).toContain(">\u2066ForexLive\u2069</a>");
-    expect(out).toContain(">\u2066Investing.com\u2069</a>");
-    expect(out).toContain(">\u2066Example\u2069</a>");
+    expect(out).toContain("1️⃣ <b><u>یورو ثابت ماند</u></b>");
+    expect(out).not.toContain("ForexLive");
+    expect(out).not.toContain("Investing.com");
+    expect(out).not.toContain("Example");
     expect(out).not.toMatch(/RSS|Atom Feed/);
     expect(out).toContain("#فارکس #ترید_فارکس #اخبار_فارکس #تحلیل_فارکس #Forex #ForexNews #ForexTrading #GMIB");
   });
@@ -306,8 +308,11 @@ describe("market reports Persian/no-data rules", () => {
       }, "fa");
       expect(out).not.toContain("Yen hits");
       expect(out).toContain("نفت کمی عقب نشست");
-      expect(out).toContain("خلاصه:");
-      if (market !== "forex") expect(out).toContain("جمع‌بندی بازار");
+      if (market === "forex") expect(out).not.toContain("خلاصه:");
+      else {
+        expect(out).toContain("خلاصه:");
+        expect(out).toContain("جمع‌بندی بازار");
+      }
     }
   });
   it("marks placeholder stocks/economy reports as no-data", () => {
@@ -383,22 +388,23 @@ describe("final forex template", () => {
     expect(out).not.toContain("با تأخیر");
     expect(out).not.toContain("شاخص رسمی ICE نیست");
     expect(out).not.toContain("آمار بانک مرکزی اروپا از طریق");
-    expect(out).toContain("</blockquote><blockquote>");
-    expect(out).not.toContain("</blockquote>\n<blockquote>");
+    expect(out).toContain("</blockquote>\n\u200f<blockquote>");
+    expect(out).not.toContain("</blockquote><blockquote>");
+    expect(out).not.toContain("</blockquote>\n\n\u200f<blockquote>");
     expect(out).toContain("🗓️ رویدادهای مهم فارکس");
     expect(out).toContain("خبری نیست.");
     expect(out).toContain("<blockquote>");
     expect(out).toContain("1️⃣ <b><u>دلار قوی‌تر شد</u></b>");
     expect(out).toContain("2️⃣ <b><u>ین عقب نشست</u></b>");
-    expect(out).toContain("خلاصه: شاخص دلار بالا رفت.");
-    expect(out).toContain("ارزهای تحت تأثیر: دلار آمریکا USD");
-    expect(out).toContain("خلاصه: ین ژاپن ضعیف‌تر شد.");
-    expect(out).toContain("ارزهای تحت تأثیر: ین ژاپن JPY");
+    expect(out).not.toContain("خلاصه: شاخص دلار بالا رفت.");
+    expect(out).not.toContain("ارزهای تحت تأثیر: دلار آمریکا USD");
+    expect(out).not.toContain("خلاصه: ین ژاپن ضعیف‌تر شد.");
+    expect(out).not.toContain("ارزهای تحت تأثیر: ین ژاپن JPY");
     expect(out).toContain("3️⃣ <b><u>تنش‌ها درباره کوبا بیشتر شد</u></b>");
-    expect(out).toContain("خلاصه: مقام‌ها از افزایش تنش‌ها خبر دادند.");
-    expect(out).toContain("ارز مشخصی در متن خبر نام برده نشده است.");
+    expect(out).not.toContain("خلاصه: مقام‌ها از افزایش تنش‌ها خبر دادند.");
+    expect(out).not.toContain("ارز مشخصی در متن خبر نام برده نشده است.");
     expect(out).not.toContain("┈┈┈┈┈┈┈┈┈┈┈┈");
-    expect(out).toContain("<blockquote>\u200f🔗 <a href=\"https://example.com/1\">");
+    expect(out).not.toContain("https://example.com/1");
     expect(out).not.toContain("منبع: <a href=\"https://example.com/1\">");
     expect(out).toContain("💰 <b>GMIB، پر سود باشید</b> ✨\n\n\u200f🌱");
     expect(out).toContain("#ForexNews #ForexTrading");
