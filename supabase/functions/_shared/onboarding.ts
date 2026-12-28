@@ -282,6 +282,8 @@ export function mergeDefaultSchedules<T extends ScheduleRowLike>(
 export const ONBOARDING_CALLBACK_ACTIONS = [
   "menu", "market", "language", "breaking", "timezone", "finish",
   "confirm", "change", "disable", "test", "help",
+  "schedule", "scheduleadd", "schedulemarket", "schedulepreset",
+  "scheduletoggle", "scheduleinfo",
 ] as const;
 export type OnboardingCallbackAction = (typeof ONBOARDING_CALLBACK_ACTIONS)[number];
 
@@ -310,6 +312,10 @@ export function parseOnboardingCallback(data: unknown): OnboardingCallback | nul
   if (action === "market" && !isOnboardingChoice(value)) return null;
   if (action === "language" && value !== "fa" && value !== "en") return null;
   if (action === "timezone" && !value) return null;
+  if (action === "schedulemarket" &&
+      !["crypto", "forex", "stocks", "iranian", "economy", "commodities"].includes(value ?? "")) return null;
+  if ((action === "schedulepreset" || action === "scheduletoggle") &&
+      !/^(crypto|forex|stocks|iranian|economy|commodities)_(?:[01]\d|2[0-3])[0-5]\d$/.test(value ?? "")) return null;
   return {
     action: action as OnboardingCallbackAction,
     targetChatId,
@@ -524,6 +530,10 @@ export function onboardingKeyboard(
     if (options.context === "group") {
       first.push({ text: fa ? "⚙️ تنظیمات" : "⚙️ Settings", callback_data: "gmib:menu" });
     } else {
+      first.push({
+        text: fa ? "🕒 ساعت گزارش" : "🕒 Report times",
+        callback_data: buildOnboardingCallback("schedule", target),
+      });
       first.push({ text: fa ? "⚙️ داشبورد GMIB" : "⚙️ GMIB dashboard", url: options.dashboardUrl });
     }
     if (first.length) rows.push(first);

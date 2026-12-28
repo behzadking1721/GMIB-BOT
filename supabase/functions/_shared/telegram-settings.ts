@@ -5,7 +5,8 @@ import { isolateAuto } from "./telegram-text.ts";
 
 import { normalizeAlertSettings } from "./alerts.ts";
 import {
-  MARKETS, MARKET_LABELS, normalizeEnabledMarkets, type Market,
+  isMarket, isValidTimeOfDay, MARKETS, MARKET_LABELS, nextRunUtc,
+  normalizeEnabledMarkets, type Market,
 } from "./chat-settings.ts";
 import {
   buildOnboardingCallback, choicesFromChat, COMMON_TIMEZONES,
@@ -14,7 +15,11 @@ import {
 } from "./onboarding.ts";
 
 export type TelegramSettingsPage =
-  | "main" | "language" | "markets" | "alerts" | "schedule" | "scheduleinfo";
+  | "main" | "language" | "markets" | "alerts" | "schedule" | "scheduleinfo"
+  | "scheduleadd" | "scheduletime";
+
+export const PRESET_REPORT_TIMES = ["07:30", "08:00", "12:00", "20:00"] as const;
+export const MAX_REPORT_TIMES_PER_MARKET = 8;
 
 export interface TelegramSettingsSchedule {
   report_type: string;
@@ -24,6 +29,7 @@ export interface TelegramSettingsSchedule {
 
 export interface TelegramSettingsRow {
   chat_id: number | string;
+  type?: string | null;
   title?: string | null;
   language?: string | null;
   timezone?: string | null;
@@ -47,7 +53,8 @@ const SECONDARY_MARKETS: Market[] = ["stocks", "iranian", "economy"];
 export function normalizeTelegramSettingsPage(page: string): TelegramSettingsPage {
   if (page === "news" || page === "alerts") return "alerts";
   if (page === "language" || page === "markets" || page === "schedule" ||
-      page === "scheduleinfo") return page;
+      page === "scheduleinfo" || page === "scheduleadd") return page;
+  if (page.startsWith("scheduletime:")) return "scheduletime";
   return "main"; // menu, status, and unknown old callbacks land on main.
 }
 
@@ -86,6 +93,81 @@ function displayTime(time: string, lang: "fa" | "en"): string {
   return lang === "fa"
     ? time.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])
     : time;
+}
+
+export function scheduleMarketFromPage(pageInput: string): Market | null {
+  const market = pageInput.split(":")[1];
+  return isMarket(market) ? market : null;
+}
+
+export function parseScheduleTimeInput(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim()
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+  const match = /^(\d{1,2})(?::?(\d{2}))$/.exec(normalized);
+  if (!match) return null;
+  const time = `${match[1].padStart(2, "0")}:${match[2]}`;
+  return isValidTimeOfDay(time) ? time : null;
+}
+
+export interface CustomScheduleCommand {
+  target?: string;
+  market: Market;
+  timeOfDay: string;
+}
+
+/** /scheduletime crypto 09:45 in a group, or with @channel/-100… in private. */
+export function parseCustomScheduleCommand(text: string): CustomScheduleCommand | null {
+  const match = /^\/scheduletime(?:@\w+)?\s+(?:(@[A-Za-z0-9_]{5,32}|-\d+)\s+)?(crypto|forex|stocks|iranian|economy|commodities)\s+(\S+)$/i
+    .exec(text.trim());
+  if (!match) return null;
+  const timeOfDay = parseScheduleTimeInput(match[3]);
+  if (!timeOfDay) return null;
+  return {
+    ...(match[1] ? { target: match[1] } : {}),
+    market: match[2].toLowerCase() as Market,
+    timeOfDay,
+  };
+}
+
+export function nextScheduleReport(
+  row: TelegramSettingsRow,
+  now = new Date(),
+): { market: Market; timeOfDay: string; at: Date } | null {
+  if (row.is_active === false) return null;
+  const enabled = normalizeEnabledMarkets(row.enabled_markets);
+  const candidates = (row._schedules ?? [])
+    .filter((schedule) => schedule.enabled && isMarket(schedule.report_type) &&
+      enabled.includes(schedule.report_type))
+    .map((schedule) => ({
+      market: schedule.report_type as Market,
+      timeOfDay: schedule.time_of_day,
+      at: nextRunUtc(now, schedule.time_of_day, row.timezone || "Asia/Tehran"),
+    }))
+    .filter((item): item is { market: Market; timeOfDay: string; at: Date } => !!item.at)
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+  return candidates[0] ?? null;
+}
+
+function nextReportText(
+  row: TelegramSettingsRow,
+  lang: "fa" | "en",
+  now = new Date(),
+): string {
+  const next = nextScheduleReport(row, now);
+  if (!next) return lang === "fa" ? "گزارش بعدی: ندارد" : "Next report: none";
+  const when = new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en-GB", {
+    timeZone: row.timezone || "Asia/Tehran",
+    weekday: "long",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(next.at);
+  const market = reportMarketLabel(row, next.market, lang);
+  return lang === "fa"
+    ? `گزارش بعدی: ${market}، ${when} به وقت ${timezoneLabel(row.timezone, lang)}`
+    : `Next report: ${market}, ${when} ${timezoneLabel(row.timezone, lang)} time`;
 }
 
 function backButton(lang: "fa" | "en", page: TelegramSettingsPage = "main"): TelegramSettingsButton {
@@ -185,30 +267,23 @@ export function telegramSettingsKeyboard(
 
   if (page === "schedule") {
     const enabled = normalizeEnabledMarkets(row.enabled_markets);
-    const schedules = row._schedules ?? [];
-    const rows: TelegramSettingsButton[][] = [];
-    for (const market of MARKETS) {
-      const marketRows = schedules
-        .filter((schedule) => schedule.report_type === market)
-        .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day));
-      if (!marketRows.length) {
-        rows.push([{
-          text: enabled.includes(market)
-            ? `➕ ${reportMarketLabel(row, market, lang)} · ${fa ? "افزودن ۰۸:۰۰ و ۲۰:۰۰" : "add 08:00 and 20:00"}`
-            : `➕ ${fa ? "روشن‌کردن" : "Turn on"} ${reportMarketLabel(row, market, lang)} · ${fa ? "۰۸:۰۰ و ۲۰:۰۰" : "08:00 and 20:00"}`,
-          callback_data: `gmib:adddefaults:${market}`,
-        }]);
-        continue;
-      }
-      for (const schedule of marketRows) {
+    const schedules = [...(row._schedules ?? [])].sort((a, b) =>
+      a.time_of_day.localeCompare(b.time_of_day) ||
+      a.report_type.localeCompare(b.report_type));
+    const rows: TelegramSettingsButton[][] = schedules
+      .filter((schedule) => isMarket(schedule.report_type))
+      .map((schedule) => {
+        const market = schedule.report_type as Market;
         const on = schedule.enabled && enabled.includes(market);
-        const compactTime = schedule.time_of_day.replace(":", "");
-        rows.push([{
+        return [{
           text: `${on ? "🟢" : "⚪"} ${reportMarketLabel(row, market, lang)} · ${displayTime(schedule.time_of_day, lang)}`,
-          callback_data: `gmib:togglescheduletime:${market}:${compactTime}`,
-        }]);
-      }
-    }
+          callback_data: `gmib:togglescheduletime:${market}:${schedule.time_of_day.replace(":", "")}`,
+        }];
+      });
+    rows.push([{
+      text: fa ? "➕ افزودن ساعت گزارش" : "➕ Add a report time",
+      callback_data: "gmib:scheduleadd",
+    }]);
     rows.push([{
       text: fa
         ? `ℹ️ ساعت‌ها به وقت ${timezoneLabel(row.timezone, lang)}`
@@ -216,6 +291,38 @@ export function telegramSettingsKeyboard(
       callback_data: "gmib:scheduleinfo",
     }]);
     rows.push([backButton(lang)]);
+    return rows;
+  }
+
+  if (page === "scheduleadd") {
+    const enabled = normalizeEnabledMarkets(row.enabled_markets);
+    const rows: TelegramSettingsButton[][] = [];
+    for (let i = 0; i < MARKETS.length; i += 2) {
+      rows.push(MARKETS.slice(i, i + 2).map((market) => ({
+        text: `${enabled.includes(market) ? "📊" : "▫️"} ${reportMarketLabel(row, market, lang)}`,
+        callback_data: `gmib:scheduleaddmarket:${market}`,
+      })));
+    }
+    rows.push([backButton(lang, "schedule")]);
+    return rows;
+  }
+
+  if (page === "scheduletime") {
+    const market = scheduleMarketFromPage(pageInput) ?? "crypto";
+    const existing = new Map((row._schedules ?? [])
+      .filter((schedule) => schedule.report_type === market)
+      .map((schedule) => [schedule.time_of_day, schedule.enabled]));
+    const rows: TelegramSettingsButton[][] = [];
+    for (let i = 0; i < PRESET_REPORT_TIMES.length; i += 2) {
+      rows.push(PRESET_REPORT_TIMES.slice(i, i + 2).map((time) => ({
+        text: `${existing.get(time) ? "✅" : existing.has(time) ? "⚪" : "➕"} ${displayTime(time, lang)}`,
+        callback_data: `gmib:addscheduletime:${market}:${time.replace(":", "")}`,
+      })));
+    }
+    rows.push([
+      backButton(lang, "scheduleadd"),
+      { text: fa ? "🕒 ساعت‌های من" : "🕒 My times", callback_data: "gmib:schedule" },
+    ]);
     return rows;
   }
 
@@ -280,14 +387,30 @@ export function telegramSettingsText(
         ].join("\n\n");
   }
   if (page === "schedule") {
+    const next = nextReportText(row, lang);
     return fa
-      ? `<b>🕒 ساعت گزارش</b>\n\nهر ساعت را جدا روشن یا خاموش کن. ساعت‌ها به وقت ${zone} هستند؛ ساعت دقیق‌تر در داشبورد تنظیم می‌شود.`
-      : `<b>🕒 Report times</b>\n\nTurn each report time on or off separately. Times use ${zone} time; exact times are set in the dashboard.`;
+      ? `<b>🕒 ساعت گزارش</b>\n\nهر ساعت را جدا روشن یا خاموش کن، یا ساعت تازه‌ای برای بازار دلخواهت اضافه کن. ساعت‌ها به وقت ${zone} هستند.\n\n⏭️ <b>${escapeTelegramHtml(next)}</b>`
+      : `<b>🕒 Report times</b>\n\nTurn each time on or off separately, or add a new time for the market you choose. Times use ${zone} time.\n\n⏭️ <b>${escapeTelegramHtml(next)}</b>`;
+  }
+  if (page === "scheduleadd") {
+    return fa
+      ? "<b>➕ افزودن ساعت گزارش</b>\n\nاول بازار را انتخاب کن؛ بعد ساعت آماده یا ساعت دلخواه را می‌دهی. اگر بازار خاموش باشد، با افزودن ساعت روشن می‌شود."
+      : "<b>➕ Add a report time</b>\n\nChoose a market first, then a preset or custom time. Adding a time turns that market on.";
+  }
+  if (page === "scheduletime") {
+    const market = scheduleMarketFromPage(pageInput) ?? "crypto";
+    const marketLabel = reportMarketLabel(row, market, lang);
+    const command = row.type === "channel"
+      ? `/scheduletime ${row.chat_id} ${market} 09:45`
+      : `/scheduletime ${market} 09:45`;
+    return fa
+      ? `<b>🕒 ساعت گزارش ${escapeTelegramHtml(marketLabel)}</b>\n\nیک ساعت آماده انتخاب کن. برای ساعت دلخواه، همین دستور را بفرست:\n<code>${command}</code>\n\nساعت تکراری دوباره ساخته نمی‌شود؛ اگر خاموش باشد، روشن می‌شود.`
+      : `<b>🕒 ${escapeTelegramHtml(marketLabel)} report time</b>\n\nChoose a preset time. For a custom time, send:\n<code>${command}</code>\n\nDuplicates are not created; an existing off time is turned on.`;
   }
   if (page === "scheduleinfo") {
     return fa
-      ? `<b>ℹ️ ساعت گزارش</b>\n\nساعت‌ها به وقت ${zone} هستند. گزارش فقط وقتی ارسال می‌شود که بازار و ساعت گزارش هر دو روشن باشند. منطقه زمانی را از «زبان و منطقهٔ زمانی» و ساعت دقیق را از داشبورد تغییر بده.`
-      : `<b>ℹ️ Report times</b>\n\nTimes use ${zone} time. A report is sent only when both its market and report time are on. Change the time zone under “Language & time zone” and exact times in the dashboard.`;
+      ? `<b>ℹ️ ساعت گزارش</b>\n\nساعت‌ها به وقت ${zone} هستند. گزارش فقط وقتی ارسال می‌شود که بازار و ساعت گزارش هر دو روشن باشند. منطقه زمانی را از «زبان و منطقهٔ زمانی» و ساعت تازه را از «افزودن ساعت گزارش» انتخاب کن.`
+      : `<b>ℹ️ Report times</b>\n\nTimes use ${zone} time. A report is sent only when both its market and report time are on. Change the time zone under “Language & time zone” and add a new time from “Add a report time”.`;
   }
 
   const enabled = normalizeEnabledMarkets(row.enabled_markets);
@@ -316,6 +439,7 @@ export function telegramSettingsText(
       row.is_active === false ? "⏸️ گزارش‌ها فعلاً خاموش‌اند." : "",
       `بازارها: <b>${names.length ? names.join("، ") : "هیچ‌کدام"}</b>`,
       `گزارش: <b>${times.length ? `${times.map((time) => displayTime(time, lang)).join(" و ")} به وقت ${zone}` : "ساعت فعالی ندارد"}</b>`,
+      `⏭️ ${escapeTelegramHtml(nextReportText(row, lang))}`,
       `هشدارها: <b>${alertNames.length ? alertNames.join("، ") : "خاموش"}</b>`,
       `زبان: <b>${lang === "fa" ? "فارسی" : "English"}</b> · منطقهٔ زمانی: <b>${zone}</b>`,
     ].filter(Boolean).join("\n");
@@ -325,6 +449,7 @@ export function telegramSettingsText(
     row.is_active === false ? "⏸️ Reports are currently off." : "",
     `Markets: <b>${names.length ? names.join(", ") : "none"}</b>`,
     `Reports: <b>${times.length ? `${times.join(" and ")} ${zone} time` : "no active time"}</b>`,
+    `⏭️ ${escapeTelegramHtml(nextReportText(row, lang))}`,
     `Alerts: <b>${alertNames.length ? alertNames.join(", ") : "off"}</b>`,
     `Language: <b>English</b> · Time zone: <b>${zone}</b>`,
   ].filter(Boolean).join("\n");
