@@ -16,8 +16,8 @@ describe("dashboard auth UX", () => {
   it("lets an already signed-in user switch accounts from login", () => {
     expect(login).toContain("الان با این حساب وارد هستی");
     expect(login).toContain("خروج و ورود با حساب دیگر");
-    expect(login).toContain("ورود · Sign in");
-    expect(login).toContain("ساخت حساب · Sign up");
+    expect(login).toContain(">ورود<");
+    expect(login).toContain(">ساخت حساب<");
   });
 
   it("distinguishes email-confirmation signup from an active session", () => {

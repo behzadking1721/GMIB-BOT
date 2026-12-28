@@ -126,7 +126,7 @@ export default function OverviewPage() {
   return (
     <div dir="rtl" lang="fa">
       <h1 className="mb-1 text-2xl font-bold">
-        نمای کلی <span className="text-base font-medium text-purple-400" dir="ltr">Overview</span>
+        نمای کلی
       </h1>
       <p className="mb-6 text-sm leading-7 text-purple-300">
         {isMainAdmin
@@ -199,7 +199,7 @@ export default function OverviewPage() {
       <Card className="mt-6 border-purple-900/50 bg-[#1a1033]/90 shadow-lg">
         <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-2">
           <CardTitle className="text-sm text-purple-100">
-            بخش‌های بازار <span className="font-normal text-purple-400" dir="ltr">Market sections</span>
+            بخش‌های بازار
           </CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-2 sm:p-6 sm:pt-2">

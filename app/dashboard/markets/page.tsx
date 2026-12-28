@@ -429,7 +429,6 @@ export default function MarketsPage() {
     <div dir="rtl" lang="fa">
       <h1 className="mb-1 text-2xl font-bold">
         تنظیم بازارها{" "}
-        <span className="text-base font-medium text-purple-400" dir="ltr">Market Settings</span>
       </h1>
       <p className="mb-4 text-sm leading-7 text-purple-300">
         بازار و دارایی هر گروه یا کانال جدا تنظیم می‌شود؛ اینجا تنظیم سراسری وجود ندارد و تغییر یک چت، چت‌های دیگر را عوض نمی‌کند.
