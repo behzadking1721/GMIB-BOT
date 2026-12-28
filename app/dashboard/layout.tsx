@@ -20,7 +20,7 @@ const NAV = [
   { href: "/dashboard/health", label: "سلامت منابع", icon: HeartPulse },
   { href: "/dashboard/logs", label: "گزارش‌های سیستم", icon: ScrollText },
   { href: "/dashboard/donations", label: "حمایت‌ها", icon: Heart },
-  { href: "/dashboard/ai", label: "AI", icon: Bot },
+  { href: "/dashboard/ai", label: "هوش مصنوعی", icon: Bot },
   { href: "/dashboard/settings", label: "Configuration", icon: Settings },
 ];
 
