@@ -182,7 +182,7 @@ describe("group settings Phase A", () => {
     const keyboard = telegramSettingsKeyboard("fa", "main", row, "https://example.com");
     expect(labels(keyboard)).toContain("هشدارها");
     expect(labels(keyboard)).toContain("ساعت گزارش");
-    expect(labels(keyboard)).toContain("زبان و منطقهٔ زمانی");
+    expect(labels(keyboard)).toContain("زبان و ساعت");
     for (const hidden of ["وضعیت تنظیمات", "راه‌اندازی بازارها", "اخبار", "افزودن", "اشتراک"]) {
       expect(labels(keyboard)).not.toContain(hidden);
     }
@@ -209,13 +209,11 @@ describe("group settings Phase A", () => {
     expect(callbacks(info)).toEqual(["gmib:schedule", "gmib:menu"]);
 
     const alertsText = telegramSettingsText("fa", "alerts", row);
-    expect(alertsText).toContain("تقویم اقتصادی رسمی فعال است");
-    expect(alertsText).toContain("بیت‌کوین و طلا");
-    expect(alertsText).toContain("هشدار لحظه‌ای نفت");
+    expect(alertsText).toContain("هرکدام را خواستی روشن یا خاموش کن.");
     expect(alertsText).not.toContain("فقط با ارائه‌دهنده قانونی");
     expect(alertsText).not.toContain("نفت 2%");
     expect(telegramSettingsText("en", "alerts", { ...row, language: "en" }))
-      .toContain("official economic calendar is active");
+      .toContain("Turn each one on or off.");
   });
 });
 
@@ -233,7 +231,7 @@ describe("private submenus and back/home", () => {
     const settings = privateSettingsKeyboard("fa", "https://example.com", {
       supportAvailable: true,
     });
-    expect(labels(settings)).toContain("زبان و منطقهٔ زمانی");
+    expect(labels(settings)).toContain("زبان و ساعت");
     expect(labels(settings)).toContain("حمایت از GMIB");
     expect(labels(settings)).toContain("داشبورد GMIB");
     expect(privateSettingsText("fa", prefs)).toContain("تهران");

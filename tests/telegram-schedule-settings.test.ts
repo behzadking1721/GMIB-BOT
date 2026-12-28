@@ -40,7 +40,7 @@ describe("Telegram report-time submenu", () => {
     const keyboard = telegramSettingsKeyboard("fa", "schedule", row, "https://example.com");
     expect(labels(keyboard)).toContain("🟢 کریپتو · ۰۷:۳۰");
     expect(labels(keyboard)).toContain("⚪ فارکس · ۰۸:۰۰");
-    expect(labels(keyboard)).toContain("➕ افزودن ساعت گزارش");
+    expect(labels(keyboard)).toContain("➕ ساعت تازه");
     expect(callbacks(keyboard)).toContain("gmib:scheduleadd");
     expect(telegramSettingsText("fa", "schedule", row)).toContain("گزارش بعدی:");
   });
@@ -58,8 +58,9 @@ describe("Telegram report-time submenu", () => {
     expect(labels(times)).toContain("➕ ۱۲:۰۰");
     expect(labels(times)).toContain("➕ ۲۰:۰۰");
     expect(callbacks(times)).toContain("gmib:addscheduletime:forex:0730");
-    expect(telegramSettingsText("fa", "scheduletime:forex", row))
-      .toContain("/scheduletime forex 09:45");
+    expect(telegramSettingsText("fa", "scheduleadd", row)).toContain("بازار را انتخاب کن")
+    expect(telegramSettingsText("fa", "scheduletime:forex", row)).toContain("09:45")
+    expect(telegramSettingsText("fa", "scheduletime:forex", row)).not.toContain("/scheduletime");
   });
 
   it("parses Persian custom times and private channel targets", () => {
@@ -114,6 +115,9 @@ describe("Telegram report-time submenu", () => {
     expect(webhook).toContain("MAX_REPORT_TIMES_PER_MARKET");
     expect(webhook).toContain('onConflict: "chat_id,report_type,time_of_day"');
     expect(webhook).toContain("handlePrivateCustomSchedule");
+    expect(webhook).toContain("handlePendingScheduleTime");
+    expect(webhook).toContain("rememberPendingScheduleTime(q.from, chatId, action[2])");
+    expect(webhook).toContain("rememberPendingScheduleTime(q.from, row.chat_id, parsed.value)");
     expect(webhook).toContain("claimOnboardingEvent(row.id, \"callback\"");
   });
 });
