@@ -98,14 +98,16 @@ describe("slice 5 report design fixtures", () => {
     expect(text).toContain("Data provided by CoinGecko");
   });
 
-  it("shows forex prices only in Toman with short source names", () => {
+  it("shows forex prices only in Toman without price sources", () => {
     const text = telegramHtmlToPreviewText(reportPreviewText("forex", "fa"));
     expect(text).toContain("۱۴۰٬۰۰۰ تومان");
-    expect(text).toContain("نقره (اونس)");
-    expect(text.indexOf("طلا (اونس)")).toBeLessThan(text.indexOf("نقره (اونس)"));
+    expect(text).toContain("نقره هر اونس");
+    expect(text.indexOf("طلای هر اونس")).toBeLessThan(text.indexOf("نقره هر اونس"));
     expect(text).not.toContain("EUR/USD");
     expect(text).not.toContain("دلار امروز");
-    expect(text).toContain("منبع‌ها: ExchangeRate · Gold-API · CoinGecko · EIA");
+    expect(text).not.toContain("منبع‌ها:");
+    expect(text).not.toContain("ExchangeRate");
+    expect(text).not.toContain("Gold-API");
   });
 
   it("separates gold and oil asset preferences in previews", () => {
@@ -173,7 +175,7 @@ describe("slice 5.2 visual polish", () => {
       expect(html).not.toContain("<blockquote expandable><b>📊");
       expect(box).not.toContain("<code>");
       if (market === "forex") {
-        expect(html).toContain("│");
+        expect(html).not.toContain("│");
         expect(box).toContain(lang === "fa" ? "تومان" : "Toman");
         expect(box).not.toContain("EUR/USD");
       } else {
@@ -198,8 +200,10 @@ describe("slice 5.2 visual polish", () => {
   it("puts each forex Toman price in its own adjacent quote", () => {
     const html = reportPreviewText("forex", "fa");
     expect(html).not.toContain("EUR/USD");
-    expect(html).toContain("<blockquote>\u200f🟢 💵 دلار │ ۱۴۰٬۰۰۰ تومان │ +۰٫۴۰٪</blockquote><blockquote>\u200f🟢 🥇 طلا (اونس)");
-    expect(html).toContain("🔴 🥈 نقره (اونس)");
+    expect(html).toContain("<blockquote>\u200f🟢 دلار: ۱۴۰٬۰۰۰ تومان +۰٫۴۰٪</blockquote><blockquote>\u200f🟢 طلای هر اونس:");
+    expect(html).not.toContain("منبع‌ها:");
+    expect(html).not.toContain("│");
+    expect(html).toContain("🔴 نقره هر اونس:");
   });
 
   it("puts all headlines in one expandable box with plain headlines and linked sources", () => {
@@ -326,7 +330,7 @@ describe("telegram message spacing", () => {
         expect(html).toContain("</u></b> 📊\n\n\u200f📅");
         expect(html).not.toContain("جمع‌بندی بازار");
         expect(html).toContain("🌟🌟🌟");
-        expect(html).toContain("<blockquote>\u200fمنبع‌ها:");
+        expect(html).not.toContain("منبع‌ها:");
         expect(html).toContain("<b>📰 مهم‌ترین خبرها</b>");
       } else {
         expect(html).toContain("</u></b>\n\n\u200f📅");
@@ -356,7 +360,8 @@ describe("final forex template", () => {
       ],
       news: [
         { title: "Dollar rises", ai_headline: "دلار قوی‌تر شد", ai_summary: "شاخص دلار بالا رفت.", ai_origin: "ai", url: "https://example.com/1", source_name: "ForexLive", published_at: "2026-12-28T15:05:00Z", importance: 5 },
-        { title: "Yen slips", ai_headline: "ین عقب نشست", ai_summary: "ین ضعیف‌تر شد.", ai_origin: "ai", url: "https://example.com/2", source_name: "Investing.com", published_at: "2026-12-28T03:28:00Z", importance: 4 },
+        { title: "Yen slips", ai_headline: "ین عقب نشست", ai_summary: "ین ژاپن ضعیف‌تر شد.", ai_origin: "ai", url: "https://example.com/2", source_name: "Investing.com", published_at: "2026-12-28T03:28:00Z", importance: 4 },
+        { title: "Cuba tensions rise", ai_headline: "تنش‌ها درباره کوبا بیشتر شد", ai_summary: "مقام‌ها از افزایش تنش‌ها خبر دادند.", ai_origin: "ai", url: "https://example.com/3", source_name: "ForexLive", published_at: "2026-12-28T02:28:00Z", importance: 3 },
       ],
       economicEvents: [],
       attributions: ["منبع: آمار بانک مرکزی اروپا از طریق Frankfurter"],
@@ -368,10 +373,13 @@ describe("final forex template", () => {
     expect(out).not.toContain("دلار امروز");
     expect(out).not.toContain("EUR/USD");
     expect(out).toContain("✨ قیمت‌های امروز");
-    expect(out).toContain("🔴 💵 دلار │ ۱۴۰٬۰۰۰ تومان │ −۰٫۲۰٪");
-    expect(out).toContain("🟢 🥇 طلا (اونس) │ ۳۶۴٬۰۰۰٬۰۰۰ تومان │ +۰٫۵۰٪");
-    expect(out.indexOf("طلا (اونس)")).toBeLessThan(out.indexOf("نقره (اونس)"));
-    expect(out).toContain("<blockquote>\u200fمنبع‌ها: ExchangeRate · Gold-API</blockquote>");
+    expect(out).toContain("🔴 دلار: ۱۴۰٬۰۰۰ تومان −۰٫۲۰٪");
+    expect(out).toContain("🟢 طلای هر اونس: ۳۶۴٬۰۰۰٬۰۰۰ تومان +۰٫۵۰٪");
+    expect(out.indexOf("طلای هر اونس")).toBeLessThan(out.indexOf("نقره هر اونس"));
+    expect(out).not.toContain("منبع‌ها:");
+    expect(out).not.toContain("ExchangeRate");
+    expect(out).not.toContain("Gold-API");
+    expect(out).not.toContain("│");
     expect(out).not.toContain("با تأخیر");
     expect(out).not.toContain("شاخص رسمی ICE نیست");
     expect(out).not.toContain("آمار بانک مرکزی اروپا از طریق");
@@ -382,6 +390,13 @@ describe("final forex template", () => {
     expect(out).toContain("<blockquote>");
     expect(out).toContain("1️⃣ <b><u>دلار قوی‌تر شد</u></b>");
     expect(out).toContain("2️⃣ <b><u>ین عقب نشست</u></b>");
+    expect(out).toContain("خلاصه: شاخص دلار بالا رفت.");
+    expect(out).toContain("ارزهای تحت تأثیر: دلار آمریکا USD");
+    expect(out).toContain("خلاصه: ین ژاپن ضعیف‌تر شد.");
+    expect(out).toContain("ارزهای تحت تأثیر: ین ژاپن JPY");
+    expect(out).toContain("3️⃣ <b><u>تنش‌ها درباره کوبا بیشتر شد</u></b>");
+    expect(out).toContain("خلاصه: مقام‌ها از افزایش تنش‌ها خبر دادند.");
+    expect(out).toContain("ارز مشخصی در متن خبر نام برده نشده است.");
     expect(out).not.toContain("┈┈┈┈┈┈┈┈┈┈┈┈");
     expect(out).toContain("<blockquote>\u200f🔗 <a href=\"https://example.com/1\">");
     expect(out).not.toContain("منبع: <a href=\"https://example.com/1\">");

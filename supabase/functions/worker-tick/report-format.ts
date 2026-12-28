@@ -319,13 +319,20 @@ function forexPriceQuote(datum: MarketDatum, lang: "fa" | "en", tomanPerUsd: num
   if (datum.value === null || datum.quality === "unavailable" || !(tomanPerUsd > 0)) return null;
   const symbol = datum.symbol.toUpperCase();
   const toman = symbol === "USDIRR" ? datum.value / 10 : datum.value * tomanPerUsd;
-  const forexLabels: Record<string,{fa:string;en:string}> = { XAUUSD:{fa:"🥇 طلا (اونس)",en:"🥇 Gold (oz)"}, XAGUSD:{fa:"🥈 نقره (اونس)",en:"🥈 Silver (oz)"}, BTC:{fa:"₿ بیت‌کوین",en:"₿ Bitcoin"}, ETH:{fa:"Ξ اتریوم",en:"Ξ Ethereum"}, BRENT:{fa:"🛢️ نفت برنت (بشکه)",en:"🛢️ Brent (bbl)"} };
-  const label = forexLabels[symbol]?.[lang] ?? COMPACT_LABELS[symbol]?.[lang] ?? datum.label[lang];
+  const forexLabels: Record<string,{fa:string;en:string}> = {
+    USDIRR:{fa:"دلار",en:"Dollar"},
+    XAUUSD:{fa:"طلای هر اونس",en:"Gold per ounce"},
+    XAGUSD:{fa:"نقره هر اونس",en:"Silver per ounce"},
+    BTC:{fa:"بیت‌کوین",en:"Bitcoin"},
+    ETH:{fa:"اتریوم",en:"Ethereum"},
+    BRENT:{fa:"نفت برنت هر بشکه",en:"Brent oil per barrel"},
+  };
+  const label = forexLabels[symbol]?.[lang] ?? datum.label[lang];
   const mark = direction(datum.changePct);
   const value = lang === "fa" ? `${faGrouped(toman)} تومان` : `${Math.round(toman).toLocaleString("en-US")} Toman`;
   const change = datum.changePct === null || datum.changePct === undefined
-    ? "" : ` │ ${lang === "fa" ? faPercent(datum.changePct) : changeText(datum.changePct)}`;
-  return `<blockquote>${mark} ${escapeHtml(label)} │ ${escapeHtml(value)}${escapeHtml(change)}</blockquote>`;
+    ? "" : ` ${lang === "fa" ? faPercent(datum.changePct) : changeText(datum.changePct)}`;
+  return `<blockquote>${mark} ${escapeHtml(label)}: ${escapeHtml(value)}${escapeHtml(change)}</blockquote>`;
 }
 
 function metricCard(metric: Metric, lang: "fa" | "en"): string {
@@ -448,6 +455,31 @@ function dedupeSemanticNews(news: NewsItem[]): NewsItem[] {
   return selected;
 }
 
+function affectedCurrencies(item: NewsItem, lang: "fa" | "en"): string[] {
+  let text = `${item.title} ${item.summary ?? ""} ${item.ai_headline ?? ""} ${item.ai_summary ?? ""}`
+    .toLowerCase();
+  const found: string[] = [];
+  const add = (code: string, fa: string, en: string, pattern: RegExp) => {
+    if (!pattern.test(text)) return;
+    found.push(lang === "fa" ? `${fa} ${code}` : `${en} ${code}`);
+    text = text.replace(pattern, " ");
+  };
+  // Specific dollar names first so "Australian dollar" is not also read as USD.
+  add("AUD", "دلار استرالیا", "Australian dollar", /aud|australian dollar|دلار استرالیا|\brba\b/g);
+  add("CAD", "دلار کانادا", "Canadian dollar", /cad|canadian dollar|دلار کانادا|bank of canada|\bboc\b/g);
+  add("EUR", "یورو", "Euro", /\beur\b|euro|یورو|\becb\b|european central bank|بانک مرکزی اروپا/g);
+  add("GBP", "پوند", "Pound", /\bgbp\b|pound sterling|british pound|پوند|bank of england|\bboe\b|بانک مرکزی انگلیس/g);
+  add("JPY", "ین ژاپن", "Japanese yen", /\bjpy\b|japanese yen|\byen\b|ین ژاپن|بانک مرکزی ژاپن|bank of japan|\bboj\b/g);
+  add("CHF", "فرانک سوئیس", "Swiss franc", /\bchf\b|swiss franc|فرانک سوئیس|\bsnb\b/g);
+  add("CNY", "یوآن چین", "Chinese yuan", /\bcny\b|chinese yuan|یوآن چین|people'?s bank of china|\bpboc\b/g);
+  add("IRR", "ریال ایران", "Iranian rial", /\birr\b|iranian rial|ریال ایران|تومان/g);
+  add(
+    "USD", "دلار آمریکا", "US dollar",
+    /\busd\b|u\.s\. dollar|us dollar|\bdollar\b|دلار|federal reserve|\bfomc\b|فدرال رزرو|(?:u\.s\.|us|united states|آمریکا).{0,40}(?:cpi|ppi|gdp|nfp|trade|inflation|jobs|economy|تراز تجاری|تورم|اشتغال|اقتصاد)|(?:cpi|ppi|gdp|nfp|trade balance|inflation|jobs report|تراز تجاری|تورم|اشتغال).{0,40}(?:u\.s\.|us|united states|آمریکا)/g,
+  );
+  return found;
+}
+
 function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimit: number): string {
   const identity = MARKET_IDENTITY[type];
   const timeZone = data.timeZone || "Asia/Tehran";
@@ -545,15 +577,8 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     type === "crypto" && lang === "fa",
   );
   if (cards.length && type === "forex") {
-    const sources = Array.from(new Set(orderedForexPoints
-      .filter((d) => forexOrder.includes(d.symbol.toUpperCase()) && d.value !== null && d.quality !== "unavailable")
-      .map((d) => shortSourceName(d.source)).filter(Boolean)));
-    const sourceQuote = sources.length
-      ? `<blockquote>${lang === "fa" ? "منبع‌ها" : "Sources"}: ${escapeHtml(sources.join(" · "))}</blockquote>`
-      : "";
     sections.push(
-      `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n` +
-        `${cards.join("")}${sourceQuote}`,
+      `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n${cards.join("")}`,
     );
   } else if (cards.length) {
     sections.push(
@@ -650,11 +675,22 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
         : linkedSource;
     const meta = [sourceText, time ? isolateAuto(escapeHtml(time)) : ""]
       .filter(Boolean).join(" · ");
-    const aiSummary = index < 2 && item.ai_summary && item.ai_origin !== "fallback"
-      ? `\n\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(item.ai_summary)}`
+    const body = item.ai_summary && item.ai_origin !== "fallback"
+      ? item.ai_summary.trim()
+      : lang === "fa" && item.summary && /[\u0600-\u06ff]/.test(item.summary)
+        ? item.summary.trim().slice(0, 320)
+        : lang === "en" && item.summary
+          ? item.summary.trim().slice(0, 320)
+          : "";
+    const aiSummary = body && (type === "forex" || index < 2)
+      ? `\n\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(body)}`
       : "";
     if (type === "forex") {
-      return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b><u>${escapeHtml(topic + headline)}</u></b>${aiSummary}` +
+      const currencies = affectedCurrencies(item, lang);
+      const affected = currencies.length
+        ? `\n\n${lang === "fa" ? "ارزهای تحت تأثیر: " : "Affected currencies: "}${escapeHtml(currencies.join(lang === "fa" ? "، " : ", "))}`
+        : `\n\n${lang === "fa" ? "ارز مشخصی در متن خبر نام برده نشده است." : "No specific currency is named in the story."}`;
+      return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b><u>${escapeHtml(topic + headline)}</u></b>${aiSummary}${affected}` +
         (meta ? `\n<blockquote>${meta}</blockquote>` : "");
     }
     return `${importance}${index + 1}. ${escapeHtml(topic + headline)}${aiSummary}` +
