@@ -329,9 +329,49 @@ async function forexReport(
       },
     };
   });
+  // Cross-market "today's prices" for the forex template: only valid,
+  // fresh values from existing providers; coin has no reliable free
+  // source here, so it is omitted rather than invented.
+  const [gold, brent, cryptoPayload, irrPayload] = await Promise.all([
+    metalDatum().catch(() => null),
+    oilDatum("brent").catch(() => null),
+    fetchJson(
+      "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&price_change_percentage=24h",
+      8000,
+      { headers: Deno.env.get("COINGECKO_DEMO_API_KEY") ? { "x-cg-demo-api-key": Deno.env.get("COINGECKO_DEMO_API_KEY")! } : undefined, cacheMs: 60_000 },
+    ),
+    fetchJson("https://open.er-api.com/v6/latest/USD", 8000, { cacheMs: 60 * 60_000 }),
+  ]);
+  const coins: CoinGeckoCoin[] = Array.isArray(cryptoPayload) ? cryptoPayload : [];
+  const cross: MarketDatum[] = [];
+  for (const symbol of ["BTC", "ETH"]) {
+    const coin = coins.find((c) => c.symbol?.toUpperCase() === symbol);
+    const quality = coin ? classifyFreshness(coin.last_updated ?? null, new Date(), 10 * 60_000, 6 * 60 * 60_000) : "unavailable";
+    if (coin && quality !== "unavailable" && Number.isFinite(coin.current_price)) {
+      cross.push({
+        symbol, label: CRYPTO_LABELS[symbol], value: coin.current_price,
+        changePct: coin.price_change_percentage_24h ?? null, unit: "USD", decimals: 2,
+        source: "CoinGecko", sourceUrl: "https://www.coingecko.com/en/api",
+        asOf: coin.last_updated ?? null, quality,
+      });
+    }
+  }
+  if (gold && gold.value !== null && gold.quality !== "unavailable") cross.push(gold);
+  if (brent && brent.value !== null && brent.quality !== "unavailable") cross.push(brent);
+  const irrAsOf = typeof irrPayload?.time_last_update_utc === "string"
+    ? new Date(irrPayload.time_last_update_utc).toISOString() : null;
+  const irrQuality = classifyFreshness(irrAsOf, new Date(), 0, 48 * 60 * 60_000);
+  if (typeof irrPayload?.rates?.IRR === "number" && irrQuality !== "unavailable") {
+    cross.push({
+      symbol: "USDIRR", label: { fa: "دلار آمریکا / ریال", en: "USD/IRR" },
+      value: irrPayload.rates.IRR, changePct: null, unit: "IRR", decimals: 0,
+      source: "ExchangeRate-API", sourceUrl: "https://www.exchangerate-api.com",
+      asOf: irrAsOf, quality: irrQuality,
+    });
+  }
   return {
     metrics: [],
-    dataPoints,
+    dataPoints: [...dataPoints, ...cross],
     news: await getNews("forex", 12, includeBreakingNews, allowedSourceIds),
     summary: "",
     dataQuality: overallQuality(dataPoints),
