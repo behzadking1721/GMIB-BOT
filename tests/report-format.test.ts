@@ -98,14 +98,14 @@ describe("slice 5 report design fixtures", () => {
     expect(text).toContain("Data provided by CoinGecko");
   });
 
-  it("labels forex with a short daily-reference source quote", () => {
+  it("shows forex prices only in Toman with short source names", () => {
     const text = telegramHtmlToPreviewText(reportPreviewText("forex", "fa"));
-    expect(text).toContain("نرخ مرجع روزانه");
-    expect(text).not.toContain("با تأخیر");
-    expect(text).not.toContain("شاخص رسمی ICE نیست");
-    expect(text).not.toContain("محاسباتی");
-    expect(text).toContain("منبع: \u2066ECB via Frankfurter\u2069 · نرخ مرجع روزانه");
-    expect(text).not.toContain("Source: ECB statistics via Frankfurter");
+    expect(text).toContain("۱۴۰٬۰۰۰ تومان");
+    expect(text).toContain("نقره (اونس)");
+    expect(text.indexOf("طلا (اونس)")).toBeLessThan(text.indexOf("نقره (اونس)"));
+    expect(text).not.toContain("EUR/USD");
+    expect(text).not.toContain("دلار امروز");
+    expect(text).toContain("منبع‌ها: ExchangeRate · Gold-API · CoinGecko · EIA");
   });
 
   it("separates gold and oil asset preferences in previews", () => {
@@ -173,10 +173,8 @@ describe("slice 5.2 visual polish", () => {
       expect(html).not.toContain("<blockquote expandable><b>📊");
       expect(box).not.toContain("<code>");
       if (market === "forex") {
-        // Prices are table-like rows outside the box; the only plain
-        // blockquote is the short source quote under them.
         expect(html).toContain("│");
-        expect(box).toContain("ECB via Frankfurter");
+        expect(box).toContain(lang === "fa" ? "تومان" : "Toman");
         expect(box).not.toContain("EUR/USD");
       } else {
         expect(box).not.toContain("<b>");
@@ -197,13 +195,11 @@ describe("slice 5.2 visual polish", () => {
     expect(html).toContain("📊 قیمت‌ها | تغییر ۲۴ ساعته");
   });
 
-  it("keeps forex rows table-like without the calculated ICE note", () => {
+  it("puts each forex Toman price in its own adjacent quote", () => {
     const html = reportPreviewText("forex", "fa");
-    expect(html.match(/نرخ مرجع روزانه/g)?.length).toBeGreaterThanOrEqual(1);
-    expect(html).not.toContain("شاخص رسمی ICE نیست");
-    expect(html).not.toContain("ECB via Frankfurter; GMIB calculation");
-    expect(html).not.toContain("محاسباتی؛ شاخص رسمی ICE نیست");
-    expect(html).toContain("🔺 \u2068EUR/USD\u2069 │ \u20661.0842\u2069 │ \u2066+0.12%\u2069");
+    expect(html).not.toContain("EUR/USD");
+    expect(html).toContain("<blockquote>\u200f🟢 💵 دلار │ ۱۴۰٬۰۰۰ تومان │ +۰٫۴۰٪</blockquote>\n\u200f<blockquote>\u200f🟢 🥇 طلا (اونس)");
+    expect(html).toContain("🔴 🥈 نقره (اونس)");
   });
 
   it("puts all headlines in one expandable box with plain headlines and linked sources", () => {
@@ -330,7 +326,7 @@ describe("telegram message spacing", () => {
         expect(html).toContain("</u></b> 📊\n\n\u200f📅");
         expect(html).not.toContain("جمع‌بندی بازار");
         expect(html).toContain("🌟🌟🌟");
-        expect(html).toContain("<blockquote>\u200f📌 منبع:");
+        expect(html).toContain("<blockquote>\u200fمنبع‌ها:");
         expect(html).toContain("<b>📰 مهم‌ترین خبرها</b>");
       } else {
         expect(html).toContain("</u></b>\n\n\u200f📅");
@@ -353,8 +349,10 @@ describe("final forex template", () => {
       lastUpdated: "2026-12-28T16:38:00Z", generatedAt: "2026-12-28T16:38:00Z",
       timeZone: "Asia/Tehran", marketHoliday: false,
       dataPoints: [
-        { symbol: "EURUSD", label: { fa: "EUR/USD", en: "EUR/USD" }, value: 1.0677, changePct: -0.17, decimals: 4, source: "ECB via Frankfurter", sourceUrl: "https://frankfurter.dev", quality: "delayed", asOf: "2026-12-28T00:00:00Z", dateOnly: true },
-        { symbol: "DXY", label: { fa: "شاخص دلار", en: "Dollar index" }, value: 106.36, changePct: 0.14, decimals: 2, source: "ECB via Frankfurter; GMIB calculation", sourceUrl: "https://frankfurter.dev", quality: "delayed", asOf: "2026-12-28T00:00:00Z", dateOnly: true },
+        { symbol: "EURUSD", label: { fa: "EUR/USD", en: "EUR/USD" }, value: 1.0677, changePct: -0.17, decimals: 4, source: "ECB via Frankfurter", quality: "delayed", asOf: "2026-12-28T00:00:00Z" },
+        { symbol: "USDIRR", label: { fa: "دلار", en: "Dollar" }, value: 1_400_000, changePct: -0.2, decimals: 0, source: "ExchangeRate-API", quality: "delayed", asOf: "2026-12-28T00:00:00Z" },
+        { symbol: "XAUUSD", label: { fa: "طلا", en: "Gold" }, value: 2600, changePct: 0.5, decimals: 2, source: "Gold-API.com", quality: "live", asOf: "2026-12-28T00:00:00Z" },
+        { symbol: "XAGUSD", label: { fa: "نقره", en: "Silver" }, value: 31, changePct: -0.5, decimals: 2, source: "Gold-API.com", quality: "live", asOf: "2026-12-28T00:00:00Z" },
       ],
       news: [
         { title: "Dollar rises", ai_headline: "دلار قوی‌تر شد", ai_summary: "شاخص دلار بالا رفت.", ai_origin: "ai", url: "https://example.com/1", source_name: "ForexLive", published_at: "2026-12-28T15:05:00Z", importance: 5 },
@@ -367,24 +365,25 @@ describe("final forex template", () => {
     expect(out).toContain("دوشنبه");
     expect(out).toContain("Monday");
     expect(out).toContain("🌟🌟🌟");
-    expect(out).toContain("دلار امروز نسبت به سبد ارزهای اصلی قوی‌تر شده");
-    expect(out).toContain("حدس نمی‌زنیم");
+    expect(out).not.toContain("دلار امروز");
+    expect(out).not.toContain("EUR/USD");
     expect(out).toContain("✨ قیمت‌های امروز");
-    expect(out).toContain("🔻 \u2068EUR/USD\u2069 │ \u20661.0677\u2069 │ \u2066-0.17%\u2069");
-    expect(out).toContain("<blockquote>\u200f📌 منبع:");
-    expect(out).toContain("نرخ مرجع روزانه</blockquote>");
+    expect(out).toContain("🔴 💵 دلار │ ۱۴۰٬۰۰۰ تومان │ −۰٫۲۰٪");
+    expect(out).toContain("🟢 🥇 طلا (اونس) │ ۳۶۴٬۰۰۰٬۰۰۰ تومان │ +۰٫۵۰٪");
+    expect(out.indexOf("طلا (اونس)")).toBeLessThan(out.indexOf("نقره (اونس)"));
+    expect(out).toContain("<blockquote>\u200fمنبع‌ها: ExchangeRate · Gold-API</blockquote>");
     expect(out).not.toContain("با تأخیر");
     expect(out).not.toContain("شاخص رسمی ICE نیست");
     expect(out).not.toContain("آمار بانک مرکزی اروپا از طریق");
     expect(out).toContain("🗓️ رویدادهای مهم فارکس");
     expect(out).toContain("فعلاً خبر قرمز یا زردی جلوی راه بازار نیست");
     expect(out).toContain("<blockquote>");
-    expect(out).toContain("1️⃣ <b>دلار قوی‌تر شد</b>");
-    expect(out).toContain("2️⃣ <b>ین عقب نشست</b>");
+    expect(out).toContain("1️⃣ <b><u>دلار قوی‌تر شد</u></b>");
+    expect(out).toContain("2️⃣ <b><u>ین عقب نشست</u></b>");
     expect(out).toContain("┈┈┈┈┈┈┈┈┈┈┈┈");
-    expect(out).toContain("🔗 <a href=\"https://example.com/1\">");
+    expect(out).toContain("<blockquote>\u200f🔗 <a href=\"https://example.com/1\">");
     expect(out).not.toContain("منبع: <a href=\"https://example.com/1\">");
-    expect(out).toContain("✨ <b>با GMIB همیشه آنلاین باشید</b>");
+    expect(out).toContain("💰 <b>GMIB، پر سود باشید</b> ✨\n\n\u200f🌱");
     expect(out).toContain("#ForexNews #ForexTrading");
     expect(out).not.toContain("فقط برای اطلاعه");
   });
