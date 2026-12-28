@@ -180,7 +180,7 @@ describe("fa/en support presentation and policy", () => {
     const fa = donationSupportText(config, "fa");
     expect(fa).toContain("حمایت از GMIB");
     expect(fa).toContain("همه قابلیت‌ها برای همه رایگان‌اند");
-    expect(fa).toContain("هیچ قابلیت، اولویت یا نشان ویژه‌ای باز نمی‌کند");
+    expect(fa).toContain("هیچ قابلیت، اولویت یا نشان ویژه‌ای را فعال نمی‌کند");
     expect(fa).toContain("دکمه حمایت فقط تو را به همین صفحه خصوصی می‌آورد");
     const keyboard = donationSupportKeyboard(config, "fa").flat();
     const labels = keyboard.map((button) => button.text).join(" ");

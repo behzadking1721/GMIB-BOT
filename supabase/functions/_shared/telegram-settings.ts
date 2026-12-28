@@ -1,3 +1,4 @@
+import { isolateAuto } from "./telegram-text.ts";
 // Pure Telegram group-settings presentation (UX Phase A).
 // telegram-webhook owns authorization and database writes; this module owns
 // the deduplicated menu tree and concise status text so both are testable.
@@ -89,7 +90,7 @@ function displayTime(time: string, lang: "fa" | "en"): string {
 
 function backButton(lang: "fa" | "en", page: TelegramSettingsPage = "main"): TelegramSettingsButton {
   return {
-    text: lang === "fa" ? "⬅️ بازگشت" : "⬅️ Back",
+    text: lang === "fa" ? "➡️ بازگشت" : "⬅️ Back",
     callback_data: page === "main" ? "gmib:menu" : `gmib:${page}`,
   };
 }
@@ -165,7 +166,7 @@ export function telegramSettingsKeyboard(
       ),
       toggle(
         alerts.sharpMovesEnabled,
-        fa ? "حرکت شدید بازار" : "Sharp market moves",
+        fa ? "جهش یا افت شدید قیمت" : "Sharp market moves",
         "gmib:togglesharp",
       ),
       toggle(
@@ -187,7 +188,9 @@ export function telegramSettingsKeyboard(
         .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day));
       if (!marketRows.length) {
         rows.push([{
-          text: `➕ ${reportMarketLabel(row, market, lang)} · ${fa ? "افزودن ۰۸:۰۰ و ۲۰:۰۰" : "add 08:00 and 20:00"}`,
+          text: enabled.includes(market)
+            ? `➕ ${reportMarketLabel(row, market, lang)} · ${fa ? "افزودن ۰۸:۰۰ و ۲۰:۰۰" : "add 08:00 and 20:00"}`
+            : `➕ ${fa ? "روشن‌کردن" : "Turn on"} ${reportMarketLabel(row, market, lang)} · ${fa ? "۰۸:۰۰ و ۲۰:۰۰" : "08:00 and 20:00"}`,
           callback_data: `gmib:adddefaults:${market}`,
         }]);
         continue;
@@ -225,7 +228,7 @@ export function telegramSettingsKeyboard(
     ],
     [
       { text: fa ? "🔔 هشدارها" : "🔔 Alerts", callback_data: "gmib:alerts" },
-      { text: fa ? "🌐 زبان و ساعت" : "🌐 Language & time", callback_data: "gmib:language" },
+      { text: fa ? "🌐 زبان و منطقهٔ زمانی" : "🌐 Language & time zone", callback_data: "gmib:language" },
     ],
     [
       {
@@ -246,12 +249,12 @@ export function telegramSettingsText(
   const fa = lang === "fa";
   const page = normalizeTelegramSettingsPage(pageInput);
   const zone = escapeTelegramHtml(timezoneLabel(row.timezone, lang));
-  const title = escapeTelegramHtml(row.title ?? "GMIB");
+  const title = isolateAuto(escapeTelegramHtml(row.title ?? "GMIB"));
 
   if (page === "language") {
     return fa
-      ? `<b>🌐 زبان و ساعت</b>\n\nزبان گزارش و منطقهٔ زمانی را انتخاب کن.\nمنطقهٔ زمانی فعلی: <b>${zone}</b>`
-      : `<b>🌐 Language & time</b>\n\nChoose the report language and time zone.\nCurrent time zone: <b>${zone}</b>`;
+      ? `<b>🌐 زبان و منطقهٔ زمانی</b>\n\nزبان گزارش و منطقهٔ زمانی را انتخاب کن.\nمنطقهٔ زمانی فعلی: <b>${zone}</b>`
+      : `<b>🌐 Language & time zone</b>\n\nChoose the report language and time zone.\nCurrent time zone: <b>${zone}</b>`;
   }
   if (page === "markets") {
     return fa
@@ -263,7 +266,7 @@ export function telegramSettingsText(
       ? [
           "<b>🔔 هشدارها</b>",
           "تقویم اقتصادی رسمی فعال است؛ هشدارش را می‌توانی اینجا خاموش یا روشن کنی.",
-          "حرکت شدید فعلاً برای بیت‌کوین و طلا فعال است؛ هشدار لحظه‌ای نفت تا وصل‌شدن منبع مجاز فعال نیست.",
+          "هشدار جهش یا افت شدید قیمت فعلاً برای بیت‌کوین و طلا فعال است؛ هشدار لحظه‌ای نفت تا وصل‌شدن منبع مجاز فعال نیست.",
         ].join("\n\n")
       : [
           "<b>🔔 Alerts</b>",
@@ -278,8 +281,8 @@ export function telegramSettingsText(
   }
   if (page === "scheduleinfo") {
     return fa
-      ? `<b>ℹ️ ساعت گزارش</b>\n\nساعت‌ها به وقت ${zone} هستند. گزارش فقط وقتی ارسال می‌شود که بازار و ساعت گزارش هر دو روشن باشند. منطقه زمانی را از «زبان و ساعت» و ساعت دقیق را از داشبورد تغییر بده.`
-      : `<b>ℹ️ Report times</b>\n\nTimes use ${zone} time. A report is sent only when both its market and report time are on. Change the time zone under “Language & time” and exact times in the dashboard.`;
+      ? `<b>ℹ️ ساعت گزارش</b>\n\nساعت‌ها به وقت ${zone} هستند. گزارش فقط وقتی ارسال می‌شود که بازار و ساعت گزارش هر دو روشن باشند. منطقه زمانی را از «زبان و منطقهٔ زمانی» و ساعت دقیق را از داشبورد تغییر بده.`
+      : `<b>ℹ️ Report times</b>\n\nTimes use ${zone} time. A report is sent only when both its market and report time are on. Change the time zone under “Language & time zone” and exact times in the dashboard.`;
   }
 
   const enabled = normalizeEnabledMarkets(row.enabled_markets);
@@ -297,7 +300,7 @@ export function telegramSettingsText(
       ? (fa ? "خبر فوری" : "breaking news")
       : "",
     alerts.calendarEnabled ? (fa ? "تقویم" : "calendar") : "",
-    alerts.sharpMovesEnabled ? (fa ? "حرکت شدید" : "sharp moves") : "",
+    alerts.sharpMovesEnabled ? (fa ? "جهش یا افت شدید قیمت" : "sharp moves") : "",
     alerts.pinImportant ? (fa ? "پین" : "pin") : "",
   ].filter(Boolean);
 

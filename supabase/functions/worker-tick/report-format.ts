@@ -121,7 +121,15 @@ export function displaySourceName(value: string | undefined): string {
     name = name.replace(/(?:[\s\-–—|:·]+)(?:rss|atom|feed|xml)$/i, "").trim();
   }
   if (/^(?:rss|atom|feed|xml)$/i.test(name)) return "";
-  return name;
+  const canonical: Record<string, string> = {
+    "reuters world": "Reuters", "cnbc economy": "CNBC",
+    "investing.com forex": "Investing.com", "investing.com commodities": "Investing.com",
+    "al jazeera economy": "Al Jazeera",
+  };
+  return canonical[name.toLowerCase()] ?? name;
+}
+function faDigits(value: string | number): string {
+  return String(value).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]).replace(".", "٫");
 }
 function dateTime(value: string, lang: "fa" | "en", timeZone: string): string {
   const normalized = value.includes("T") ? value : value.replace(" UTC", "Z").replace(" ", "T");
@@ -147,12 +155,12 @@ export function dedupeNews(news: NewsItem[]): NewsItem[] {
 }
 
 const TITLES: Record<Market, { fa: string; en: string }> = {
-  crypto: { fa: "کریپتو | نگاه سریع بازار", en: "Crypto | Market snapshot" },
+  crypto: { fa: "کریپتو | گزارش بازار", en: "Crypto | Market snapshot" },
   forex: { fa: "فارکس | نرخ‌های مرجع", en: "Forex | Reference rates" },
   stocks: { fa: "سهام و شاخص‌های جهانی", en: "Global stocks & indices" },
   iranian: { fa: "بازارهای ایران", en: "Iranian markets" },
   economy: { fa: "اقتصاد جهانی", en: "Global economy" },
-  commodities: { fa: "طلا و نفت | نگاه سریع بازار", en: "Gold & oil | Market snapshot" },
+  commodities: { fa: "طلا و نفت | گزارش بازار", en: "Gold & oil | Market snapshot" },
 };
 const QUALITY: Record<DataQuality, { fa: string; en: string }> = {
   live: { fa: "🟢 زنده", en: "🟢 Live" },
@@ -275,7 +283,7 @@ function datumCard(
 
   if (datum.value === null || datum.quality === "unavailable") {
     return `⚪ ${escapeHtml(label)} · ` +
-      `${lang === "fa" ? "داده تازه در دسترس نیست" : "Fresh data unavailable"}${exceptionLine}`;
+      `${lang === "fa" ? "قیمت به‌روز در دسترس نیست" : "Fresh data unavailable"}${exceptionLine}`;
   }
   const unit = datum.unit ? ` ${datum.unit}` : "";
   const change = changeText(datum.changePct);
@@ -348,9 +356,12 @@ function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: numb
     const sign = (strongest.changePct ?? 0) >= 0
       ? (lang === "fa" ? "رشد" : "up")
       : (lang === "fa" ? "افت" : "down");
-    return lang === "fa"
-      ? `${isolateAuto(strongest.label.fa)} با ${isolateLtr(`${Math.abs(strongest.changePct ?? 0).toFixed(2)}٪`)} ${sign}، پرتحرک‌ترین بخش این گزارش است؛ ${isolateLtr(newsCount)} خبر مهم هم پایین آمده.`
-      : `${isolateAuto(strongest.label.en)} is the biggest mover here, ${sign} ${isolateLtr(`${Math.abs(strongest.changePct ?? 0).toFixed(2)}%`)}; ${isolateLtr(newsCount)} key headlines follow.`;
+    if (lang === "fa") {
+      const base = `بیشترین حرکت این گزارش مربوط به ${isolateAuto(strongest.label.fa)} است: ${faDigits(Math.abs(strongest.changePct ?? 0).toFixed(2))}٪ ${sign}.`;
+      return newsCount > 0 ? `${base} ${faDigits(newsCount)} خبر مهم هم در ادامه آمده است.` : base;
+    }
+    const base = `${isolateAuto(strongest.label.en)} is the biggest mover here, ${sign} ${isolateLtr(`${Math.abs(strongest.changePct ?? 0).toFixed(2)}%`)}.`;
+    return newsCount > 0 ? `${base} ${isolateLtr(newsCount)} key headlines follow.` : base;
   }
   return lang === "fa"
     ? "عددهای اصلی و مهم‌ترین خبرها، کوتاه و بدون شلوغی."
@@ -377,9 +388,9 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
   const shownNews = data.news.slice(0, newsLimit);
   const symbols = new Set((data.dataPoints ?? []).map((point) => point.symbol));
   const title = type === "commodities" && symbols.has("XAUUSD") && !symbols.has("BRENT")
-    ? (lang === "fa" ? "طلا | نگاه سریع بازار" : "Gold | Market snapshot")
+    ? (lang === "fa" ? "طلا | گزارش بازار" : "Gold | Market snapshot")
     : type === "commodities" && (symbols.has("BRENT") || symbols.has("WTI")) && !symbols.has("XAUUSD")
-      ? (lang === "fa" ? "نفت | نگاه سریع بازار" : "Oil | Market snapshot")
+      ? (lang === "fa" ? "نفت | گزارش بازار" : "Oil | Market snapshot")
       : TITLES[type][lang];
   const icon = type === "commodities" && !symbols.has("XAUUSD") ? "🛢️" : identity.icon;
   const square = type === "commodities" && !symbols.has("XAUUSD") ? "🟫" : identity.square;
@@ -428,12 +439,14 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
   const contextLine = dataContextLine(
     dataPoints, data.metrics, lang, timeZone, context, holiday.closed,
   );
-  sections.push(
-    `<b>${lang === "fa" ? "📊 عددهای مهم" : "📊 Key numbers"}</b>\n\n` +
-      (cards.length
-        ? `<blockquote>${cards.join("\n\n")}</blockquote>${contextLine ? `\n${contextLine}` : ""}`
-        : (lang === "fa" ? "داده قابل اتکایی در دسترس نیست." : "No reliable market data is available.")),
-  );
+  if (cards.length) {
+    sections.push(
+      `<b>${lang === "fa" ? "📊 قیمت‌ها و شاخص‌های مهم" : "📊 Key numbers"}</b>\n\n` +
+        `<blockquote>${cards.join("\n\n")}</blockquote>${contextLine ? `\n${contextLine}` : ""}`,
+    );
+  } else if (!shownNews.length) {
+    sections.push(lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable market data is available.");
+  }
 
   if (data.economicEvents?.length) {
     const eventCards = data.economicEvents.slice(0, 4).map((event) => {
@@ -442,17 +455,17 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       const source = displaySourceName(event.sourceName) || event.sourceName;
       const sourceText = url ? `<a href="${escapeHtml(url)}">${isolateLtr(escapeHtml(source))}</a>` : isolateLtr(escapeHtml(source));
       const figures: string[] = [];
-      if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"} ${isolateLtr(escapeHtml(event.actual))}`);
-      if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"} ${isolateLtr(escapeHtml(event.forecast))}`);
-      if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"} ${isolateLtr(escapeHtml(event.previous))}`);
-      return `${isolateAuto(IMPACT_LABEL[event.impact][lang])} · ${flag(event.currency)} ${isolateLtr(escapeHtml(event.currency))} · ${isolateAuto(escapeHtml(shortTime(event.startsAt, lang, timeZone)))}\n` +
-        `${escapeHtml(name)}${figures.length ? `\n${figures.join(" · ")}` : ""}\n${sourceText}`;
+      if (event.actual) figures.push(`${lang === "fa" ? "رقم منتشرشده" : "Actual"}: ${isolateLtr(escapeHtml(event.actual))}`);
+      if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی تحلیلگران" : "Forecast"}: ${isolateLtr(escapeHtml(event.forecast))}`);
+      if (event.previous) figures.push(`${lang === "fa" ? "رقم قبلی" : "Previous"}: ${isolateLtr(escapeHtml(event.previous))}`);
+      return `${isolateAuto(IMPACT_LABEL[event.impact][lang])} · ${flag(event.currency)} ${isolateLtr(escapeHtml(event.currency))} · ${isolateAuto(escapeHtml(dateTime(event.startsAt, lang, timeZone)))} (${isolateAuto(escapeHtml(zoneLabel))})\n` +
+        `${isolateAuto(escapeHtml(name))}${figures.length ? `\n${figures.join(" · ")}` : ""}\n${sourceText}`;
     });
     const official = data.economicEvents.some((e) => e.provider === "official");
     sections.push(
       `<b>${lang === "fa" ? "🗓 رویدادهای پیش‌رو" : "🗓 Upcoming events"}</b>\n\n` +
         `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>` +
-        (official ? `\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی اجماع بازار" : "Official calendar; no consensus forecast"}` : ""),
+        (official ? `\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی تحلیلگران" : "Official calendar; no consensus forecast"}` : ""),
     );
   }
 
@@ -463,7 +476,10 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
   }
 
   const newsCard = (item: NewsItem, index: number): string => {
-    const headline = cleanHeadline(item.title, lang);
+    const translatedHeadline = lang === "fa" && item.ai_headline && item.ai_origin !== "fallback"
+      ? cleanHeadline(item.ai_headline, lang)
+      : "";
+    const headline = translatedHeadline || cleanHeadline(item.title, lang);
     const url = safeUrl(item.url);
     const topic = lang === "fa" && !/[\u0600-\u06ff]/.test(headline)
       ? `[${headlineTopicFa(item.title)}] `
@@ -524,7 +540,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
   const footer = [
     ...attributions.map((attribution) => isolateLtr(escapeHtml(attribution))),
     `${square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · ${lang === "fa"
-      ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش"
+      ? "این پیام صرفاً اطلاع‌رسانی است و توصیهٔ خرید یا فروش نیست"
       : "Information only, not buy/sell advice"}`,
     hashtags,
   ].join("\n");

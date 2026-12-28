@@ -46,34 +46,46 @@ const TITLE_FA: Array<[RegExp, string]> = [
   [/non-?farm payrolls?.*unemployment rate/i, "اشتغال بخش غیرکشاورزی و نرخ بیکاری آمریکا (NFP)"],
   [/non-?farm payrolls?|employment change/i, "اشتغال بخش غیرکشاورزی آمریکا (NFP)"],
   [/unemployment rate/i, "نرخ بیکاری"],
-  [/continuing jobless/i, "مدعیان ادامه‌دار بیمهٔ بیکاری"],
-  [/initial jobless|unemployment claims/i, "متقاضیان اولیهٔ بیمهٔ بیکاری"],
-  [/core cpi/i, "شاخص قیمت مصرف‌کنندهٔ هسته‌ای (Core CPI)"],
+  [/continuing jobless/i, "درخواست‌های ادامه‌دار بیمهٔ بیکاری آمریکا"],
+  [/initial jobless|unemployment claims/i, "درخواست‌های اولیهٔ بیمهٔ بیکاری آمریکا"],
+  [/core cpi/i, "تورم پایهٔ آمریکا، بدون غذا و انرژی (Core CPI)"],
   [/\bcpi\b|consumer price/i, "شاخص قیمت مصرف‌کننده (CPI)"],
-  [/core ppi/i, "شاخص قیمت تولیدکنندهٔ هسته‌ای (Core PPI)"],
+  [/core ppi/i, "شاخص قیمت تولیدکنندهٔ پایهٔ آمریکا (Core PPI)"],
   [/\bppi\b|producer price/i, "شاخص قیمت تولیدکننده (PPI)"],
-  [/\bpce\b|personal consumption/i, "شاخص مخارج مصرف شخصی (PCE)"],
+  [/\bpce\b|personal consumption/i, "شاخص قیمت مخارج مصرف شخصی (PCE)"],
   [/\bgdp\b|gross domestic/i, "تولید ناخالص داخلی (GDP)"],
   [/retail sales/i, "خرده‌فروشی"],
-  [/fomc statement/i, "بیانیهٔ FOMC"],
+  [/fomc statement/i, "بیانیهٔ فدرال رزرو (FOMC)"],
   [/federal funds rate|interest rate decision|rate statement/i, "تصمیم نرخ بهره"],
   [/monetary policy/i, "تصمیم سیاست پولی"],
   [/fomc/i, "نشست FOMC"],
   [/\bpmi\b|purchasing managers/i, "شاخص مدیران خرید (PMI)"],
-  [/consumer sentiment/i, "احساسات مصرف‌کننده"],
-  [/consumer confidence/i, "اعتماد مصرف‌کننده"],
+  [/consumer sentiment/i, "شاخص احساسات مصرف‌کننده"],
+  [/consumer confidence/i, "شاخص اعتماد مصرف‌کننده"],
   [/trade balance/i, "تراز تجاری"],
-  [/building permits/i, "مجوزهای ساختمانی"],
-  [/housing starts/i, "شروع ساخت مسکن"],
-  [/durable goods/i, "سفارش کالاهای بادوام"],
+  [/building permits/i, "مجوزهای ساخت‌وساز"],
+  [/housing starts/i, "آغاز ساخت مسکن"],
+  [/durable goods/i, "سفارش کالاهای بادوام آمریکا"],
   [/industrial production/i, "تولید صنعتی"],
   [/crude oil inventories/i, "موجودی نفت خام"],
   [/average hourly earnings/i, "میانگین دستمزد ساعتی"],
   [/jolts|job openings/i, "فرصت‌های شغلی (JOLTS)"],
 ];
 
-export function persianEventTitle(title: string): string | undefined {
-  for (const [pattern, fa] of TITLE_FA) if (pattern.test(title)) return fa;
+export function persianEventTitle(title: string, currency?: string): string | undefined {
+  for (const [pattern, fa] of TITLE_FA) {
+    if (!pattern.test(title)) continue;
+    let label = fa;
+    // "Employment Change" is NFP only for USD; other currencies must not be
+    // mislabeled as the US release.
+    if (/employment change/i.test(title) && !/non-?farm/i.test(title) && currency && currency.toUpperCase() !== "USD") {
+      label = "تغییر اشتغال";
+    }
+    const period = /\bm\/m\b|month(?:ly| over month)/i.test(title) ? "ماهانه"
+      : /\by\/y\b|year(?:ly| over year)/i.test(title) ? "سالانه"
+      : /\bq\/q\b|quarterly/i.test(title) ? "فصلی" : undefined;
+    return period ? `${label} — ${period}` : label;
+  }
   return undefined;
 }
 
@@ -120,7 +132,7 @@ export function parseForexFactoryWeeklyJson(payload: unknown): EconomicEvent[] {
     if (Number.isNaN(startsAt.getTime())) continue;
     events.push({
       title,
-      titleFa: persianEventTitle(title),
+      titleFa: persianEventTitle(title, currency),
       currency,
       impact: normalizeImpact(row.impact),
       startsAt: startsAt.toISOString(),
@@ -246,7 +258,7 @@ export function parseLicensedCalendarPayload(payload: unknown): EconomicEvent[] 
     if (!title || !currency || !starts || Number.isNaN(new Date(starts).getTime())) continue;
     events.push({
       title,
-      titleFa: persianEventTitle(title),
+      titleFa: persianEventTitle(title, currency),
       currency,
       impact: normalizeImpact(raw.impact),
       startsAt: new Date(starts).toISOString(),

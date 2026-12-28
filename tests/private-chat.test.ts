@@ -75,7 +75,7 @@ describe("private menu and preferences", () => {
     for (const label of ["قیمت‌ها", "خبرها", "از GMIB بپرس", "تقویم اقتصادی", "بازار محبوب", "افزودن GMIB", "راهنما", "تنظیمات من"]) {
       expect(labels).toContain(label);
     }
-    for (const hidden of ["افزودن به گروه", "افزودن به کانال", "اشتراک‌گذاری", "زبان و ساعت", "حمایت", "داشبورد"]) {
+    for (const hidden of ["افزودن به گروه", "افزودن به کانال", "اشتراک‌گذاری", "زبان و منطقهٔ زمانی", "حمایت", "داشبورد"]) {
       expect(labels).not.toContain(hidden);
     }
     expect(keyboard.flat().find((button) => button.text.includes("بازار محبوب"))?.callback_data)
@@ -141,7 +141,7 @@ describe("private formatting", () => {
         {
           title: "Euro traders watch ECB speakers",
           url: "https://example.com/b",
-          source_name: "Investing.com Forex RSS",
+          source_name: "Investing.com RSS",
           published_at: "2026-12-24T10:00:00Z",
           importance: 3,
           market: "forex",
@@ -150,7 +150,7 @@ describe("private formatting", () => {
     });
     expect(text).toContain("<blockquote expandable>");
     expect(text).toContain('<a href="https://example.com/a">\u2066ForexLive\u2069</a>');
-    expect(text).toContain('<a href="https://example.com/b">\u2066Investing.com Forex\u2069</a>');
+    expect(text).toContain('<a href="https://example.com/b">\u2066Investing.com\u2069</a>');
     expect(text).not.toContain("RSS");
     expect(text).toContain("\n\n\u200f2.");
     expect(displayPrivateSourceName("Example - Atom Feed")).toBe("Example");
@@ -176,9 +176,9 @@ describe("private formatting", () => {
     });
     expect(text).toContain("تقویم اقتصادی رسمی");
     expect(text).toContain("تصمیم نرخ بهره FOMC");
-    expect(text).toContain("قبلی \u20663.50%–3.75%\u2069");
+    expect(text).toContain("قبلی: \u20663.50%–3.75%\u2069");
     expect(text).toContain(">\u2066Federal Reserve\u2069</a>");
-    expect(text).toContain("بدون پیش‌بینی اجماع بازار");
+    expect(text).toContain("بدون پیش‌بینی تحلیلگران");
     expect(text).not.toContain("پیش‌بینی 3");
   });
 });

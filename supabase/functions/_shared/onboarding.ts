@@ -1,3 +1,4 @@
+import { isolateAuto } from "./telegram-text.ts";
 // Pure Telegram-first onboarding logic shared by telegram-webhook,
 // worker-tick, the dashboard, and unit tests. No Deno/Supabase imports.
 //
@@ -421,7 +422,7 @@ export const COMMON_TIMEZONES = [
 
 const TIMEZONE_LABELS: Record<string, { fa: string; en: string }> = {
   "Asia/Tehran": { fa: "تهران", en: "Tehran" },
-  UTC: { fa: "UTC", en: "UTC" },
+  UTC: { fa: "UTC (گرینویچ)", en: "UTC" },
   "Europe/London": { fa: "لندن", en: "London" },
   "America/New_York": { fa: "نیویورک", en: "New York" },
   "Asia/Dubai": { fa: "دبی", en: "Dubai" },
@@ -461,7 +462,7 @@ export function onboardingWelcomeText(input: {
     input.inference.confident
       ? `از نام ${input.isChannel ? "کانال" : "گروه"} حدس می‌زنم <b>${inferred}</b> مناسب است. می‌توانی همین را شروع کنی یا بازارها را تغییر بدهی.`
       : "یک یا چند بازار را پایین انتخاب کن.",
-    `گزارش پیش‌فرض ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone} است. فقط مدیرها می‌توانند تنظیمات را تغییر دهند.`,
+    `گزارش‌های پیش‌فرض ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone} ارسال می‌شوند. فقط مدیران می‌توانند تنظیمات را تغییر دهند.`,
   ].join("\n\n");
 }
 
@@ -523,18 +524,18 @@ export function onboardingKeyboard(
     if (options.context === "group") {
       first.push({ text: fa ? "⚙️ تنظیمات" : "⚙️ Settings", callback_data: "gmib:menu" });
     } else {
-      first.push({ text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: options.dashboardUrl });
+      first.push({ text: fa ? "⚙️ داشبورد GMIB" : "⚙️ GMIB dashboard", url: options.dashboardUrl });
     }
     if (first.length) rows.push(first);
     if (options.links) {
       rows.push([
-        { text: fa ? "➕ افزودن به جای دیگر" : "➕ Add elsewhere", url: options.links.addToGroup },
+        { text: fa ? "➕ افزودن به گروه دیگر" : "➕ Add to another group", url: options.links.addToGroup },
         { text: fa ? "📣 افزودن به کانال" : "📣 Add to channel", url: options.links.addToChannel },
       ]);
       rows.push([{ text: fa ? "↗️ اشتراک‌گذاری" : "↗️ Share", url: options.links.share }]);
     }
     if (options.context === "group") {
-      rows.push([{ text: fa ? "⚙️ داشبورد" : "⚙️ Dashboard", url: options.dashboardUrl }]);
+      rows.push([{ text: fa ? "⚙️ داشبورد GMIB" : "⚙️ GMIB dashboard", url: options.dashboardUrl }]);
     }
     return rows;
   }
@@ -572,7 +573,9 @@ export function onboardingKeyboard(
       {
         text: status === "disabled"
           ? (fa ? "⏸️ خاموش بماند" : "⏸️ Keep off")
-          : (fa ? "⏸️ بعداً تنظیم می‌کنم" : "⏸️ Set up later"),
+          : status === "inferred"
+            ? (fa ? "⏸️ خاموش‌کردن گزارش‌ها" : "⏸️ Turn reports off")
+            : (fa ? "⏸️ بعداً تنظیم می‌کنم" : "⏸️ Set up later"),
         callback_data: buildOnboardingCallback("disable", target),
       },
       {
@@ -597,24 +600,24 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
   if (status === "completed") {
     return fa
       ? [
-          `✅ گزارش‌های <b>${names || "بازارهای انتخاب‌شده"}</b> روشن شد.`,
-          `ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone}؛ ${breakingText}.`,
+          `✅ گزارش‌های <b>${names || "بازارهای انتخاب‌شده"}</b> روشن شدند.`,
+          `ساعت‌های گزارش طبق تنظیمات فعلی چت‌اند و به وقت ${zone} محاسبه می‌شوند؛ ${breakingText}.`,
         ].join("\n\n")
       : [
           `✅ <b>${names || "Selected market"}</b> reports are on.`,
-          `<b>08:00 and 20:00</b> ${zone} time; ${breakingText}.`,
+          `Report times follow the current chat settings in ${zone} time; ${breakingText}.`,
         ].join("\n\n");
   }
   if (status === "inferred") {
     return fa
       ? [
-          `✅ گزارش‌های <b>${names || "بازار پیشنهادی"}</b> با حدس از نام ${row.type === "channel" ? "کانال" : "گروه"} فعال شده است.`,
-          `ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone}؛ ${breakingText}.`,
+          `✅ گزارش‌های <b>${names || "بازار پیشنهادی"}</b> بر اساس نام ${row.type === "channel" ? "کانال" : "گروه"} فعال شده‌اند.`,
+          `ساعت‌های گزارش طبق تنظیمات فعلی چت‌اند و به وقت ${zone} محاسبه می‌شوند؛ ${breakingText}.`,
           "اگر درست نیست، بازارها را پایین تغییر بده و دوباره شروع کن.",
         ].join("\n\n")
       : [
           `✅ <b>${names || "Suggested market"}</b> reports were enabled from the ${row.type === "channel" ? "channel" : "group"} name.`,
-          `<b>08:00 and 20:00</b> ${zone} time; ${breakingText}.`,
+          `Report times follow the current chat settings in ${zone} time; ${breakingText}.`,
           "If that is wrong, change the markets below and start again.",
         ].join("\n\n");
   }
@@ -634,14 +637,14 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
   if (status === "legacy") {
     return fa
       ? [
-          `<b>⚙️ تنظیمات «${escapeTelegramHtml(row.title ?? "GMIB")}»</b>`,
+          `<b>⚙️ تنظیمات «${isolateAuto(escapeTelegramHtml(row.title ?? "GMIB"))}»</b>`,
           `بازارها: <b>${names || "هیچ‌کدام"}</b>`,
-          `ساعت محلی: <b>${zone}</b> · ${breakingText}`,
+          `منطقهٔ زمانی: <b>${zone}</b> · ${breakingText}`,
         ].join("\n\n")
       : [
-          `<b>⚙️ Settings for “${escapeTelegramHtml(row.title ?? "GMIB")}”</b>`,
+          `<b>⚙️ Settings for “${isolateAuto(escapeTelegramHtml(row.title ?? "GMIB"))}”</b>`,
           `Markets: <b>${names || "none"}</b>`,
-          `Local time: <b>${zone}</b> · ${breakingText}`,
+          `Time zone: <b>${zone}</b> · ${breakingText}`,
         ].join("\n\n");
   }
 

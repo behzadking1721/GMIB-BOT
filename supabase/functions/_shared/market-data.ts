@@ -274,7 +274,7 @@ export function cleanHeadline(title: string, _lang: "fa" | "en", maxLength = 150
   // keep the linked original headline authoritative.
   const cleaned = title
     .replace(/\s+/g, " ")
-    .replace(/\s+[-|–—]\s+(Reuters|Bloomberg|CNBC|CoinDesk|Cointelegraph|Decrypt|Al Jazeera)\s*$/i, "")
+    .replace(/\s+[-|–—]\s+(Reuters|Bloomberg|CNBC|CoinDesk|Cointelegraph|Decrypt|Al Jazeera|ForexLive|investingLive|Investing\.com|The Block|CryptoSlate|CoinMarketCap|CoinGecko|FXStreet|DailyFX)\s*$/i, "")
     .trim();
   if (cleaned.length <= maxLength) return cleaned;
   const cut = cleaned.slice(0, maxLength - 1);
@@ -283,11 +283,15 @@ export function cleanHeadline(title: string, _lang: "fa" | "en", maxLength = 150
 
 export function headlineTopicFa(title: string): string {
   const t = title.toLowerCase();
-  if (/bitcoin|ethereum|crypto|solana|xrp|etf/.test(t)) return "کریپتو";
-  if (/gold|bullion/.test(t)) return "طلا";
-  if (/oil|brent|wti|crude|opec/.test(t)) return "نفت";
-  if (/federal reserve|interest rate|inflation|cpi|jobs|payroll|gdp/.test(t)) return "اقتصاد آمریکا";
-  if (/euro|pound|yen|dollar|forex|currency/.test(t)) return "فارکس";
+  // Word boundaries/order matter: Goldman Sachs is not gold, a gold ETF is
+  // not crypto, and Dollar General is not forex.
+  if (/\b(gold|bullion|xau)\b/.test(t) && !/\bgoldman\b/.test(t)) return "طلا";
+  if (/\b(oil|brent|wti|crude|opec)\b/.test(t)) return "نفت";
+  if (/\b(bitcoin|ethereum|crypto|solana|xrp|btc|eth|stablecoin)\b/.test(t)) return "کریپتو";
+  if (/\b(federal reserve|fed|interest rate|inflation|cpi|ppi|jobs|payroll|gdp|unemployment)\b/.test(t)) return "اقتصاد آمریکا";
+  if (/\b(euro|pound|yen|forex|currency|eur\/usd|gbp\/usd|usd\/jpy)\b/.test(t) ||
+      (/\bdollar\b/.test(t) && !/\bdollar (general|tree)\b/.test(t))) return "فارکس";
+  if (/\betf\b/.test(t)) return "بازار";
   return "بازار";
 }
 

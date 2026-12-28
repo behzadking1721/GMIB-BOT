@@ -37,7 +37,7 @@ export interface MarketHolidayStatus {
   labelEn: string;
 }
 
-const CLOSED_LABEL_FA = "بازار تعطیل است؛ قیمت آخرین بسته‌شدن";
+const CLOSED_LABEL_FA = "بازار تعطیل است؛ آخرین قیمت پیش از تعطیلی";
 const CLOSED_LABEL_EN = "Market closed; last closing price";
 const AFFECTED = new Set(["forex", "gold", "oil", "commodities"]);
 

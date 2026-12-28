@@ -1,116 +1,273 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { supabase, useAuth, isDemoMode } from "@/lib/auth";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { supabase, useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
+import { MARKET_IDENTITY, MARKET_LABELS, type Market } from "@/lib/market-theme";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Users, Newspaper, Activity, Send } from "lucide-react";
+import { Activity, CalendarClock, Newspaper, Send, Users } from "lucide-react";
+
+type StatKey = "chats" | "news" | "reports" | "sources";
+type Stats = Record<StatKey, number | null>;
+
+const MARKETS: Market[] = ["crypto", "forex", "stocks", "iranian", "economy", "commodities"];
+
+function faNumber(value: number): string {
+  return value.toLocaleString("fa-IR");
+}
 
 export default function OverviewPage() {
   const { role } = useAuth();
-  const [stats, setStats] = useState({ chats: 0, news: 0, reports: 0, sources: 0 });
+  const isMainAdmin = role === "main_admin";
+  const [stats, setStats] = useState<Stats>({ chats: null, news: null, reports: null, sources: null });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    (async () => {
+  const loadStats = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const [chats, news, reports, sources] = await Promise.all([
-        supabase.from("chats").select("id", { count: "exact", head: true }),
-        supabase.from("news_items").select("id", { count: "exact", head: true }),
-        supabase.from("reports").select("id", { count: "exact", head: true }),
-        supabase.from("news_sources").select("id", { count: "exact", head: true }),
+        supabase
+          .from("chats")
+          .select("id", { count: "exact", head: true })
+          .eq("is_active", true)
+          .in("type", ["group", "supergroup", "channel"]),
+        isMainAdmin
+          ? supabase
+              .from("news_items")
+              .select("id", { count: "exact", head: true })
+              .gte("fetched_at", since)
+          : supabase
+              .from("schedules")
+              .select("id", { count: "exact", head: true })
+              .eq("enabled", true),
+        supabase
+          .from("reports")
+          .select("id", { count: "exact", head: true })
+          .not("telegram_message_id", "is", null),
+        supabase
+          .from("news_sources")
+          .select("id", { count: "exact", head: true })
+          .eq("active", true),
       ]);
-      const firstError = chats.error ?? reports.error ?? sources.error;
-      if (firstError) setLoadError(firstError.message);
+      const errors = [chats.error, news.error, reports.error, sources.error].filter(Boolean);
+      if (errors.length) setLoadError(errors[0]?.message ?? "Unknown error");
       setStats({
-        chats: chats.count ?? 0,
-        news: news.count ?? 0,
-        reports: reports.count ?? 0,
-        sources: sources.count ?? 0,
+        chats: chats.error ? null : chats.count ?? 0,
+        news: news.error ? null : news.count ?? 0,
+        reports: reports.error ? null : reports.count ?? 0,
+        sources: sources.error ? null : sources.count ?? 0,
       });
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Unknown error");
+      setStats({ chats: null, news: null, reports: null, sources: null });
+    } finally {
       setLoading(false);
-    })();
-  }, []);
+    }
+  }, [isMainAdmin]);
+
+  useEffect(() => {
+    void loadStats();
+  }, [loadStats]);
 
   const cards = [
-    { label: "Telegram Chats", value: stats.chats, icon: Users, hex: "#38bdf8" },
-    { label: "News Items", value: stats.news, icon: Newspaper, hex: "#c084fc" },
-    { label: "Reports Sent", value: stats.reports, icon: Send, hex: "#4ade80" },
-    { label: "Active Sources", value: stats.sources, icon: Activity, hex: "#fb923c" },
-  ];
-  const markets = [
-    { square: "🟧", label: "Crypto · رمزارز", hex: "#fb923c" },
-    { square: "🟦", label: "Forex · فارکس", hex: "#38bdf8" },
-    { square: "🟩", label: "Stocks · سهام", hex: "#4ade80" },
-    { square: "🟩", label: "Iranian · بازار ایران", hex: "#2dd4bf" },
-    { square: "🟪", label: "Economy · اقتصاد", hex: "#c084fc" },
-    { square: "🟨", label: "Commodities · طلا و کالاها", hex: "#facc15" },
+    {
+      key: "chats" as const,
+      label: "گروه‌ها و کانال‌های فعال",
+      sublabel: isMainAdmin ? "همهٔ حساب‌ها" : "فقط حساب شما",
+      value: stats.chats,
+      icon: Users,
+      hex: "#38bdf8",
+      href: "/dashboard/chats",
+    },
+    isMainAdmin
+      ? {
+          key: "news" as const,
+          label: "خبرهای تازه",
+          sublabel: "۲۴ ساعت گذشته",
+          value: stats.news,
+          icon: Newspaper,
+          hex: "#c084fc",
+          href: "/dashboard/sources",
+        }
+      : {
+          key: "news" as const,
+          label: "زمان‌بندی‌های فعال",
+          sublabel: "گزارش‌های خودکار شما",
+          value: stats.news,
+          icon: CalendarClock,
+          hex: "#c084fc",
+          href: "/dashboard/schedules",
+        },
+    {
+      key: "reports" as const,
+      label: "گزارش‌های ارسال‌شده",
+      sublabel: "از ابتدا",
+      value: stats.reports,
+      icon: Send,
+      hex: "#4ade80",
+      href: "/dashboard/chats",
+    },
+    {
+      key: "sources" as const,
+      label: "منابع خبری فعال",
+      sublabel: isMainAdmin ? "همهٔ منابع" : "منابع عمومی و شخصی شما",
+      value: stats.sources,
+      icon: Activity,
+      hex: "#fb923c",
+      href: "/dashboard/sources",
+    },
   ];
 
+  const hasChats = !loading && (stats.chats ?? 0) > 0;
+
   return (
-    <div>
-      <h1 className="text-2xl font-bold mb-1">Overview</h1>
-      <p className="text-sm text-purple-400 mb-6">
-        {role === "main_admin" ? "You have full administrative control." : "You manage your own groups and channels."}
+    <div dir="rtl" lang="fa">
+      <h1 className="mb-1 text-2xl font-bold">
+        نمای کلی <span className="text-base font-medium text-purple-400" dir="ltr">Overview</span>
+      </h1>
+      <p className="mb-6 text-sm leading-7 text-purple-300">
+        {isMainAdmin
+          ? "دسترسی کامل مدیریتی دارید؛ آمار همهٔ گروه‌ها و کانال‌ها اینجاست."
+          : "آمار گروه‌ها، کانال‌ها و گزارش‌های خودتان را اینجا می‌بینید."}
       </p>
+
       {loadError && (
-        <p role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-200">
-          Some statistics could not be loaded: {loadError}
-        </p>
+        <div role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-100">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>بخشی از آمار بارگذاری نشد.</span>
+            <button
+              type="button"
+              onClick={() => void loadStats()}
+              className="min-h-11 rounded-lg border border-red-400/50 px-4 font-semibold hover:bg-red-900/50"
+            >
+              تلاش دوباره
+            </button>
+          </div>
+          <p className="mt-2 break-words text-xs text-red-300" dir="ltr">{loadError}</p>
+        </div>
       )}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" aria-busy={loading}>
-        {cards.map((c) => (
-          <Card key={c.label} className="bg-[#1a1033]/90 border-purple-900/50 border-t-4 shadow-lg" style={{ borderTopColor: c.hex }}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs font-medium text-purple-300 flex items-center gap-2">
-                <c.icon className="w-4 h-4" style={{ color: c.hex }} aria-hidden="true" /> {c.label}
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold tabular-nums">{loading ? "…" : c.value}</div>
-            </CardContent>
-          </Card>
+
+      {!loading && !isDemoMode && !isReadOnlyPreview && stats.chats === 0 && (
+        <Card className="mb-6 border-purple-700/60 bg-purple-950/60 shadow-lg">
+          <CardContent className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-6">
+            <div>
+              <h2 className="font-bold text-purple-50">هنوز گروه یا کانالی وصل نشده است</h2>
+              <p className="mt-1 text-sm leading-7 text-purple-300">
+                GMIB را به گروه یا کانال اضافه کنید؛ بعد از اتصال، بازار و ساعت گزارش را انتخاب می‌کنید.
+              </p>
+            </div>
+            <Link
+              href="/dashboard/chats"
+              className="inline-flex min-h-11 items-center rounded-lg bg-purple-600 px-4 font-semibold text-white hover:bg-purple-500"
+            >
+              وصل کردن گروه یا کانال
+            </Link>
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" aria-busy={loading}>
+        <span className="sr-only" role="status">
+          {loading ? "در حال بارگذاری آمار…" : "آمار بارگذاری شد."}
+        </span>
+        {cards.map((card) => (
+          <Link key={card.key} href={card.href} className="rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-400">
+            <Card
+              className="h-full border-purple-900/50 bg-[#1a1033]/90 shadow-lg transition-colors hover:bg-[#211543]"
+              style={{ borderTop: `4px solid ${card.hex}` }}
+            >
+              <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-2">
+                <CardTitle className="flex items-start gap-2 text-[13px] font-medium leading-6 text-purple-200 sm:text-sm">
+                  <card.icon className="mt-1 h-4 w-4 shrink-0" style={{ color: card.hex }} aria-hidden="true" />
+                  <span>{card.label}</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+                <div className={`text-3xl font-bold tabular-nums ${loading ? "animate-pulse text-purple-500" : ""}`}>
+                  {loading ? "…" : card.value === null ? "—" : faNumber(card.value)}
+                </div>
+                <p className="mt-1 text-xs leading-5 text-purple-400">{card.sublabel}</p>
+              </CardContent>
+            </Card>
+          </Link>
         ))}
       </div>
 
-      <Card className="mt-6 bg-[#1a1033]/90 border-purple-900/50 shadow-lg">
-        <CardHeader>
-          <CardTitle className="text-sm text-purple-200">Market sections · بخش‌های بازار</CardTitle>
+      <Card className="mt-6 border-purple-900/50 bg-[#1a1033]/90 shadow-lg">
+        <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-2">
+          <CardTitle className="text-sm text-purple-100">
+            بخش‌های بازار <span className="font-normal text-purple-400" dir="ltr">Market sections</span>
+          </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-4 pt-2 sm:p-6 sm:pt-2">
           <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {markets.map((m) => (
-              <li key={m.label} className="flex items-center gap-2 rounded-lg border border-purple-900/50 bg-white/5 px-3 py-2 text-sm">
-                <span aria-hidden="true">{m.square}</span>
-                <span style={{ color: m.hex }} className="font-medium">{m.label}</span>
-              </li>
-            ))}
+            {MARKETS.map((market) => {
+              const identity = MARKET_IDENTITY[market];
+              const label = MARKET_LABELS[market];
+              return (
+                <li
+                  key={market}
+                  className="flex items-center gap-2 rounded-lg border border-purple-900/50 bg-white/5 px-3 py-2"
+                >
+                  <span aria-hidden="true">{identity.square}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold" style={{ color: identity.hex }}>
+                      {label.fa}
+                    </span>
+                    <span className="block truncate text-xs text-purple-400" dir="ltr">{label.en}</span>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
-          <p className="mt-3 text-xs text-purple-400">
-            The same color identity is used in the dashboard and in Telegram reports.
+          <p className="mt-3 text-xs leading-6 text-purple-400">
+            رنگ هر بخش در داشبورد و گزارش‌های تلگرام یکسان است.
           </p>
         </CardContent>
       </Card>
 
-      <Card className="mt-6 bg-[#1a1033] border-purple-900/50">
-        <CardHeader>
-          <CardTitle className="text-sm text-purple-300">{isDemoMode ? "Demo workspace" : "Getting started"}</CardTitle>
+      <Card className="mt-6 border-purple-900/50 bg-[#1a1033]">
+        <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-2">
+          <CardTitle className="text-sm text-purple-100">
+            {isDemoMode ? "فضای نمایشی" : isReadOnlyPreview ? "پیش‌نمایش فقط‌خواندنی" : hasChats ? "کارهای بعدی" : "شروع کار"}
+          </CardTitle>
         </CardHeader>
-        <CardContent className="text-sm text-purple-200 space-y-2">
+        <CardContent className="space-y-3 p-4 pt-2 text-sm leading-7 text-purple-200 sm:p-6 sm:pt-2">
           {isDemoMode ? (
             <>
-              <p>1. Explore every section using the sample channel, sources, news, schedules, and logs.</p>
-              <p>2. Change settings and try adding or editing records. Changes are saved only in this browser.</p>
-              <p>3. Use “Preview report (no send)” to test the report workflow without contacting Telegram.</p>
-              <p>4. Use “Reset demo data” in the yellow banner to restore the original sample workspace.</p>
-              <p className="pt-2 text-amber-200">Live Telegram delivery, news collection, and Supabase writes are disabled in this demo.</p>
+              <p>این داده‌ها ساختگی‌اند و فقط در همین مرورگر ذخیره می‌شوند؛ به تلگرام و دادهٔ واقعی وصل نیستند.</p>
+              <p>برای دیدن قالب گزارش، در بخش گروه‌ها و کانال‌ها «پیش‌نمایش گزارش» را امتحان کنید؛ چیزی ارسال نمی‌شود.</p>
             </>
+          ) : isReadOnlyPreview ? (
+            <p>دادهٔ زنده دیده می‌شود، اما تغییر تنظیمات و ارسال پیام تلگرام در این پیش‌نمایش غیرفعال است.</p>
+          ) : hasChats ? (
+            <div className="flex flex-wrap gap-2">
+              <Link className="inline-flex min-h-11 items-center rounded-lg border border-purple-700 px-4 hover:bg-purple-800/40" href="/dashboard/chats">
+                مدیریت گروه‌ها و کانال‌ها
+              </Link>
+              <Link className="inline-flex min-h-11 items-center rounded-lg border border-purple-700 px-4 hover:bg-purple-800/40" href="/dashboard/schedules">
+                زمان‌بندی گزارش‌ها
+              </Link>
+              <Link className="inline-flex min-h-11 items-center rounded-lg border border-purple-700 px-4 hover:bg-purple-800/40" href="/dashboard/sources">
+                منابع خبری
+              </Link>
+            </div>
           ) : (
-            <>
-              <p>1. Add the GMIB bot to your Telegram group and make it an administrator.</p>
-              <p>2. In Groups &amp; Channels, generate a connect code and send <code>/claim CODE</code> in the group.</p>
-              <p>3. Choose language, timezone, markets and daily report times for that chat.</p>
-              <p>4. Optionally add your own news sources, then send a manual test report.</p>
-            </>
+            <ol className="list-decimal space-y-2 pr-5">
+              <li>ربات GMIB را به گروه یا کانال تلگرام اضافه و مدیرش کنید.</li>
+              <li>
+                در بخش{" "}
+                <Link href="/dashboard/chats" className="font-semibold text-purple-100 underline decoration-purple-500 underline-offset-4">
+                  گروه‌ها و کانال‌ها
+                </Link>{" "}
+                کد اتصال بگیرید و در گروه بفرستید: <code dir="ltr">/claim CODE</code>
+              </li>
+              <li>زبان، منطقهٔ زمانی، بازارها و ساعت‌های گزارش را انتخاب کنید.</li>
+              <li>اگر خواستید منبع خبری شخصی اضافه کنید؛ بعد یک گزارش آزمایشی بفرستید.</li>
+            </ol>
           )}
         </CardContent>
       </Card>

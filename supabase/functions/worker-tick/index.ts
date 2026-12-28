@@ -38,7 +38,7 @@ import {
   DONATION_SETTING_KEYS, donationRefundDoneText, donationSupportAvailable,
   isAlreadyRefundedTelegramError, isDonationPaymentId, normalizeDonationConfig,
 } from "../_shared/donations.ts";
-import { normalizeTelegramMessage } from "../_shared/telegram-text.ts";
+import { isolateAuto, normalizeTelegramMessage } from "../_shared/telegram-text.ts";
 import {
   operationalCooldownSeconds, operationalFingerprint,
 } from "../_shared/operational-log.ts";
@@ -232,14 +232,14 @@ async function cryptoReport(
   const advancing = eligible.filter((coin) => (coin.price_change_percentage_24h ?? 0) > 0).length;
   const top100Cap = eligible.reduce((sum, coin) => sum + (coin.market_cap || 0), 0);
   const metrics: ReportData["metrics"] = eligible.length ? [{
-    label: lang === "fa" ? "ارزش ۱۰۰ ارز برتر" : "Top-100 market cap",
+    label: lang === "fa" ? "ارزش بازار ارزهای برترِ غیراستیبل‌کوین" : "Top non-stablecoin market cap",
     value: formatCompactUsd(top100Cap),
     quality: overallQuality(dataPoints),
     source: "CoinGecko",
     asOf: coins[0]?.last_updated ?? null,
   }] : [];
   const mood = eligible.length ? {
-    fa: `در ۲۴ ساعت گذشته ${advancing} ارز از ${eligible.length} ارز برترِ غیراستیبل‌کوین مثبت بوده‌اند؛ یعنی بازار از نظر پهنا ${advancing > eligible.length / 2 ? "بیشتر سبز" : advancing < eligible.length / 2 ? "بیشتر قرمز" : "تقریباً متعادل"} است.`,
+    fa: `در ۲۴ ساعت گذشته ${String(advancing).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز از ${String(eligible.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز برترِ غیراستیبل‌کوین مثبت بوده‌اند؛ پس بیشتر بازار ${advancing > eligible.length / 2 ? "سبز" : advancing < eligible.length / 2 ? "قرمز" : "تقریباً متعادل"} است.`,
     en: `${advancing} of the top ${eligible.length} non-stablecoins rose over 24h, so market breadth is ${advancing > eligible.length / 2 ? "mostly green" : advancing < eligible.length / 2 ? "mostly red" : "roughly balanced"}.`,
   } : undefined;
 
@@ -333,7 +333,7 @@ async function forexReport(
     summary: "",
     dataQuality: overallQuality(dataPoints),
     lastUpdated: new Date().toISOString(),
-    attributions: ["Source: ECB statistics via Frankfurter"],
+    attributions: [lang === "fa" ? "منبع: آمار بانک مرکزی اروپا از طریق Frankfurter" : "Source: ECB statistics via Frankfurter"],
   };
 }
 
@@ -383,7 +383,7 @@ async function oilDatum(asset: "brent" | "wti"): Promise<MarketDatum> {
     asOf,
     quality: quality === "live" ? "delayed" : quality,
     dateOnly: true,
-    note: { fa: "قیمت اسپات روزانه، نه فیوچرز لحظه‌ای", en: "daily spot price, not live futures" },
+    note: { fa: "قیمت روزانهٔ بازار نقدی است، نه قیمت لحظه‌ای قرارداد آتی", en: "daily spot price, not live futures" },
   };
 }
 
@@ -408,8 +408,8 @@ async function commoditiesReport(
     dataQuality: overallQuality(dataPoints),
     lastUpdated: new Date().toISOString(),
     attributions: visible.includes("oil")
-      ? ["Source: U.S. Energy Information Administration"]
-      : ["Gold price: Gold-API.com"],
+      ? [lang === "fa" ? "منبع نفت: ادارهٔ اطلاعات انرژی آمریکا (EIA)" : "Source: U.S. Energy Information Administration"]
+      : [lang === "fa" ? "منبع قیمت طلا: Gold-API.com" : "Gold price: Gold-API.com"],
   };
 }
 
@@ -1404,7 +1404,7 @@ async function processAlerts(now = new Date()): Promise<void> {
         text: formatCalendarAlert({
           lang, kind: phase, title: event.title, titleFa: event.titleFa,
           currency: event.currency,
-          timeText: alertTimeText(event.startsAt, lang, timeZone),
+          timeText: `${alertTimeText(event.startsAt, lang, timeZone)} (${lang === "fa" ? "به وقت" : ""} ${timezoneLabel(timeZone, lang)})`.replace("( ", "("),
           forecast: event.forecast, previous: event.previous, actual: event.actual,
           sourceName: event.sourceName, url: event.url,
           market: calendarEventMarket(event),
@@ -1412,7 +1412,7 @@ async function processAlerts(now = new Date()): Promise<void> {
           impact: event.impact === "high" ? (lang === "fa" ? "🔴 اثر بالا" : "🔴 High impact")
             : event.impact === "medium" ? (lang === "fa" ? "🟠 اثر متوسط" : "🟠 Medium impact") : event.impact,
           resultNote: event.resultStatus === "delayed-official-api"
-            ? (lang === "fa" ? "نتیجه رسمی BLS با تأخیر API منتشر می‌شود." : "Official BLS API result is delayed.")
+            ? (lang === "fa" ? "رقم رسمی ادارهٔ آمار کار آمریکا (BLS) در API معمولاً با حدود یک روز تأخیر می‌آید." : "Official BLS API result is delayed.")
             : undefined,
         }),
       });
@@ -1665,8 +1665,8 @@ async function sweepPendingOnboarding(now = new Date()): Promise<void> {
         .join(lang === "fa" ? "، " : ", ");
       const zone = escapeTelegramHtml(timezoneLabel(chat.timezone ?? "Asia/Tehran", lang));
       const text = lang === "en"
-        ? `<b>🧭 GMIB setup</b>\n\nNo market was chosen for <b>${escapeTelegramHtml(chat.title)}</b>, so based on its name I enabled <b>${names}</b> with reports at <b>08:00 and 20:00</b> (${zone}). Keep these markets, change them, or set up later.`
-        : `<b>🧭 راه‌اندازی GMIB</b>\n\nبرای <b>${escapeTelegramHtml(chat.title)}</b> بازاری انتخاب نشده بود؛ بر اساس نام گروه، <b>${names}</b> را با گزارش ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> (${zone}) فعال کردم. با همین بازارها ادامه بده، تغییرشان بده یا بعداً تنظیم کن.`;
+        ? `<b>🧭 GMIB setup</b>\n\nNo market was chosen for <b>${isolateAuto(escapeTelegramHtml(chat.title))}</b>, so based on its name I enabled <b>${names}</b> with reports at <b>08:00 and 20:00</b> (${zone}). Keep these markets, change them, or set up later.`
+        : `<b>🧭 راه‌اندازی GMIB</b>\n\nبرای <b>${isolateAuto(escapeTelegramHtml(chat.title))}</b> بازاری انتخاب نشده بود؛ بر اساس نام گروه، <b>${names}</b> را با گزارش ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> (${zone}) فعال کردم. با همین بازارها ادامه بده، تغییرشان بده یا بعداً تنظیم کن.`;
       const messageId = await sendTelegramWithKeyboard(chat.chat_id, text, [
         [
           { text: lang === "en" ? "🚀 Start with these" : "🚀 شروع با همین بازارها", callback_data: buildOnboardingCallback("confirm", chat.chat_id) },
@@ -1901,7 +1901,7 @@ async function handleDonationRefund(
       reply_markup: {
         inline_keyboard: [[
           { text: lang === "fa" ? "🧾 پشتیبانی پرداخت" : "🧾 Payment support", callback_data: "dn:paysupport" },
-          { text: lang === "fa" ? "⬅️ منوی اصلی" : "⬅️ Main menu", callback_data: "pv:menu" },
+          { text: lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", callback_data: "pv:menu" },
         ]],
       },
     });

@@ -344,22 +344,22 @@ export function donationSupportText(
     fa ? "<b>⭐ حمایت از GMIB</b>" : "<b>⭐ Support GMIB</b>",
     escapeTelegramHtml(customText),
     fa
-      ? "<blockquote>✅ همه قابلیت‌ها برای همه رایگان‌اند.\n🎁 حمایت هیچ قابلیت، اولویت یا نشان ویژه‌ای باز نمی‌کند.\n⭐ دکمه حمایت فقط تو را به همین صفحه خصوصی می‌آورد؛ پرداخت داخل گروه یا کانال انجام نمی‌شود.</blockquote>"
+      ? "<blockquote>✅ همه قابلیت‌ها برای همه رایگان‌اند.\n🎁 حمایت هیچ قابلیت، اولویت یا نشان ویژه‌ای را فعال نمی‌کند.\n⭐ دکمه حمایت فقط تو را به همین صفحه خصوصی می‌آورد؛ پرداخت داخل گروه یا کانال انجام نمی‌شود.</blockquote>"
       : "<blockquote>✅ Every feature is free for everyone.\n🎁 Support unlocks no feature, priority, or badge.\n⭐ The Support button only opens this private page; payment never happens in a group or channel.</blockquote>",
   ];
   if (config.starsEnabled) {
     sections.push(fa
-      ? "یک مبلغ پیشنهادی انتخاب کن یا مبلغ دلخواهت را با Telegram Stars بفرست:"
+      ? "یک مبلغ پیشنهادی انتخاب کن یا مبلغ دلخواهت را با استارز تلگرام (Telegram Stars) بفرست:"
       : "Choose a suggested amount or enter your own amount in Telegram Stars:");
   }
   if (config.externalUrl) {
     sections.push(fa
-      ? "اگر نمی‌خواهی با Stars پرداخت کنی، لینک حمایت خارجی هم در دسترس است؛ پرداخت و بازپرداخت آن تابع قوانین همان سرویس است."
+      ? "اگر نمی‌خواهی با استارز پرداخت کنی، پرداخت از طریق لینک خارجی هم ممکن است؛ قوانین پرداخت و بازپرداخت همان سرویس اعمال می‌شود."
       : "If you would rather not pay with Stars, an external support link is also available; its payment and refund rules apply there.");
   }
   if (!donationSupportAvailable(config)) {
     sections.push(fa
-      ? "حمایت مالی فعلاً فعال نیست؛ GMIB همچنان کاملاً رایگان است."
+      ? "حمایت فعلاً فعال نیست؛ GMIB همچنان کاملاً رایگان است."
       : "Donations are not enabled right now; GMIB remains completely free.");
   }
   if (notice) sections.unshift(escapeTelegramHtml(notice));
@@ -389,7 +389,7 @@ export function donationSupportKeyboard(
   }
   if (config.externalUrl) {
     rows.push([{
-      text: fa ? "🌐 حمایت از لینک خارجی" : "🌐 External support link",
+      text: fa ? "🌐 پرداخت از طریق لینک خارجی" : "🌐 Pay via external link",
       url: config.externalUrl,
     }]);
   }
@@ -398,7 +398,7 @@ export function donationSupportKeyboard(
     donationButton(fa ? "🧾 پشتیبانی پرداخت" : "🧾 Payment support", { action: "paysupport" }),
   ]);
   rows.push([
-    { text: fa ? "⬅️ بازگشت" : "⬅️ Back", callback_data: "pv:settings" },
+    { text: fa ? "➡️ بازگشت" : "⬅️ Back", callback_data: "pv:settings" },
     { text: fa ? "🏠 منوی اصلی" : "🏠 Main menu", callback_data: "pv:menu" },
   ]);
   return rows;
@@ -407,7 +407,7 @@ export function donationSupportKeyboard(
 export function donationTermsKeyboard(lang: DonationLang): DonationButton[][] {
   const fa = lang === "fa";
   return [[
-    donationButton(fa ? "⬅️ بازگشت" : "⬅️ Back", { action: "menu" }),
+    donationButton(fa ? "➡️ بازگشت" : "⬅️ Back", { action: "menu" }),
     { text: fa ? "🏠 منوی اصلی" : "🏠 Main menu", callback_data: "pv:menu" },
   ]];
 }
@@ -418,7 +418,7 @@ export function donationCustomAmountText(lang: DonationLang): string {
         "<b>✏️ مبلغ دلخواه</b>",
         `فقط تعداد استارز را بفرست؛ مثلاً <code>75</code> یا <code>۷۵</code>.`,
         `مبلغ مجاز: ${formatDonationAmount(DONATION_MIN_STARS, lang)} تا ${formatDonationAmount(DONATION_MAX_STARS, lang)} استارز.`,
-        "حمایت داوطلبانه است و هیچ قابلیتی را باز نمی‌کند.",
+        "حمایت داوطلبانه است و هیچ قابلیتی را فعال نمی‌کند.",
       ].join("\n\n")
     : [
         "<b>✏️ Custom amount</b>",
@@ -594,10 +594,10 @@ export function donationPreCheckoutError(lang: DonationLang, reason?: string): s
     return fa ? "حمایت با Stars فعلاً غیرفعال است." : "Stars support is currently disabled.";
   }
   if (reason === "expired") {
-    return fa ? "این صورت‌حساب منقضی شده است؛ از منوی حمایت یک مبلغ تازه انتخاب کن." : "This invoice has expired; choose a fresh amount from the support menu.";
+    return fa ? "این درخواست پرداخت منقضی شده است؛ از منوی حمایت یک مبلغ تازه انتخاب کن." : "This invoice has expired; choose a fresh amount from the support menu.";
   }
   if (reason === "already_paid" || reason === "already_processing") {
-    return fa ? "این صورت‌حساب قبلاً پرداخت یا در حال پردازش است." : "This invoice was already paid or is being processed.";
+    return fa ? "این درخواست پرداخت قبلاً پرداخت شده یا در حال پردازش است." : "This invoice was already paid or is being processed.";
   }
   return fa
     ? "این پرداخت قابل تأیید نیست؛ از منوی حمایت دوباره تلاش کن یا /paysupport را بفرست."
