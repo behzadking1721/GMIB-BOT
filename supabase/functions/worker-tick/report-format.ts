@@ -369,6 +369,13 @@ function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: numb
     : "The key numbers and headlines, short and uncluttered.";
 }
 
+/** A report is worth sending only with a real number or a real event. */
+export function hasUsableReportData(data: ReportData): boolean {
+  if ((data.dataPoints ?? []).some((d) => d.value !== null && d.quality !== "unavailable")) return true;
+  if (data.metrics.some((m) => m.value && m.value !== "—" && m.quality !== "unavailable")) return true;
+  return (data.economicEvents?.length ?? 0) > 0;
+}
+
 export function formatReport(type: Market, data: ReportData, lang: "fa" | "en"): string {
   const ranked = rankAndDedupeNews(data.news, new Date(), 5);
   for (const newsLimit of [5, 4, 3, 2, 1, 0]) {
@@ -386,7 +393,10 @@ export function formatReport(type: Market, data: ReportData, lang: "fa" | "en"):
 function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimit: number): string {
   const identity = MARKET_IDENTITY[type];
   const timeZone = data.timeZone || "Asia/Tehran";
-  const eligibleNews = lang === "fa" && type === "crypto"
+  // Persian reports never show an untranslated English headline, in any
+  // market. A headline counts as Persian only with a validated AI headline
+  // or an originally Persian title.
+  const eligibleNews = lang === "fa"
     ? data.news.filter((item) =>
         /[\u0600-\u06ff]/.test(item.ai_origin !== "fallback" ? item.ai_headline ?? "" : "") ||
         /[\u0600-\u06ff]/.test(item.title))
@@ -433,7 +443,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       `📅 ${isolateAuto(escapeHtml(dateTime(data.lastUpdated, lang, timeZone)))} · ${isolateAuto(escapeHtml(zoneLabel))} · ${isolateAuto(QUALITY[shownQuality][lang])}`,
     ...(holiday.closed
       ? [marketHolidayBanner(lang, holidayMarket)]
-      : [type === "crypto" && lang === "fa"
+      : [lang === "fa"
           ? `<b>📌 جمع‌بندی بازار</b>\n${escapeHtml(hook(type, data, lang, shownNews.length))}`
           : escapeHtml(hook(type, data, lang, shownNews.length))]),
   ];
@@ -500,13 +510,13 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const linkedSource = source
       ? (url ? `<a href="${escapeHtml(url)}">${isolateLtr(escapeHtml(source))}</a>` : isolateLtr(escapeHtml(source)))
       : "";
-    const sourceText = source && lang === "fa" && type === "crypto"
+    const sourceText = source && lang === "fa"
       ? `منبع: ${linkedSource}`
       : linkedSource;
     const meta = [sourceText, time ? isolateAuto(escapeHtml(time)) : ""]
       .filter(Boolean).join(" · ");
     const aiSummary = index < 2 && item.ai_summary && item.ai_origin !== "fallback"
-      ? `\n${lang === "fa" && type === "crypto" ? "خلاصه: " : "🤖 "}${escapeHtml(item.ai_summary)}`
+      ? `\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(item.ai_summary)}`
       : "";
     return `${importance}${index + 1}. ${escapeHtml(topic + headline)}${aiSummary}` +
       (meta ? `\n${meta}` : "");

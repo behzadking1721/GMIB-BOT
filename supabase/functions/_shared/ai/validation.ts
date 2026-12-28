@@ -64,12 +64,40 @@ export function validateAiOutput(
   const headline = cleanText(parsed.headline, 220);
   if (text.length < 12) throw new Error("ai_output_too_short");
   if (input.language === "fa") {
+    // Gibberish guard: invented compounds seen live, repeated words, and
+    // numbers that do not exist in the source document.
+    const GIBBERISH = /(فدرال\s*سوزن|سودآوری\s+فدرال|سوزن\s+درصدی)/;
+    if (GIBBERISH.test(text) || (headline && GIBBERISH.test(headline))) {
+      throw new Error("ai_output_gibberish");
+    }
+    const words = text.split(/\s+/);
+    if (words.some((w, i) => w.length > 2 && w === words[i + 1])) {
+      throw new Error("ai_output_gibberish");
+    }
+    const normDigits = (v: string) => v
+      .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+      .replace(/٫/g, ".").replace(/٬/g, "");
+    const sourceNumbers = new Set(
+      (normDigits(input.documents.map((d) => `${d.title} ${d.summary ?? ""}`).join(" "))
+        .match(/\d+(?:\.\d+)?/g) ?? []),
+    );
+    const outputNumbers = normDigits(`${headline} ${text}`).match(/\d+(?:\.\d+)?/g) ?? [];
+    // Years and small counts are often spelled out in the source; only
+    // flag decimal/large figures that appear nowhere in the document.
+    const invented = outputNumbers.filter((n) =>
+      (n.includes(".") || Number(n) >= 100) && !sourceNumbers.has(n) &&
+      !Array.from(sourceNumbers).some((src) => Math.abs(Number(src) - Number(n)) < 0.051));
+    if (invented.length) throw new Error("ai_output_invented_number");
+    if (input.task === "news_summary" && !headline) {
+      throw new Error("ai_output_missing_headline");
+    }
     const persianRatio = (value: string) => {
       const faLetters = (value.match(/[\u0600-\u06FF]/g) ?? []).length;
       const latinLetters = (value.match(/[A-Za-z]/g) ?? []).length;
       return faLetters + latinLetters ? faLetters / (faLetters + latinLetters) : 0;
     };
-    if (persianRatio(text) <= 0.5 || (headline && persianRatio(headline) <= 0.5)) {
+    if (persianRatio(text) <= 0.6 || (headline && persianRatio(headline) <= 0.6)) {
       throw new Error("ai_output_not_persian");
     }
   }
