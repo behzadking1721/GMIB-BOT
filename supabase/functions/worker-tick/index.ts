@@ -239,7 +239,7 @@ async function cryptoReport(
     asOf: coins[0]?.last_updated ?? null,
   }] : [];
   const mood = eligible.length ? {
-    fa: `در ۲۴ ساعت گذشته ${String(advancing).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز از ${String(eligible.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز برترِ غیراستیبل‌کوین مثبت بوده‌اند؛ پس بیشتر بازار ${advancing > eligible.length / 2 ? "سبز" : advancing < eligible.length / 2 ? "قرمز" : "تقریباً متعادل"} است.`,
+    fa: `بازار امروز بیشتر ${advancing > eligible.length / 2 ? "سبزه" : advancing < eligible.length / 2 ? "قرمزه" : "متعادله"}؛ از ${String(eligible.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز برترِ بدون استیبل‌کوین، ${String(advancing).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز در ۲۴ ساعت گذشته مثبت بودن.`,
     en: `${advancing} of the top ${eligible.length} non-stablecoins rose over 24h, so market breadth is ${advancing > eligible.length / 2 ? "mostly green" : advancing < eligible.length / 2 ? "mostly red" : "roughly balanced"}.`,
   } : undefined;
 
@@ -648,7 +648,7 @@ function aiDocument(item: any): AiSourceDocument {
 }
 
 /**
- * Enrich only the top two report headlines. Shared cache means the same
+ * Enrich the top five crypto headlines (top two elsewhere). Shared cache means the same
  * story is generated once for every chat/language; fallback output is
  * deliberately not injected into reports, preserving slice-5 readability.
  */
@@ -662,7 +662,7 @@ async function enrichReportNewsWithAi(args: {
   if (!config.enabled || !config.tasks.news_summary) return;
   const candidates = (args.data.news ?? [])
     .filter((item: any) => item.id)
-    .slice(0, 2);
+    .slice(0, args.market === "crypto" && args.lang === "fa" ? 5 : 2);
   await Promise.all(candidates.map(async (item: any) => {
     const input: AiTaskInput = {
       task: "news_summary",

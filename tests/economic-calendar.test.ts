@@ -74,7 +74,7 @@ describe("telegram report design", () => {
   const base = {
     metrics: [{ label: "BTC", value: "$97,000", change: "+2.10%" }],
     news: [
-      { title: "Bitcoin <b>rises</b> & rallies", url: "https://example.com/a", source_name: "Example", importance: 4 },
+      { title: "Bitcoin <b>rises</b> & rallies", url: "https://example.com/a", source_name: "Example", importance: 4, ai_headline: "بیت‌کوین <b>بالا رفت</b> & قوی شد", ai_origin: "ai" as const },
       { title: "Bitcoin <b>rises</b> & rallies", url: "https://example.com/b", importance: 3 },
       { title: "Different headline", url: "https://example.com/a", importance: 2 },
     ],
@@ -91,9 +91,9 @@ describe("telegram report design", () => {
   it("uses market identity, escapes HTML, and shows fact guardrail (fa)", () => {
     const text = formatReport("crypto", base, "fa");
     expect(text).toContain(MARKET_IDENTITY.crypto.square);
-    expect(text).toContain("&lt;b&gt;rises&lt;/b&gt; &amp; rallies");
+    expect(text).toContain("&lt;b&gt;بالا رفت&lt;/b&gt; &amp; قوی شد");
     expect(text).not.toContain("<b>rises</b>");
-    expect(text).toContain("توصیهٔ خرید یا فروش نیست");
+    expect(text).toContain("نه توصیه خرید یا فروش");
     expect(text.length).toBeLessThanOrEqual(TELEGRAM_MAX_CHARS);
   });
 

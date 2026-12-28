@@ -90,9 +90,11 @@ describe("slice 5 report design fixtures", () => {
     const text = telegramHtmlToPreviewText(reportPreviewText("crypto", "fa"));
     expect(text).toContain("بیت‌کوین");
     expect(text).toContain("BNB");
-    expect(text).toContain("۶۱ ارز از ۹۴");
-    expect(text).toContain("🟢 \u2068بیت‌کوین\u2069 \u206697,250.00 USD ▲ +2.40%\u2069");
-    expect(text).toContain("🔴 \u2068سولانا\u2069 \u2066214.50 USD ▼ -0.70%\u2069");
+    expect(text).toContain("📌 جمع‌بندی بازار");
+    expect(text).toContain("از ۹۴ ارز برتر");
+    expect(text).toContain("۶۱ ارز");
+    expect(text).toContain("🟢 \u2068بیت‌کوین BTC\u2069 \u206697,250.00 USD ▲ +2.40%\u2069");
+    expect(text).toContain("🔴 \u2068سولانا SOL\u2069 \u2066214.50 USD ▼ -0.70%\u2069");
     expect(text).toContain("Data provided by CoinGecko");
   });
 
@@ -180,8 +182,9 @@ describe("slice 5.2 visual polish", () => {
     expect(html.match(/CoinGecko/g)).toHaveLength(2); // context + required attribution
     expect(html.match(/🟢 زنده/g)).toHaveLength(2); // header + one context line
     expect(html.match(/تغییر ۲۴ ساعته/g)).toHaveLength(1);
-    expect(html).toContain("🟢 \u2068بیت‌کوین\u2069 \u206697,250.00 USD ▲ +2.40%\u2069");
-    expect(html).toContain("ارزش ۱۰۰ ارز برتر");
+    expect(html).toContain("🟢 \u2068بیت‌کوین BTC\u2069 \u206697,250.00 USD ▲ +2.40%\u2069");
+    expect(html).toContain("ارزش بازار ارزهای برترِ بدون استیبل‌کوین");
+    expect(html).toContain("📊 قیمت‌ها | تغییر ۲۴ ساعته");
   });
 
   it("keeps forex exceptions without repeating the daily-reference note", () => {
@@ -200,10 +203,11 @@ describe("slice 5.2 visual polish", () => {
     expect(html.match(/<blockquote expandable>/g)).toHaveLength(1);
     expect(html).not.toContain("خبر دیگر</b>");
     expect(html).not.toContain("Spot bitcoin funds recorded another day");
-    // Plain headline (not bold, not a link); only source name is linked.
-    expect(html).toMatch(/\d\. \[کریپتو\] Bitcoin ETF inflows rise/);
+    // Plain Persian headline (not bold, not a link); only source name is linked.
+    expect(html).toMatch(/\d\. ورود پول به صندوق‌های بیت‌کوین بیشتر شد/);
+    expect(html).not.toContain("Bitcoin ETF inflows rise");
     expect(html).not.toMatch(/<a href="https:\/\/example\.com\/crypto-etf">[^<]*Bitcoin ETF/);
-    expect(html).toContain('<a href="https://example.com/crypto-etf">\u2066CoinDesk\u2069</a>');
+    expect(html).toContain('منبع: <a href="https://example.com/crypto-etf">\u2066CoinDesk\u2069</a>');
     expect(html).not.toContain("CoinDesk RSS");
     expect(news).not.toContain("<i>");
     expect(news).toContain("\n\n\u200f2.");
@@ -256,5 +260,24 @@ describe("slice 5.2 visual polish", () => {
     expect(out).toContain("\n\n\u200f⚪ نفت برنت · قیمت به‌روز در دسترس نیست");
     expect(out).toContain("U.S. EIA · 🔴 در دسترس نیست");
     expect(out.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
+  });
+});
+
+
+describe("crypto message three-view test", () => {
+  it("hides untranslated English headlines from Persian crypto reports", () => {
+    const out = formatReport("crypto", {
+      metrics: [], dataPoints: [], summary: "", dataQuality: "live",
+      lastUpdated: "2026-12-28T14:40:00Z", timeZone: "Asia/Tehran", marketHoliday: false,
+      news: [
+        { title: "Bitcoin rises", url: "https://example.com/en", source_name: "CoinDesk", importance: 5 },
+        { title: "Bitcoin falls", url: "https://example.com/fa", source_name: "Cointelegraph", importance: 4,
+          ai_headline: "بیت‌کوین کمی عقب نشست", ai_summary: "فشار فروش کوتاه‌مدت بیشتر شد.", ai_origin: "ai" },
+      ],
+    }, "fa");
+    expect(out).toContain("بیت‌کوین کمی عقب نشست");
+    expect(out).not.toContain("Bitcoin rises");
+    expect(out).not.toContain("[کریپتو]");
+    expect(out).toContain("فقط برای اطلاعه، نه توصیه خرید یا فروش");
   });
 });

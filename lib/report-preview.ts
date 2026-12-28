@@ -12,6 +12,9 @@ const NEWS = [
     title: "Bitcoin ETF inflows rise as investors return to crypto funds",
     summary: "Spot bitcoin funds recorded another day of net inflows, according to the issuer data cited in the report.",
     url: "https://example.com/crypto-etf",
+    ai_headline: "ورود پول به صندوق‌های بیت‌کوین بیشتر شد",
+    ai_summary: "صندوق‌های نقدی بیت‌کوین یک روز دیگر هم ورود خالص پول داشتند.",
+    ai_origin: "ai" as const,
     source_name: "CoinDesk RSS",
     published_at: "2026-12-24T09:30:00Z",
     importance: 4,
@@ -20,6 +23,9 @@ const NEWS = [
     title: "Federal Reserve officials signal patience on interest rate cuts",
     summary: "Policymakers said they want more inflation data before changing policy.",
     url: "https://example.com/fed-rates",
+    ai_headline: "فدرال رزرو برای کاهش نرخ بهره عجله ندارد",
+    ai_summary: "مقام‌های فدرال رزرو گفتند پیش از تغییر سیاست، داده‌های بیشتری از تورم می‌خواهند.",
+    ai_origin: "ai" as const,
     source_name: "Reuters RSS",
     published_at: "2026-12-24T08:45:00Z",
     importance: 5,
@@ -27,6 +33,9 @@ const NEWS = [
   {
     title: "Gold holds near record as dollar softens",
     url: "https://example.com/gold-dollar",
+    ai_headline: "طلا نزدیک رکورد ماند و دلار کمی ضعیف شد",
+    ai_summary: "",
+    ai_origin: "ai" as const,
     source_name: "CNBC Economy RSS",
     published_at: "2026-12-24T08:10:00Z",
     importance: 3,
@@ -34,6 +43,9 @@ const NEWS = [
   {
     title: "Oil traders watch inventories and holiday liquidity",
     url: "https://example.com/oil-inventories",
+    ai_headline: "معامله‌گران نفت چشمشان به موجودی‌ها و نقدینگی تعطیلات است",
+    ai_summary: "",
+    ai_origin: "ai" as const,
     source_name: "ForexLive RSS",
     published_at: "2026-12-24T07:40:00Z",
     importance: 3,
@@ -41,10 +53,21 @@ const NEWS = [
   {
     title: "Dollar steadies before the next inflation release",
     url: "https://example.com/dollar-inflation",
+    ai_headline: "دلار پیش از انتشار داده تورم تقریباً ثابت ماند",
+    ai_summary: "",
+    ai_origin: "ai" as const,
     source_name: "Investing.com Forex RSS",
     published_at: "2026-12-24T07:05:00Z",
     importance: 3,
   },
+];
+
+const CRYPTO_NEWS = [
+  { title: "Bitcoin ETF inflows rise", url: "https://example.com/crypto-etf", ai_headline: "ورود پول به صندوق‌های بیت‌کوین بیشتر شد", ai_summary: "صندوق‌های نقدی بیت‌کوین یک روز دیگر هم ورود خالص پول داشتند.", ai_origin: "ai" as const, source_name: "CoinDesk RSS", published_at: "2026-12-24T09:30:00Z", importance: 5 },
+  { title: "Ethereum staking demand grows", url: "https://example.com/eth-staking", ai_headline: "تقاضا برای استیکینگ اتریوم بیشتر شد", ai_summary: "سرمایه‌گذاران بیشتری اتریومشان را برای دریافت پاداش قفل کردند.", ai_origin: "ai" as const, source_name: "Cointelegraph RSS", published_at: "2026-12-24T08:45:00Z", importance: 4 },
+  { title: "Solana network activity climbs", url: "https://example.com/solana-activity", ai_headline: "فعالیت شبکه سولانا بالا رفت", ai_summary: "", ai_origin: "ai" as const, source_name: "Decrypt RSS", published_at: "2026-12-24T08:10:00Z", importance: 3 },
+  { title: "Stablecoin supply expands", url: "https://example.com/stablecoin-supply", ai_headline: "عرضه استیبل‌کوین‌ها بیشتر شد", ai_summary: "", ai_origin: "ai" as const, source_name: "The Block RSS", published_at: "2026-12-24T07:40:00Z", importance: 3 },
+  { title: "Crypto traders watch Fed signals", url: "https://example.com/crypto-fed", ai_headline: "تریدرهای کریپتو چشمشان به پیام‌های فدرال رزرو است", ai_summary: "", ai_origin: "ai" as const, source_name: "Reuters RSS", published_at: "2026-12-24T07:05:00Z", importance: 3 },
 ];
 
 const FIXTURES: Record<PreviewMarket, { market: Market; data: ReportData }> = {
@@ -52,7 +75,7 @@ const FIXTURES: Record<PreviewMarket, { market: Market; data: ReportData }> = {
     market: "crypto",
     data: {
       metrics: [{
-        label: "Top-100 market cap", labelFa: "ارزش ۱۰۰ ارز برتر", value: "$3.42T", quality: "live",
+        label: "Top-100 market cap", labelFa: "ارزش بازار ارزهای برترِ بدون استیبل‌کوین", value: "$3.42T", quality: "live",
         source: "CoinGecko", asOf: AS_OF,
       }],
       dataPoints: [
@@ -70,10 +93,10 @@ const FIXTURES: Record<PreviewMarket, { market: Market; data: ReportData }> = {
         note: { fa: "تغییر ۲۴ ساعته", en: "24h change" },
       })),
       mood: {
-        fa: "در ۲۴ ساعت گذشته ۶۱ ارز از ۹۴ ارز برترِ غیراستیبل‌کوین مثبت بوده‌اند؛ یعنی بازار از نظر پهنا بیشتر سبز است.",
+        fa: "بازار امروز بیشتر سبزه؛ از ۹۴ ارز برترِ بدون استیبل‌کوین، ۶۱ ارز در ۲۴ ساعت گذشته مثبت بودن.",
         en: "61 of the top 94 non-stablecoins rose over 24h, so market breadth is mostly green.",
       },
-      news: NEWS, summary: "", dataQuality: "live", lastUpdated: AS_OF, marketHoliday: false,
+      news: CRYPTO_NEWS, summary: "", dataQuality: "live", lastUpdated: AS_OF, marketHoliday: false,
       timeZone: "Asia/Tehran", attributions: ["Data provided by CoinGecko"],
     },
   },
