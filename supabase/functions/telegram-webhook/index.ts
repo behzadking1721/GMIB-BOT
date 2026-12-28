@@ -38,7 +38,7 @@ import {
   parseCustomDonationAmount, parseDonationCallback,
   type DonationConfig, type DonationPaymentSummary,
 } from "../_shared/donations.ts";
-import { isolateLtr, normalizeTelegramMessage } from "../_shared/telegram-text.ts";
+import { isolateAuto, isolateLtr, normalizeTelegramMessage } from "../_shared/telegram-text.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -105,7 +105,7 @@ const messages = {
     start: "سلام! GMIB هستم؛ اخبار و قیمت بازار را کوتاه و با منبع می‌فرستم.\n\nبرای تنظیم این گروه: /settings",
     help: "<b>❓ راهنمای مدیر گروه</b>\n\n/settings — بازارها، ساعت گزارش و هشدارها\n/report — ارسال فوری گزارش\n/ask سؤال — پاسخ با منبع در همین گروه\n/claim CODE — اتصال گروه به داشبورد\n\nقیمت، خبر و تقویم شخصی در چت خصوصی GMIB است.",
     settings: (c: string) => `تنظیمات «${c}»`,
-    report: "در حال تهیه گزارش...",
+    report: "در حال تهیهٔ گزارش…",
     language: "زبان تنظیم شد.",
     languageCurrent: "زبان فعلی: فارسی. برای تغییر: /language en",
     marketsHelp: "بازارهای قابل انتخاب:\n",
@@ -124,8 +124,8 @@ const messages = {
     reportNone: "هنوز بازاری برای این گروه فعال نیست. اول با /settings یک بازار را انتخاب کن.",
     reportRateLimited: "به‌تازگی گزارش دستی ارسال شده است. چند دقیقه صبر کن و دوباره تلاش کن.",
     reportFailed: "ارسال گزارش ناموفق بود. بعداً دوباره تلاش کن.",
-    timezoneCurrent: (tz: string) => `ساعت گزارش‌ها به وقت ${tz} است.\nبرای تغییر، نام منطقه زمانی را بفرست؛ مثلاً:\n/timezone Asia/Tehran`,
-    timezoneUpdated: (tz: string) => `ساعت گزارش‌ها روی ${tz} تنظیم شد.`,
+    timezoneCurrent: (tz: string) => `منطقهٔ زمانی گزارش‌ها ${tz} است.\nبرای تغییر، نام منطقهٔ زمانی را بفرست؛ مثلاً:\n/timezone Asia/Tehran`,
+    timezoneUpdated: (tz: string) => `منطقهٔ زمانی گزارش‌ها روی ${tz} تنظیم شد.`,
     timezoneInvalid: "این منطقه زمانی معتبر نیست. مثال: /timezone Asia/Tehran",
   },
   en: {
@@ -291,8 +291,8 @@ async function sendChannelSetupDm(
   const username = await getBotUsername();
   const setupUrl = username ? `https://t.me/${username}?start=setup_${row.chat_id}` : null;
   const text = lang === "en"
-    ? `<b>📣 GMIB channel setup</b>\n\nI was added to <b>${escapeTelegramHtml(row.title)}</b>. I will not post setup messages in the channel. Open setup here or connect it from the dashboard with a channel claim code.`
-    : `<b>📣 راه‌اندازی کانال GMIB</b>\n\nبه کانال <b>${escapeTelegramHtml(row.title)}</b> اضافه شدم. پیام تنظیمات داخل کانال نمی‌فرستم. راه‌اندازی را همین‌جا انجام بده یا از داشبورد با کد اتصال کانال وصلش کن.`;
+    ? `<b>📣 GMIB channel setup</b>\n\nI was added to <b>${isolateAuto(escapeTelegramHtml(row.title))}</b>. I will not post setup messages in the channel. Open setup here or connect it from the dashboard with a channel claim code.`
+    : `<b>📣 راه‌اندازی کانال GMIB</b>\n\nبه کانال <b>${isolateAuto(escapeTelegramHtml(row.title))}</b> اضافه شدم. پیام تنظیمات داخل کانال نمی‌فرستم. راه‌اندازی را همین‌جا انجام بده یا از داشبورد با کد اتصال کانال وصلش کن.`;
   const keyboard: any[][] = [];
   if (setupUrl) keyboard.push([{ text: lang === "en" ? "⚙️ Set up this channel" : "⚙️ راه‌اندازی این کانال", url: setupUrl }]);
   keyboard.push([dashboardButton(lang, lang === "en" ? "⚙️ Admin dashboard" : "⚙️ داشبورد مدیر")]);
@@ -728,7 +728,7 @@ async function renderPrivateLanguage(
   const fa = prefs.language === "fa";
   const zone = escapeTelegramHtml(timezoneLabel(prefs.timezone, prefs.language));
   const text = fa
-    ? `<b>🌐 زبان و ساعت</b>\n\nزبان: <b>فارسی</b> · منطقهٔ زمانی: <b>${zone}</b>`
+    ? `<b>🌐 زبان و منطقهٔ زمانی</b>\n\nزبان: <b>فارسی</b> · منطقهٔ زمانی: <b>${zone}</b>`
     : `<b>🌐 Language & time</b>\n\nLanguage: <b>English</b> · Time zone: <b>${zone}</b>`;
   await sendPrivateMessage(
     chatId,
@@ -922,7 +922,7 @@ async function renderPrivateAi(args: {
     args.chatId,
     result?.text ?? (args.prefs.language === "en"
       ? "🤖 AI is temporarily unavailable; your quota was not used. Try Prices or News, or ask again shortly."
-      : "🤖 هوش مصنوعی موقتاً در دسترس نیست؛ سهمیه‌ات مصرف نشد. قیمت‌ها یا خبرها را ببین، یا کمی بعد دوباره بپرس."),
+      : "🤖 هوش مصنوعی موقتاً در دسترس نیست؛ از سهمیه‌ات کم نشد. قیمت‌ها یا خبرها را ببین، یا کمی بعد دوباره بپرس."),
     privateAiResultKeyboard(args.prefs.language, relatedMarket, args.parent),
     args.messageId,
   );
@@ -1086,10 +1086,10 @@ async function createDonationInvoice(args: {
     await renderDonationSupport(chatId, prefs, messageId,
       intent?.reason === "rate_limited"
         ? (fa
-            ? "درخواست صورت‌حساب زیاد شده؛ کمی بعد دوباره تلاش کن."
+            ? "درخواست پرداخت زیاد شده؛ کمی بعد دوباره تلاش کن."
             : "Too many invoice requests; please try again shortly.")
         : (fa
-            ? "ساخت صورت‌حساب موقتاً ممکن نیست؛ کمی بعد دوباره تلاش کن."
+            ? "ساخت درخواست پرداخت موقتاً ممکن نیست؛ کمی بعد دوباره تلاش کن."
             : "Invoices are temporarily unavailable; please try again shortly."));
     return;
   }
@@ -1108,7 +1108,7 @@ async function createDonationInvoice(args: {
     }).eq("id", intent.id);
     await renderDonationSupport(chatId, prefs, messageId,
       fa
-        ? "ارسال صورت‌حساب ناموفق بود؛ مبلغی پرداخت نشده است. دوباره تلاش کن."
+        ? "ارسال درخواست پرداخت ناموفق بود؛ مبلغی پرداخت نشده است. دوباره تلاش کن."
         : "The invoice could not be sent; nothing was paid. Please try again.");
     return;
   }
@@ -1807,7 +1807,7 @@ async function renderGroupAi(args: {
     // One short reply for the asker's own cooldown; stay silent on
     // group-wide caps so the bot itself cannot become the spam.
     if (!claimError && claim?.reason === "user_cooldown") {
-      await reply(args.lang === "en" ? "🤖 One moment…" : "🤖 یک لحظه…");
+      await reply(args.lang === "en" ? "🤖 Please wait a moment and ask again." : "🤖 کمی صبر کن و دوباره بپرس.");
     }
     return;
   }
@@ -1835,7 +1835,7 @@ async function renderGroupAi(args: {
   const result = response?.ok ? await response.json().catch(() => null) : null;
   await reply(result?.text ?? (args.lang === "en"
     ? "🤖 AI is temporarily unavailable; your quota was not used."
-    : "🤖 هوش مصنوعی موقتاً در دسترس نیست؛ سهمیه‌ات مصرف نشد."));
+    : "🤖 هوش مصنوعی موقتاً در دسترس نیست؛ از سهمیه‌ات کم نشد."));
 }
 
 async function sendGroupPrivateRedirect(
@@ -2220,7 +2220,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
           message_id: messageId,
           text: lang === "en"
             ? `🕒 Choose the report time zone.\nCurrent: ${timezoneLabel(row.timezone ?? "Asia/Tehran", lang)}`
-            : `🕒 ساعت گزارش‌ها به وقت کجا باشد؟\nفعلی: ${timezoneLabel(row.timezone ?? "Asia/Tehran", lang)}`,
+            : `🕒 منطقهٔ زمانی گزارش‌ها را انتخاب کن\nفعلی: ${timezoneLabel(row.timezone ?? "Asia/Tehran", lang)}`,
           parse_mode: "HTML",
           disable_web_page_preview: true,
           reply_markup: {
@@ -2229,7 +2229,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
                 text: `${row.timezone === zone ? "✅ " : "🕒 "}${timezoneLabel(zone, lang)}`,
                 callback_data: buildOnboardingCallback("timezone", row.chat_id, zone),
               }]),
-              [{ text: lang === "en" ? "⬅️ Back" : "⬅️ بازگشت", callback_data: buildOnboardingCallback("menu", row.chat_id) }],
+              [{ text: lang === "en" ? "⬅️ Back" : "➡️ بازگشت", callback_data: buildOnboardingCallback("menu", row.chat_id) }],
             ],
           },
         });
@@ -2278,7 +2278,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       if (error) throw error;
       row = updated ?? { ...row, ...patch };
       await ensureDefaultSchedules(row);
-      await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شد: ۰۸:۰۰ و ۲۰:۰۰.");
+      await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شدند: ۰۸:۰۰ و ۲۰:۰۰.");
     } else if (parsed.action === "finish") {
       if (choicesFromChat(row.enabled_markets, row.asset_preferences).length === 0 &&
           normalizeEnabledMarkets(row.enabled_markets).length === 0) {
@@ -2302,7 +2302,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
         if (error) throw error;
         row = updated ?? { ...row, ...patch };
         await ensureDefaultSchedules(row);
-        await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شد: ۰۸:۰۰ و ۲۰:۰۰.");
+        await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شدند: ۰۸:۰۰ و ۲۰:۰۰.");
         await renderOnboarding(callbackChat.id, row, messageId);
         return true;
       }
@@ -2315,7 +2315,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       if (error) throw error;
       row = updated ?? { ...row, ...patch };
       if (row.onboarding_status !== "legacy") await ensureDefaultSchedules(row);
-      await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شد: ۰۸:۰۰ و ۲۰:۰۰.");
+      await answer(lang === "en" ? "Reports are on: 08:00 and 20:00." : "گزارش‌ها روشن شدند: ۰۸:۰۰ و ۲۰:۰۰.");
     } else if (parsed.action === "disable") {
       const patch: Record<string, unknown> = { is_active: false };
       if (row.onboarding_status !== "legacy") patch.onboarding_status = "disabled";
@@ -2363,7 +2363,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       }
       return true;
     } else if (parsed.action === "help") {
-      await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیرها می‌توانند تنظیمات را تغییر دهند.");
+      await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیران می‌توانند تنظیمات را تغییر دهند.");
       return true;
     }
 

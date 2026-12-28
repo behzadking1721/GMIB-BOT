@@ -48,6 +48,13 @@ function visibleText(html: string): string {
 }
 
 export function inferTelegramLang(text: string): TelegramLang {
+  // A formatter may already have marked the message. Respect that explicit
+  // direction before counting letters: a Persian alert can legitimately
+  // contain a long English headline/summary, and a second transport pass
+  // must not flip the whole message to LTR.
+  const firstMark = String(text ?? "").match(/^[\s<>/a-zA-Z="'-]*(\u200F|\u200E)/u)?.[1];
+  if (firstMark === RLM) return "fa";
+  if (firstMark === LRM) return "en";
   const visible = visibleText(text);
   const persian = (visible.match(/[\u0600-\u06FF]/g) ?? []).length;
   const latin = (visible.match(/[A-Za-z]/g) ?? []).length;
@@ -76,13 +83,13 @@ export function normalizeTelegramMessage(
   if (!cleaned) return cleaned;
 
   return cleaned.split("\n").map((line) => {
-    if (!line || line.startsWith(mark)) return line;
+    if (!line || line.startsWith(RLM) || line.startsWith(LRM)) return line;
     // A line that only closes a blockquote/tag has no paragraph of its own.
     if (/^<\/[^>]+>$/.test(line)) return line;
     // Put the mark inside a blockquote as well as before it: the quoted
     // paragraph is what Telegram aligns.
     const quoted = line.replace(
-      /(<blockquote(?:\s[^>]*)?>)/gi,
+      /(<blockquote(?:\s[^>]*)?>)(?!\u200F|\u200E)/gi,
       `$1${mark}`,
     );
     return `${mark}${quoted}`;

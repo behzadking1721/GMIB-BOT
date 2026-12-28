@@ -411,7 +411,7 @@ export function parseCensusSchedule(html: string, fallbackYear: number): Economi
       id: `${housing ? "census-housing" : "census-retail"}:${starts.toISOString()}`,
       provider: "official", sourceId: "census",
       title: housing ? "Housing Starts" : "Retail Sales",
-      titleFa: housing ? "شروع ساخت مسکن آمریکا" : "خرده‌فروشی آمریکا",
+      titleFa: housing ? "آغاز ساخت مسکن آمریکا" : "خرده‌فروشی آمریکا",
       currency: "USD", impact: "high", startsAt: starts.toISOString(),
       url: URLS.censusSchedule, sourceName: "Census Bureau",
       referencePeriod: referenceFromText(m[7]) ?? referenceBefore(starts, 1),

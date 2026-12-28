@@ -77,7 +77,7 @@ describe("market holiday guard", () => {
   });
 
   it("uses the exact Persian and English labels with change-basis notes", () => {
-    expect(marketHolidayBanner("fa", "gold")).toContain("بازار تعطیل است؛ قیمت آخرین بسته‌شدن");
+    expect(marketHolidayBanner("fa", "gold")).toContain("بازار تعطیل است؛ آخرین قیمت پیش از تعطیلی");
     expect(marketHolidayBanner("en", "oil")).toContain("Market closed; latest daily price");
     expect(marketHolidayBanner("fa", "forex")).toContain("نه حرکت امروز");
     expect(marketHolidayBanner("en", "oil")).toContain("not today's movement");
@@ -144,7 +144,7 @@ describe("onboarding Phase A", () => {
       context: "group",
     });
     expect(labels(keyboard)).toContain("Send a test report");
-    expect(labels(keyboard)).toContain("Add elsewhere");
+    expect(labels(keyboard)).toContain("Add to another group");
     expect(labels(keyboard)).toContain("Share");
 
     const legacyText = onboardingStatusText(
@@ -182,7 +182,7 @@ describe("group settings Phase A", () => {
     const keyboard = telegramSettingsKeyboard("fa", "main", row, "https://example.com");
     expect(labels(keyboard)).toContain("هشدارها");
     expect(labels(keyboard)).toContain("ساعت گزارش");
-    expect(labels(keyboard)).toContain("زبان و ساعت");
+    expect(labels(keyboard)).toContain("زبان و منطقهٔ زمانی");
     for (const hidden of ["وضعیت تنظیمات", "راه‌اندازی بازارها", "اخبار", "افزودن", "اشتراک"]) {
       expect(labels(keyboard)).not.toContain(hidden);
     }
@@ -233,9 +233,9 @@ describe("private submenus and back/home", () => {
     const settings = privateSettingsKeyboard("fa", "https://example.com", {
       supportAvailable: true,
     });
-    expect(labels(settings)).toContain("زبان و ساعت");
+    expect(labels(settings)).toContain("زبان و منطقهٔ زمانی");
     expect(labels(settings)).toContain("حمایت از GMIB");
-    expect(labels(settings)).toContain("داشبورد مدیر");
+    expect(labels(settings)).toContain("داشبورد GMIB");
     expect(privateSettingsText("fa", prefs)).toContain("تهران");
     expect(privateSettingsText("fa", prefs)).not.toContain("Asia/Tehran");
   });
@@ -267,7 +267,7 @@ describe("donation navigation", () => {
     expect(labels(terms)).not.toContain("Stars");
     const custom = donationCustomAmountKeyboard("fa");
     expect(custom.flat()).toHaveLength(1);
-    expect(labels(custom)).toContain("لغو و بازگشت");
+    expect(labels(custom)).toContain("✖️ لغو");
     expect(callbacks(custom)).toEqual(["dn:cancel"]);
 
     const config = normalizeDonationConfig([
@@ -303,7 +303,7 @@ describe("holiday labels in reports and private prices", () => {
 
   it("labels gold/forex/oil reports and downgrades live to delayed", () => {
     const gold = formatReport("commodities", goldData, "fa");
-    expect(gold).toContain("بازار تعطیل است؛ قیمت آخرین بسته‌شدن");
+    expect(gold).toContain("بازار تعطیل است؛ آخرین قیمت پیش از تعطیلی");
     expect(gold).toContain("با تأخیر");
     expect(gold).not.toContain("🟢 زنده");
 

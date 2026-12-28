@@ -29,13 +29,13 @@ describe("Phase B private ask and layered help", () => {
   it("prompts for a plain question without requiring /ask", () => {
     expect(privateAskPromptText("fa")).toContain("سؤالت را همین‌جا بنویس");
     expect(privateAskPromptText("fa")).not.toContain("/ask");
-    expect(labels(privateAskPromptKeyboard("fa"))).toContain("لغو و بازگشت");
+    expect(labels(privateAskPromptKeyboard("fa"))).toContain("✖️ لغو");
   });
 
   it("layers help into daily, add, admin, and support topics", () => {
     const keyboard = privateHelpKeyboard("fa");
     expect(labels(keyboard)).toContain("قیمت و خبر");
-    expect(labels(keyboard)).toContain("راهنمای مدیرها");
+    expect(labels(keyboard)).toContain("راهنمای مدیران");
     expect(callbacks(keyboard)).toContain("pv:help:admin");
     expect(parsePrivateCallback("pv:help:support")).toEqual({
       action: "help", topic: "support",
@@ -73,7 +73,7 @@ describe("Phase B favorite and result actions", () => {
     const favorite = privateResultKeyboard({
       lang: "fa", prefs, market: "crypto", view: "market",
     });
-    expect(labels(favorite)).toContain("📌 بازار محبوب من");
+    expect(labels(favorite)).toContain("📌 کریپتو، بازار محبوب من");
     expect(labels(favorite)).not.toContain("قیمت‌ها");
   });
 
@@ -94,12 +94,12 @@ describe("Phase B favorite and result actions", () => {
     const why = privateWhyKeyboard("fa", news as any);
     expect(why).toHaveLength(1);
     expect(why[0].map((button) => button.text)).toEqual([
-      "🤖 چرا؟ 1", "🤖 چرا؟ 2", "🤖 چرا؟ 3",
+      "🤖 چرا مهم است؟ ۱", "🤖 چرا مهم است؟ ۲", "🤖 چرا مهم است؟ ۳",
     ]);
     expect(formatPrivateNews({
       market: "crypto", news: news as any, lang: "fa",
       timezone: "Asia/Tehran",
-    })).toContain("شماره خبر را در دکمه‌های «چرا؟» انتخاب کن");
+    })).toContain("شمارهٔ خبر را در دکمه‌های «چرا مهم است؟» انتخاب کن");
   });
 
   it("offers retry plus back/home on actionable errors", () => {
@@ -107,7 +107,7 @@ describe("Phase B favorite and result actions", () => {
       "fa", { action: "refresh", view: "calendar" },
     );
     expect(labels(keyboard)).toContain("تلاش دوباره");
-    expect(labels(keyboard)).toContain("بازگشت");
+    expect(labels(keyboard)).not.toContain("بازگشت");
     expect(labels(keyboard)).toContain("منوی اصلی");
   });
 });
@@ -145,7 +145,7 @@ describe("Phase B group schedule and language/time", () => {
     expect(labels(keyboard)).toContain("فارسی");
     expect(labels(keyboard)).toContain("English");
     expect(labels(keyboard)).toContain("تهران");
-    expect(telegramSettingsText("fa", "language", row)).toContain("زبان و ساعت");
+    expect(telegramSettingsText("fa", "language", row)).toContain("زبان و منطقهٔ زمانی");
   });
 });
 
@@ -162,7 +162,7 @@ describe("Phase B alert and report actions", () => {
       official: true,
     });
     expect(calendar).toContain("🟠");
-    expect(calendar).toContain("منبع رسمی · بدون اجماع بازار");
+    expect(calendar).toContain("منبع رسمی · بدون پیش‌بینی تحلیلگران");
     expect(calendar).toContain("#تقویم_اقتصادی");
 
     const sharp = formatSharpMoveAlert({
@@ -195,12 +195,12 @@ describe("Phase B alert and report actions", () => {
       kind: "calendar", lang: "fa",
       sourceUrl: "https://example.com/official",
       privateUrl: "https://t.me/GMIBBot?start=calendar",
-    }))).toContain("تقویم کامل");
+    }))).toContain("تقویم اقتصادی");
     expect(labels(buildAlertButtons({
       kind: "sharp", lang: "fa",
       privateUrl: "https://t.me/GMIBBot?start=price_BTC",
       relatedNewsUrl: "https://t.me/GMIBBot?start=news_crypto",
-    }))).toContain("خبر مرتبط");
+    }))).toContain("خبرهای مرتبط");
   });
 
   it("keeps settings and source out of member report buttons; support deep-links private", () => {

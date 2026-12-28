@@ -43,6 +43,9 @@ function systemPrompt(input: AiTaskInput): string {
     "Never give buy/sell/hold advice, trading signals, entry/exit levels, leverage advice, or certain price predictions.",
     "Distinguish reported facts from possible implications; use cautious wording for implications.",
     "Do not include URLs or HTML. Source links are added by GMIB outside the model output.",
+    ...(input.language === "fa" ? [
+      "Persian style: natural financial Persian, correct نیم‌فاصله, Persian digits in prose, and no literal translation of English idioms. Keep tickers and established acronyms such as BTC, CPI, and FOMC in Latin.",
+    ] : []),
     "Return ONLY compact valid JSON, no markdown, with keys: text, headline, source_ids, insufficient_evidence. Keep headline under 12 words.",
     "source_ids must contain only supplied document ids that support the text.",
   ].join("\n");

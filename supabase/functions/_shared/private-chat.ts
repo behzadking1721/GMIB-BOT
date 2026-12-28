@@ -419,10 +419,10 @@ export function privateBackKeyboard(
   parent?: PrivateCallback,
 ): PrivateButton[][] {
   if (!parent || parent.action === "menu") {
-    return [[button(lang === "fa" ? "⬅️ منوی اصلی" : "⬅️ Main menu", { action: "menu" })]];
+    return [[button(lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" })]];
   }
   return [[
-    button(lang === "fa" ? "⬅️ بازگشت" : "⬅️ Back", parent),
+    button(lang === "fa" ? "➡️ بازگشت" : "⬅️ Back", parent),
     button(lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" }),
   ]];
 }
@@ -468,12 +468,12 @@ export function privateSettingsText(
     ? [
         "<b>⚙️ My settings</b>",
         `Favorite market: ${favorite.square} <b>${favorite.en}</b>`,
-        `Language: <b>English</b> · Local time: <b>${zone}</b>`,
+        `Language: <b>English</b> · Time zone: <b>${zone}</b>`,
       ].join("\n\n")
     : [
         "<b>⚙️ تنظیمات من</b>",
         `بازار محبوب: ${favorite.square} <b>${favorite.fa}</b>`,
-        `زبان: <b>فارسی</b> · ساعت محلی: <b>${zone}</b>`,
+        `زبان: <b>فارسی</b> · منطقهٔ زمانی: <b>${zone}</b>`,
       ].join("\n\n");
 }
 
@@ -485,7 +485,7 @@ export function privateSettingsKeyboard(
   const fa = lang === "fa";
   const rows: PrivateButton[][] = [
     [
-      button(fa ? "🌐 زبان و ساعت" : "🌐 Language & time", { action: "language" }),
+      button(fa ? "🌐 زبان و منطقهٔ زمانی" : "🌐 Language & time zone", { action: "language" }),
       button(fa ? "📌 بازار محبوب" : "📌 Favorite market", { action: "markets" }),
     ],
   ];
@@ -499,7 +499,7 @@ export function privateSettingsKeyboard(
     { text: fa ? "📜 شرایط و بازپرداخت" : "📜 Terms & refunds", callback_data: "dn:terms" },
     { text: fa ? "🧾 پشتیبانی پرداخت" : "🧾 Payment support", callback_data: "dn:paysupport" },
   ]);
-  rows.push([{ text: fa ? "⚙️ داشبورد مدیر" : "⚙️ Admin dashboard", url: dashboardUrl }]);
+  rows.push([{ text: fa ? "⚙️ داشبورد GMIB" : "⚙️ GMIB dashboard", url: dashboardUrl }]);
   rows.push(privateBackKeyboard(lang)[0]);
   return rows;
 }
@@ -594,14 +594,14 @@ export function privateHelpText(
           "• <b>قیمت‌ها</b> و <b>خبرها</b>: بازار را انتخاب کن؛ در صفحه نتیجه می‌توانی به‌روزرسانی کنی یا بازار را عوض کنی.",
           "• <b>از GMIB بپرس</b>: سؤالت را بدون دستور بنویس. پاسخ فقط بر اساس خبرها و منبع‌های GMIB است.",
           "• اسم دارایی هم کار می‌کند؛ مثل <b>BTC</b>، <b>طلا</b> یا <b>EUR/USD</b>.",
-          "• زیر خبرها، دکمه‌های <b>چرا؟ ۱/۲/۳</b> توضیح کوتاه همان خبر را می‌دهند.",
+          "• زیر خبرها، دکمه‌های <b>چرا مهم است؟ ۱/۲/۳</b> توضیح کوتاه همان خبر را می‌دهند.",
         ].join("\n\n")
       : [
           "<b>💹 Prices, headlines, and questions</b>",
           "• <b>Prices</b> and <b>News</b>: choose a market; refresh or change market from the result page.",
           "• <b>Ask GMIB</b>: write your question without a command. Answers use GMIB headlines and sources only.",
           "• Asset names work too, such as <b>BTC</b>, <b>gold</b>, or <b>EUR/USD</b>.",
-          "• Under headlines, <b>Why? 1/2/3</b> explains that headline briefly.",
+          "• Under headlines, <b>Why it matters? 1/2/3</b> explains that headline briefly.",
         ].join("\n\n");
   }
   if (topic === "add") {
@@ -622,11 +622,11 @@ export function privateHelpText(
   if (topic === "admin") {
     return fa
       ? [
-          "<b>⚙️ راهنمای مدیرها</b>",
-          "<code>/settings</code> — بازارها، هر ساعت گزارش، هشدارها، زبان و ساعت",
+          "<b>⚙️ راهنمای مدیران</b>",
+          "<code>/settings</code> — بازارها، ساعت‌های گزارش، هشدارها، زبان و منطقهٔ زمانی",
           "<code>/report</code> — گزارش فوری",
-          "<code>/ask سؤال</code> — پاسخ AI در همان گروه",
-          "برای منبع اختصاصی و تنظیم دقیق‌تر، گروه یا کانال را از داشبورد وصل کن. اتصال کانال در <b>افزودن GMIB</b> توضیح داده شده است.",
+          "<code>/ask سؤال</code> — پاسخ هوش مصنوعی در همان گروه",
+          "برای منبع شخصی و تنظیم دقیق‌تر، گروه یا کانال را از داشبورد وصل کن. اتصال کانال در <b>افزودن GMIB</b> توضیح داده شده است.",
         ].join("\n\n")
       : [
           "<b>⚙️ Admin help</b>",
@@ -639,7 +639,7 @@ export function privateHelpText(
   return fa
     ? [
         "<b>⭐ حمایت و پرداخت</b>",
-        "GMIB برای همه رایگان است. حمایت با Stars داوطلبانه است و هیچ قابلیت اضافه‌ای باز نمی‌کند.",
+        "GMIB برای همه رایگان است. حمایت با استارز تلگرام (Telegram Stars) داوطلبانه است و هیچ قابلیت اضافه‌ای را فعال نمی‌کند.",
         "برای حمایت، شرایط و بازپرداخت یا پشتیبانی پرداخت، از <b>تنظیمات من</b> استفاده کن یا <code>/support</code> را بفرست.",
       ].join("\n\n")
     : [
@@ -656,7 +656,7 @@ export function privateHelpKeyboard(
   const fa = lang === "fa";
   if (topic) {
     return [[
-      button(fa ? "⬅️ بازگشت" : "⬅️ Back", { action: "help" }),
+      button(fa ? "➡️ بازگشت" : "⬅️ Back", { action: "help" }),
       button(fa ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" }),
     ]];
   }
@@ -667,7 +667,7 @@ export function privateHelpKeyboard(
     ],
     [button(fa ? "➕ افزودن به گروه/کانال" : "➕ Add to group/channel", { action: "help", topic: "add" })],
     [
-      button(fa ? "⚙️ راهنمای مدیرها" : "⚙️ Admin help", { action: "help", topic: "admin" }),
+      button(fa ? "⚙️ راهنمای مدیران" : "⚙️ Admin help", { action: "help", topic: "admin" }),
       button(fa ? "⭐ حمایت و پرداخت" : "⭐ Support & payments", { action: "help", topic: "support" }),
     ],
     privateBackKeyboard(lang)[0],
@@ -681,10 +681,7 @@ export function privateAskPromptText(lang: PrivateLang): string {
 }
 
 export function privateAskPromptKeyboard(lang: PrivateLang): PrivateButton[][] {
-  return [[
-    button(lang === "fa" ? "✖️ لغو و بازگشت" : "✖️ Cancel & back", { action: "menu" }),
-    button(lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" }),
-  ]];
+  return [[button(lang === "fa" ? "✖️ لغو" : "✖️ Cancel", { action: "menu" })]];
 }
 
 export function privateAiResultKeyboard(
@@ -735,8 +732,8 @@ export function privateResultKeyboard(args: {
     } as PrivateCallback),
     button(
       prefs.favoriteMarket === market
-        ? (fa ? "📌 بازار محبوب من" : "⭐ My favorite market")
-        : (fa ? "📌 بازار محبوب من شود" : "⭐ Make my favorite"),
+        ? (fa ? `📌 ${PRIVATE_MARKET_LABELS[market].fa}، بازار محبوب من` : `⭐ ${PRIVATE_MARKET_LABELS[market].en} is my favorite`)
+        : (fa ? `📌 ${PRIVATE_MARKET_LABELS[market].fa} بازار محبوب من شود` : `⭐ Make ${PRIVATE_MARKET_LABELS[market].en} my favorite`),
       { action: "favorite", market, view },
     ),
   ]);
@@ -760,10 +757,7 @@ export function privateActionErrorKeyboard(
   }
   rows.push(parent
     ? privateBackKeyboard(lang, parent)[0]
-    : [
-        button(lang === "fa" ? "⬅️ بازگشت" : "⬅️ Back", { action: "menu" }),
-        button(lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" }),
-      ]);
+    : [button(lang === "fa" ? "🏠 منوی اصلی" : "🏠 Main menu", { action: "menu" })]);
   return rows;
 }
 
@@ -825,6 +819,12 @@ export function displayPrivateSourceName(value: string | undefined | null): stri
   while (/(?:[\s\-–—|:·]+)(?:rss|atom|feed|xml)$/i.test(name)) {
     name = name.replace(/(?:[\s\-–—|:·]+)(?:rss|atom|feed|xml)$/i, "").trim();
   }
+  const canonical: Record<string, string> = {
+    "reuters world": "Reuters", "cnbc economy": "CNBC",
+    "investing.com forex": "Investing.com", "investing.com commodities": "Investing.com",
+    "al jazeera economy": "Al Jazeera",
+  };
+  name = canonical[name.toLowerCase()] ?? name;
   return /^(?:rss|atom|feed|xml)$/i.test(name) ? "" : name;
 }
 
@@ -853,7 +853,7 @@ function privateFooter(market: PrivateMarket, lang: PrivateLang): string {
     ? `${label.hashtagFa} #اخبار_بازار #GMIB`
     : `${label.hashtagEn} #MarketNews #GMIB`;
   return `${label.square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · ` +
-    `${lang === "fa" ? "اطلاع‌رسانی است، نه توصیه خرید یا فروش" : "Information only, not buy/sell advice"}\n${hashtags}`;
+    `${lang === "fa" ? "این پیام صرفاً اطلاع‌رسانی است و توصیهٔ خرید یا فروش نیست" : "Information only, not buy/sell advice"}\n${hashtags}`;
 }
 
 function direction(changePct: number | null): string {
@@ -861,6 +861,16 @@ function direction(changePct: number | null): string {
   if (changePct > 0.005) return "🟢";
   if (changePct < -0.005) return "🔴";
   return "⚪";
+}
+
+function fitTelegramMessage(text: string): string {
+  if (text.length <= 3900) return text;
+  const lines = text.split("\n");
+  while (lines.length > 1 && lines.join("\n").length > 3900) {
+    // Drop whole lines from the middle (never cut HTML/tags/footer).
+    lines.splice(Math.max(1, lines.length - 4), 1);
+  }
+  return lines.join("\n");
 }
 
 export function formatPrivatePrices(args: {
@@ -886,7 +896,7 @@ export function formatPrivatePrices(args: {
     const asset = PRIVATE_ASSETS.find((item) => item.symbol === point.symbol.toUpperCase());
     const name = asset?.label[lang] ?? point.label[lang];
     if (point.value === null || point.quality === "unavailable") {
-      return `⚪ ${isolateAuto(escapeTelegramHtml(name))} · ${lang === "fa" ? "داده تازه در دسترس نیست" : "Fresh data unavailable"}`;
+      return `⚪ ${isolateAuto(escapeTelegramHtml(name))} · ${lang === "fa" ? "قیمت به‌روز در دسترس نیست" : "Fresh data unavailable"}`;
     }
     const change = point.changePct === null || !Number.isFinite(point.changePct)
       ? ""
@@ -894,7 +904,10 @@ export function formatPrivatePrices(args: {
     const unit = point.unit ? ` ${point.unit}` : "";
     return `${direction(point.changePct)} ${isolateAuto(escapeTelegramHtml(name))} ${isolateLtr(escapeTelegramHtml(formatNumber(point.value, point.decimals ?? 2) + unit + change))}`;
   });
-  const sources = Array.from(new Set(points.map((point) => point.source).filter(Boolean)));
+  const sourceEntries = Array.from(new Map(points
+    .filter((point) => point.source)
+    .map((point) => [point.source, point.sourceUrl])).entries());
+  const sources = sourceEntries.map(([source]) => source);
   const qualities = Array.from(new Set(points.map((point) =>
     holiday.closed && point.quality === "live" ? "delayed" : point.quality)));
   const times = Array.from(new Set(points
@@ -902,7 +915,11 @@ export function formatPrivatePrices(args: {
     .filter(Boolean)));
   const notes = Array.from(new Set(points.map((point) => point.note?.[lang] ?? "").filter(Boolean)));
   const meta = [
-    sources.length ? `${lang === "fa" ? (sources.length > 1 ? "منابع" : "منبع") : (sources.length > 1 ? "Sources" : "Source")}: ${sources.map((source) => isolateLtr(escapeTelegramHtml(source))).join(" · ")}` : "",
+    sources.length ? `${lang === "fa" ? (sources.length > 1 ? "منابع" : "منبع") : (sources.length > 1 ? "Sources" : "Source")}: ${sourceEntries.map(([source, sourceUrl]) => {
+      const label = isolateLtr(escapeTelegramHtml(source));
+      const url = safeHttpsUrl(sourceUrl);
+      return url ? `<a href="${escapeTelegramHtml(url)}">${label}</a>` : label;
+    }).join(" · ")}` : "",
     qualities.length === 1 ? isolateAuto(QUALITY[qualities[0]][lang]) : "",
     times.length === 1 ? isolateAuto(escapeTelegramHtml(times[0])) : "",
     ...notes.map((note) => isolateAuto(escapeTelegramHtml(note))),
@@ -912,13 +929,13 @@ export function formatPrivatePrices(args: {
     ...(holiday.closed ? [marketHolidayBanner(lang, market)] : []),
     cards.length
       ? `<blockquote>${cards.join("\n\n")}</blockquote>${meta ? `\n${meta}` : ""}`
-      : (lang === "fa" ? "داده قابل اتکایی در دسترس نیست." : "No reliable price data is available."),
+      : (lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable price data is available."),
   ];
   for (const attribution of Array.from(new Set(args.attributions ?? []))) {
     sections.push(isolateLtr(escapeTelegramHtml(attribution)));
   }
   sections.push(privateFooter(market, lang));
-  return normalizeTelegramMessage(sections.join("\n\n"), lang).slice(0, 3900);
+  return fitTelegramMessage(normalizeTelegramMessage(sections.join("\n\n"), lang));
 }
 
 export interface PrivateNewsItem extends RankableNews {
@@ -939,7 +956,10 @@ export function formatPrivateNews(args: {
   const label = PRIVATE_MARKET_LABELS[market];
   const ranked = rankAndDedupeNews(args.news, args.now ?? new Date(), 5);
   const cards = ranked.map((item, index) => {
-    const headline = cleanHeadline(item.title, lang);
+    const translatedHeadline = lang === "fa" && item.ai_headline && item.ai_origin !== "fallback"
+      ? cleanHeadline(item.ai_headline, lang)
+      : "";
+    const headline = translatedHeadline || cleanHeadline(item.title, lang);
     const topic = lang === "fa" && !/[\u0600-\u06ff]/.test(headline)
       ? `[${headlineTopicFa(item.title)}] `
       : "";
@@ -958,18 +978,18 @@ export function formatPrivateNews(args: {
     return `${urgent}${index + 1}. ${escapeTelegramHtml(topic + headline)}${aiSummary}${meta ? `\n${meta}` : ""}`;
   });
   const title = lang === "fa" ? `مهم‌ترین خبرهای ${label.fa}` : `Top ${label.en} headlines`;
-  return normalizeTelegramMessage([
+  return fitTelegramMessage(normalizeTelegramMessage([
     `${label.square} 📰 <b><u>${escapeTelegramHtml(title)}</u></b>`,
     ...(cards.length
       ? [`${lang === "fa"
-          ? "برای توضیح کوتاه، شماره خبر را در دکمه‌های «چرا؟» انتخاب کن."
+          ? "برای توضیح کوتاه، شمارهٔ خبر را در دکمه‌های «چرا مهم است؟» انتخاب کن."
           : "Tap a numbered Why? button for a short explanation."}`]
       : []),
     cards.length
       ? `<blockquote expandable>${cards.join("\n\n")}</blockquote>`
       : (lang === "fa" ? "خبر تازه و مرتبطی پیدا نشد." : "No fresh relevant headlines were found."),
     privateFooter(market, lang),
-  ].join("\n\n"), lang).slice(0, 3900);
+  ].join("\n\n"), lang));
 }
 
 export interface PrivateCalendarEvent {
@@ -1024,8 +1044,8 @@ export function formatPrivateCalendar(args: {
       ? url ? `<a href="${escapeTelegramHtml(url)}">${isolateLtr(escapeTelegramHtml(source))}</a>` : isolateLtr(escapeTelegramHtml(source))
       : "";
     const figures = [
-      event.actual ? `${lang === "fa" ? "واقعی" : "Actual"} ${isolateLtr(escapeTelegramHtml(event.actual))}` : "",
-      event.previous ? `${lang === "fa" ? "قبلی" : "Previous"} ${isolateLtr(escapeTelegramHtml(event.previous))}` : "",
+      event.actual ? `${lang === "fa" ? "رقم منتشرشده" : "Actual"}: ${isolateLtr(escapeTelegramHtml(event.actual))}` : "",
+      event.previous ? `${lang === "fa" ? "رقم قبلی" : "Previous"}: ${isolateLtr(escapeTelegramHtml(event.previous))}` : "",
     ].filter(Boolean).join(" · ");
     return [
       `${isolateAuto(impact[lang])} · ${isolateLtr(escapeTelegramHtml(event.currency ?? ""))} · ${isolateAuto(escapeTelegramHtml(formatPrivateTime(startsAt, lang, timezone)))}`,
@@ -1039,14 +1059,14 @@ export function formatPrivateCalendar(args: {
         ? "تقویم رسمی فعلاً فعال نیست؛ رویداد ساختگی نمایش نمی‌دهیم."
         : "The official calendar is not active right now; we do not show invented events.")
     : (lang === "fa" ? "رویداد مهم پیش‌رویی در فهرست فعلی نیست." : "No major upcoming event is in the current list.");
-  return normalizeTelegramMessage([
+  return fitTelegramMessage(normalizeTelegramMessage([
     `🟪 🗓 <b><u>${lang === "fa" ? "تقویم اقتصادی رسمی" : "Official economic calendar"}</u></b>`,
     cards.length ? `<blockquote expandable>${cards.join("\n\n")}</blockquote>` : empty,
     `${lang === "fa"
-      ? "منابع رسمی؛ بدون پیش‌بینی اجماع بازار"
-      : "Official sources; no consensus forecast"}`,
+      ? `ساعت‌ها به وقت ${timezoneLabel(timezone, lang)} هستند · منابع رسمی؛ بدون پیش‌بینی تحلیلگران`
+      : `Times are ${timezoneLabel(timezone, lang)} time · Official sources; no consensus forecast`}`,
     privateFooter("economy", lang),
-  ].join("\n\n"), lang).slice(0, 3900);
+  ].join("\n\n"), lang));
 }
 
 export function privateWhyKeyboard(
@@ -1059,7 +1079,7 @@ export function privateWhyKeyboard(
       const id = (item as PrivateNewsItem).id;
       return id
         ? button(
-            lang === "fa" ? `🤖 چرا؟ ${index + 1}` : `🤖 Why? ${index + 1}`,
+            lang === "fa" ? `🤖 چرا مهم است؟ ${"۱۲۳"[index]}` : `🤖 Why it matters? ${index + 1}`,
             { action: "why", newsId: id },
           )
         : null;

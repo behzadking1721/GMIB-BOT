@@ -398,7 +398,7 @@ describe("Telegram AI UX and formatting", () => {
     const callback = { action: "why", newsId: doc.id } as const;
     expect(parsePrivateCallback(buildPrivateCallback(callback))).toEqual(callback);
     expect(JSON.stringify(privateWhyKeyboard("fa", [doc])))
-      .toContain("🤖 چرا؟ 1");
+      .toContain("🤖 چرا مهم است؟ ۱");
   });
 
   it("puts question, answer and deduped sources in one text box", () => {
@@ -436,7 +436,7 @@ describe("Telegram AI UX and formatting", () => {
     expect(text.match(/Example News/g)).toHaveLength(1);
     expect(text).not.toContain("RSS");
     expect(text).toContain(
-      "AI · ممکن است خطا داشته باشد · 🤖 \u20661/5\u2069",
+      "هوش مصنوعی · ممکن است خطا داشته باشد · 🤖 \u20661/5\u2069",
     );
     expect(text).not.toContain("توصیه خرید یا فروش");
   });
@@ -476,7 +476,7 @@ describe("Telegram AI UX and formatting", () => {
       },
     });
     expect(text).toContain("مرتبط‌ترین خبرهای تازه:");
-    expect(text).toContain("بدون AI · سهمیه‌ات مصرف نشد · 🤖 \u20661/5\u2069");
+    expect(text).toContain("پاسخ جایگزین بدون هوش مصنوعی · از سهمیه‌ات کم نشد · 🤖 \u20661/5\u2069");
     expect(text).not.toContain("<i>");
     expect(text).not.toContain("پاسخ هوش مصنوعی فعلاً در دسترس نیست");
     expect(text).not.toContain("توصیه خرید یا فروش");
@@ -488,9 +488,10 @@ describe("Telegram AI UX and formatting", () => {
       lastUpdated: "2026-12-24T12:00:00Z", timeZone: "Asia/Tehran",
       news: [{ ...doc, published_at: doc.publishedAt,
         is_breaking: doc.isBreaking, source_name: doc.sourceName,
-        ai_summary: validOutput.text, ai_origin: "ai" }],
+        ai_headline: "فدرال رزرو نرخ بهره را ثابت نگه داشت", ai_summary: validOutput.text, ai_origin: "ai" }],
     }, "fa");
     expect(text).toContain("<blockquote expandable>");
+    expect(text).toContain("فدرال رزرو نرخ بهره را ثابت نگه داشت");
     expect(text).toContain("🤖 فدرال رزرو");
     expect(text).not.toContain("RSS");
   });

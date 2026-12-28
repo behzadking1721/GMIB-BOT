@@ -1,5 +1,9 @@
 import type { AiOutput, AiTaskInput } from "../types.ts";
 
+const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+function faNumber(value: number): string {
+  return String(value).replace(/\d/g, (digit) => FA_DIGITS[Number(digit)]);
+}
 function clean(value: string | null | undefined, max: number): string {
   return String(value ?? "")
     .replace(/<[^>]*>/g, " ")
@@ -27,9 +31,10 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
   }
   if (input.task === "news_summary") {
     const doc = docs[0];
-    const summary = clean(doc.summary, 420);
+    const rawSummary = clean(doc.summary, 420);
+    const summary = fa && !/[\u0600-\u06FF]/.test(rawSummary) ? "" : rawSummary;
     return {
-      headline: clean(doc.title, 220),
+      headline: fa && !/[\u0600-\u06FF]/.test(doc.title) ? undefined : clean(doc.title, 220),
       text: summary || (fa
         ? "خلاصه‌ی فارسی این خبر فعلاً در دسترس نیست؛ عنوان و منبع خبر را ببین."
         : "A summary is not available yet; see the headline and source."),
@@ -42,13 +47,13 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
     const importance = doc.importance ?? 1;
     return {
       text: fa
-        ? `اهمیت این خبر در رتبه‌بندی GMIB ${importance} از ۵ است${doc.isBreaking ? " و خبر فوری علامت خورده است" : ""}.`
+        ? `اهمیت این خبر در رتبه‌بندی GMIB ${faNumber(importance)} از ۵ است${doc.isBreaking ? " و به‌عنوان خبر فوری مشخص شده است" : ""}.`
         : `GMIB ranks this headline ${importance}/5${doc.isBreaking ? " and flags it as breaking" : ""}.`,
       sourceIds: [doc.id],
     };
   }
   const headlines = docs.slice(0, 4)
-    .map((doc, index) => `${index + 1}. ${clean(doc.title, 220)}`)
+    .map((doc, index) => `${fa ? faNumber(index + 1) : index + 1}. ${clean(doc.title, 220)}`)
     .join("\n");
   return {
     text: fa

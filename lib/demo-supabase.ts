@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 type Row = Record<string, any>;
 type TableData = Record<string, Row[]>;
 
-type Filter = { column: string; operator: "eq" | "neq" | "in" | "is"; value: any };
+type Filter = { column: string; operator: "eq" | "neq" | "in" | "is" | "not_is" | "gte"; value: any };
 type Sort = { column: string; ascending: boolean };
 
 interface DemoResult {
@@ -324,6 +324,18 @@ class DemoQuery implements PromiseLike<DemoResult> {
     return this;
   }
 
+  not(column: string, operator: string, value: any): this {
+    if (operator === "is") {
+      this.filters.push({ column, operator: "not_is", value });
+    }
+    return this;
+  }
+
+  gte(column: string, value: any): this {
+    this.filters.push({ column, operator: "gte", value });
+    return this;
+  }
+
   order(column: string, options?: { ascending?: boolean }): this {
     const ascending = options?.ascending !== false;
     for (const name of column.split(",").map((v) => v.trim()).filter(Boolean)) {
@@ -363,6 +375,8 @@ class DemoQuery implements PromiseLike<DemoResult> {
         case "neq": return value !== filter.value;
         case "is": return filter.value === null ? value == null : value === filter.value;
         case "in": return Array.isArray(filter.value) && filter.value.includes(value);
+        case "not_is": return filter.value === null ? value != null : value !== filter.value;
+        case "gte": return value != null && String(value) >= String(filter.value);
         default: return true;
       }
     });

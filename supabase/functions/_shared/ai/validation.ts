@@ -63,8 +63,15 @@ export function validateAiOutput(
   const text = cleanText(parsed.text, maxText);
   const headline = cleanText(parsed.headline, 220);
   if (text.length < 12) throw new Error("ai_output_too_short");
-  if (input.language === "fa" && !/[\u0600-\u06ff]/.test(text)) {
-    throw new Error("ai_output_not_persian");
+  if (input.language === "fa") {
+    const persianRatio = (value: string) => {
+      const faLetters = (value.match(/[\u0600-\u06FF]/g) ?? []).length;
+      const latinLetters = (value.match(/[A-Za-z]/g) ?? []).length;
+      return faLetters + latinLetters ? faLetters / (faLetters + latinLetters) : 0;
+    };
+    if (persianRatio(text) <= 0.5 || (headline && persianRatio(headline) <= 0.5)) {
+      throw new Error("ai_output_not_persian");
+    }
   }
   if (ADVICE_PATTERNS.some((pattern) => pattern.test(text) ||
       (headline && pattern.test(headline)))) {

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildAlertButtons, formatBreakingAlert } from "../supabase/functions/_shared/alerts";
 import { persianEventTitle } from "../supabase/functions/_shared/economic-calendar";
+import { headlineTopicFa } from "../supabase/functions/_shared/market-data";
 import {
   buildShareSupportButtons, normalizeTelegramMessage,
 } from "../supabase/functions/_shared/telegram-text";
@@ -39,7 +40,7 @@ describe("channel message polish", () => {
       kind: "calendar", lang: "fa", chatType: "group",
       sourceUrl: "https://example.com/official",
       privateUrl: "https://t.me/GMIBBot?start=calendar",
-    }))).toEqual(["🗓 تقویم کامل"]);
+    }))).toEqual(["🗓 تقویم اقتصادی"]);
     expect(labels(buildAlertButtons({
       kind: "sharp", lang: "en", chatType: "supergroup",
       privateUrl: "https://t.me/GMIBBot?start=price_BTC",
@@ -113,10 +114,10 @@ describe("channel message polish", () => {
     expect(persianEventTitle("Non-Farm Payrolls and Unemployment Rate"))
       .toBe("اشتغال بخش غیرکشاورزی و نرخ بیکاری آمریکا (NFP)");
     expect(persianEventTitle("Core CPI"))
-      .toBe("شاخص قیمت مصرف‌کنندهٔ هسته‌ای (Core CPI)");
-    expect(persianEventTitle("FOMC Statement")).toBe("بیانیهٔ FOMC");
-    expect(persianEventTitle("Consumer Sentiment")).toBe("احساسات مصرف‌کننده");
-    expect(persianEventTitle("Building Permits")).toBe("مجوزهای ساختمانی");
+      .toBe("تورم پایهٔ آمریکا، بدون غذا و انرژی (Core CPI)");
+    expect(persianEventTitle("FOMC Statement")).toBe("بیانیهٔ فدرال رزرو (FOMC)");
+    expect(persianEventTitle("Consumer Sentiment")).toBe("شاخص احساسات مصرف‌کننده");
+    expect(persianEventTitle("Building Permits")).toBe("مجوزهای ساخت‌وساز");
   });
 
   it("does not send the extra test-report success confirmation", () => {
@@ -128,5 +129,54 @@ describe("channel message polish", () => {
     expect(webhook).not.toContain("✅ گزارش آزمایشی ارسال شد.");
     expect(webhook).toContain("A test report was sent recently.");
     expect(webhook).toContain("Test report failed. Try again later.");
+  });
+});
+
+
+describe("Persian message regressions", () => {
+  it("transport normalization respects an already Persian-marked alert", () => {
+    const alert = formatBreakingAlert({
+      lang: "fa", market: "crypto",
+      title: "Bitcoin rises after a very large institutional purchase announcement",
+      summary: "A long English summary that would otherwise outnumber the Persian banner and footer in a naive language detector.",
+      sourceName: "CoinDesk", url: "https://example.com/story",
+      timeText: "دوشنبه ۷ دی، ۱۷:۰۰", critical: true,
+    });
+    expect(normalizeTelegramMessage(alert)).toBe(alert);
+    expect(alert).toContain("[کریپتو] Bitcoin rises");
+    expect(alert).not.toContain("\u200e\u200f");
+  });
+
+  it("truncates breaking summaries at a word boundary", () => {
+    const alert = formatBreakingAlert({
+      lang: "fa", market: "economy", title: "Markets move",
+      summary: `${"word ".repeat(80)}tail`,
+      sourceName: "Reuters", url: "https://example.com/story", timeText: "12:00",
+    });
+    expect(alert).toContain("word…");
+    expect(alert).not.toContain("wor…");
+  });
+
+  it("avoids headline topic false positives", () => {
+    expect(headlineTopicFa("Goldman Sachs raises forecast")).not.toBe("طلا");
+    expect(headlineTopicFa("Gold ETF inflows rise")).toBe("طلا");
+    expect(headlineTopicFa("Dollar General opens stores")).not.toBe("فارکس");
+  });
+
+  it("keeps calendar period and currency meaning in Persian labels", () => {
+    expect(persianEventTitle("Core CPI m/m", "USD")).toContain("ماهانه");
+    expect(persianEventTitle("Core CPI y/y", "USD")).toContain("سالانه");
+    expect(persianEventTitle("Employment Change", "EUR")).toBe("تغییر اشتغال");
+    expect(persianEventTitle("Employment Change", "USD")).toContain("NFP");
+  });
+
+  it("omits empty key-numbers section when only headlines exist", () => {
+    const text = formatReport("stocks", {
+      metrics: [], dataPoints: [], summary: "", dataQuality: "unavailable",
+      lastUpdated: "2026-12-28T08:00:00Z", timeZone: "Asia/Tehran",
+      news: [{ title: "Stocks rise", url: "https://example.com/stocks", source_name: "Reuters" }],
+    }, "fa");
+    expect(text).not.toContain("قیمت‌ها و شاخص‌های مهم");
+    expect(text).toContain("مهم‌ترین خبرها");
   });
 });

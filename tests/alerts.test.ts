@@ -55,7 +55,7 @@ describe("breaking eligibility", () => {
   it("ranking sinks holiday closure below real macro news", () => {
     const ranked = rankAndDedupeNews([
       { title: "Which markets are closed over the Christmas holidays?", url: "https://x/1", market: "forex", published_at: fresh, importance: 5, is_breaking: true, source_name: "ForexLive RSS" },
-      { title: "Dollar retreats after U.S. inflation data", url: "https://x/2", market: "forex", published_at: fresh, importance: 3, source_name: "Investing.com Forex RSS" },
+      { title: "Dollar retreats after U.S. inflation data", url: "https://x/2", market: "forex", published_at: fresh, importance: 3, source_name: "Investing.com RSS" },
     ], now, 2);
     expect(ranked[0].url).toBe("https://x/2");
   });
@@ -174,7 +174,7 @@ describe("alert formatting", () => {
       timeText: "۱۶:۰۰", actual: "210K", forecast: "180K", previous: "150K",
       sourceName: "Licensed calendar", url: "https://example.com/nfp", market: "economy",
     });
-    expect(text).toContain("عدد واقعی");
+    expect(text).toContain("رقم منتشرشده");
     expect(text).toContain("210K");
     expect(text).toContain("#اقتصاد");
   });

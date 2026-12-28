@@ -139,7 +139,7 @@ describe("slice 5 report design fixtures", () => {
       lastUpdated: "2026-12-24T10:00:00Z",
       timeZone: "Asia/Tehran",
     }, "fa");
-    expect(out).toContain("داده تازه در دسترس نیست");
+    expect(out).toContain("قیمت به‌روز در دسترس نیست");
     expect(out).not.toContain("🟢 زنده");
   });
 
@@ -215,12 +215,12 @@ describe("slice 5.2 visual polish", () => {
       lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
       news: [
         { title: "Dollar steadies", url: "https://example.com/a", source_name: "ForexLive RSS", published_at: "2026-12-24T07:44:00Z", importance: 3 },
-        { title: "Euro holds", url: "https://example.com/b", source_name: "Investing.com Forex RSS", published_at: "2026-12-24T05:26:00Z", importance: 3 },
+        { title: "Euro holds", url: "https://example.com/b", source_name: "Investing.com RSS", published_at: "2026-12-24T05:26:00Z", importance: 3 },
         { title: "Yen moves", url: "https://example.com/c", source_name: "Example - Atom Feed", published_at: "2026-12-24T00:26:00Z", importance: 3 },
       ],
     }, "fa");
     expect(out).toContain(">\u2066ForexLive\u2069</a>");
-    expect(out).toContain(">\u2066Investing.com Forex\u2069</a>");
+    expect(out).toContain(">\u2066Investing.com\u2069</a>");
     expect(out).toContain(">\u2066Example\u2069</a>");
     expect(out).not.toMatch(/RSS|Atom Feed/);
     expect(out).toContain("#فارکس #اخبار_بازار #GMIB");
@@ -253,7 +253,7 @@ describe("slice 5.2 visual polish", () => {
       lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
     }, "fa");
     expect(out).toContain("<blockquote>\u200f⚪ \u2068طلای جهانی\u2069 \u20662,648.30 USD/oz\u2069");
-    expect(out).toContain("\n\n\u200f⚪ نفت برنت · داده تازه در دسترس نیست");
+    expect(out).toContain("\n\n\u200f⚪ نفت برنت · قیمت به‌روز در دسترس نیست");
     expect(out).toContain("U.S. EIA · 🔴 در دسترس نیست");
     expect(out.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
   });
