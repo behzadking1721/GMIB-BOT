@@ -66,7 +66,7 @@ describe("forex report calendar and summary", () => {
       ],
       news: [], economicEvents: [red, orange],
     }, "fa");
-    expect(text).toContain("دلار امروز قوی‌تر شده");
+    expect(text).toContain("دلار امروز نسبت به سبد ارزهای اصلی قوی‌تر شده");
     expect(text).toContain("رویدادهای مهم فارکس");
     expect(text).toContain("🔴 اثر بالا");
     expect(text).toContain("🟡 اثر متوسط");
@@ -84,7 +84,7 @@ describe("forex report calendar and summary", () => {
       economicEvents: [],
     }, "fa");
     expect(text).toContain("رویدادهای مهم فارکس");
-    expect(text).toContain("رویداد قرمز یا زرد پیش‌رو");
+    expect(text).toContain("فعلاً خبر قرمز یا زردی");
     expect(text.match(/کوبا/g)).toHaveLength(1);
   });
   it("dedupes similar Cuba and yen stories", () => {

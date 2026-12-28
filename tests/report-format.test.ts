@@ -307,7 +307,7 @@ describe("market reports Persian/no-data rules", () => {
       expect(out).not.toContain("Yen hits");
       expect(out).toContain("نفت کمی عقب نشست");
       expect(out).toContain("خلاصه:");
-      expect(out).toContain("جمع‌بندی بازار");
+      if (market !== "forex") expect(out).toContain("جمع‌بندی بازار");
     }
   });
   it("marks placeholder stocks/economy reports as no-data", () => {
@@ -326,12 +326,14 @@ describe("telegram message spacing", () => {
     "keeps %s header, summary, prices, news and footer visually separated",
     (market) => {
       const html = reportPreviewText(market, "fa");
-      expect(html).toContain("</u></b>\n\n\u200f📅");
       if (market === "forex") {
-        expect(html).toContain("✨ جمع‌بندی بازار</b>\n\n");
+        expect(html).toContain("</u></b> 📊\n\n\u200f📅");
+        expect(html).not.toContain("جمع‌بندی بازار");
+        expect(html).toContain("🌟🌟🌟");
         expect(html).toContain("<blockquote>\u200f📌 منبع:");
-        expect(html).toContain("\n\n\n\u200f<b>📰 مهم‌ترین خبرهای فارکس</b>");
+        expect(html).toContain("<b>📰 مهم‌ترین خبرها</b>");
       } else {
+        expect(html).toContain("</u></b>\n\n\u200f📅");
         expect(html).toContain("📌 جمع‌بندی بازار</b>\n\n");
         expect(html).toContain("</blockquote>\n\n\u200fمنبع:");
         expect(html).toMatch(/خلاصه: [^\n]+\n\n\u200fمنبع:/);
@@ -361,9 +363,13 @@ describe("final forex template", () => {
       economicEvents: [],
       attributions: ["منبع: آمار بانک مرکزی اروپا از طریق Frankfurter"],
     }, "fa");
-    expect(out).toContain("✨ جمع‌بندی بازار");
-    expect(out).toContain("💵 دلار امروز قوی‌تر شده است.");
-    expect(out).toContain("💹 نرخ‌های مهم");
+    expect(out).not.toContain("جمع‌بندی بازار");
+    expect(out).toContain("دوشنبه");
+    expect(out).toContain("Monday");
+    expect(out).toContain("🌟🌟🌟");
+    expect(out).toContain("دلار امروز نسبت به سبد ارزهای اصلی قوی‌تر شده");
+    expect(out).toContain("حدس نمی‌زنیم");
+    expect(out).toContain("✨ قیمت‌های امروز");
     expect(out).toContain("🔻 \u2068EUR/USD\u2069 │ \u20661.0677\u2069 │ \u2066-0.17%\u2069");
     expect(out).toContain("<blockquote>\u200f📌 منبع:");
     expect(out).toContain("نرخ مرجع روزانه</blockquote>");
@@ -371,7 +377,8 @@ describe("final forex template", () => {
     expect(out).not.toContain("شاخص رسمی ICE نیست");
     expect(out).not.toContain("آمار بانک مرکزی اروپا از طریق");
     expect(out).toContain("🗓️ رویدادهای مهم فارکس");
-    expect(out).toContain("رویداد قرمز یا زرد پیش‌رو نداریم");
+    expect(out).toContain("فعلاً خبر قرمز یا زردی جلوی راه بازار نیست");
+    expect(out).toContain("<blockquote>");
     expect(out).toContain("1️⃣ <b>دلار قوی‌تر شد</b>");
     expect(out).toContain("2️⃣ <b>ین عقب نشست</b>");
     expect(out).toContain("┈┈┈┈┈┈┈┈┈┈┈┈");
