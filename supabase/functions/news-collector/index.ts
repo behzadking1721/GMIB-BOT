@@ -10,7 +10,7 @@ import {
   splitFeedItems,
   validPublishedAt,
 } from "../_shared/news-helpers.ts";
-import { safeFetchFeed } from "../_shared/source-validation.ts";
+import { isKnownDeadFeedUrl, safeFetchFeed } from "../_shared/source-validation.ts";
 import {
   operationalCooldownSeconds, operationalFingerprint,
 } from "../_shared/operational-log.ts";
@@ -233,9 +233,15 @@ Deno.serve(async (req: Request) => {
       .eq("active", true).eq("kind", "rss");
     if (sourceError) throw sourceError;
 
+    // The legacy Reuters public feed is permanently unavailable. Skip it
+    // without another health row or repeated operational warning; the
+    // migration also deactivates the seeded row while preserving it.
+    const collectableSources = ((sources ?? []) as Source[]).filter(
+      (source) => !isKnownDeadFeedUrl(source.feed_url ?? source.website),
+    );
     // Three feeds at a time bounds the burst as personal sources are added.
     // Each fetch also has its own timeout, redirect and response-size caps.
-    const results = await mapWithConcurrency((sources ?? []) as Source[], 3, fetchFeed);
+    const results = await mapWithConcurrency(collectableSources, 3, fetchFeed);
 
     const totalInserted = results.reduce((sum, result) => sum + result.inserted, 0);
     const failed = results.filter((result) => result.error).length;

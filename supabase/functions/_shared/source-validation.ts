@@ -23,6 +23,15 @@ export class SourceValidationError extends Error {
   }
 }
 
+const KNOWN_DEAD_FEEDS = new Set([
+  "https://feeds.reuters.com/reuters/worldnews",
+]);
+
+export function isKnownDeadFeedUrl(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  return KNOWN_DEAD_FEEDS.has(raw.trim().toLowerCase().replace(/\/$/, ""));
+}
+
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
   "metadata.google.internal",
@@ -116,11 +125,19 @@ export function validateSourceInput(body: any): SourceInput {
   if (!SOURCE_LANGUAGES.includes(body?.language)) {
     throw new SourceValidationError("invalid_language", "Choose Persian or English.");
   }
+  const feedUrl = validateFeedUrl(body?.feed_url ?? body?.feedUrl).toString();
+  if (isKnownDeadFeedUrl(feedUrl)) {
+    throw new SourceValidationError(
+      "known_dead_feed",
+      "This legacy Reuters public feed is no longer available; add a replacement source.",
+      422,
+    );
+  }
   return {
     name,
     category: body.category,
     language: body.language,
-    feedUrl: validateFeedUrl(body?.feed_url ?? body?.feedUrl).toString(),
+    feedUrl,
   };
 }
 

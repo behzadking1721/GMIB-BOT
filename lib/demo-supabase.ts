@@ -29,7 +29,7 @@ function makeSeedData(): TableData {
     ["Decrypt RSS", "crypto", "rss", "green", 4, "https://decrypt.co/feed"],
     ["Investing.com Forex RSS", "forex", "rss", "yellow", 3, "https://www.investing.com/rss/news_1.rss"],
     ["ForexLive RSS", "forex", "rss", "green", 4, "https://www.forexlive.com/feed/news"],
-    ["Reuters World RSS", "economy", "rss", "orange", 4, "https://feeds.reuters.com/reuters/worldNews"],
+    ["Reuters World RSS", "economy", "rss", "red", 4, "https://feeds.reuters.com/reuters/worldNews"],
     ["Al Jazeera Economy RSS", "economy", "rss", "green", 4, "https://www.aljazeera.com/xml/rss/all.xml"],
     ["CNBC Economy RSS", "economy", "rss", "green", 4, "https://www.cnbc.com/id/10001147/device/rss/rss.html"],
     ["Investing.com Commodities RSS", "commodities", "rss", "yellow", 3, "https://www.investing.com/rss/news_11.rss"],
@@ -55,7 +55,7 @@ function makeSeedData(): TableData {
     free: true,
     api_key_required: false,
     commercial_use_ok: true,
-    active: true,
+    active: row[0] !== "Reuters World RSS",
     created_at: iso(24 * 20),
   }));
 
