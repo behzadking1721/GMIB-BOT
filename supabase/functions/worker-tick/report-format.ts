@@ -538,19 +538,10 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(reportDate);
   const sections: string[] = [
-    type === "forex"
-      ? `${square} ${icon} <b><u>${escapeHtml(title)}</u></b> 📊\n\n` +
-        `📅 ${isolateAuto(escapeHtml(jalaliDate))} · ${isolateAuto(escapeHtml(zoneLabel))}\n` +
-        `📅 ${isolateLtr(escapeHtml(gregorianDate))}`
-      : `${square} ${icon} <b><u>${escapeHtml(title)}</u></b>\n\n` +
-        `📅 ${isolateAuto(escapeHtml(dateTime(data.lastUpdated, lang, timeZone)))} · ${isolateAuto(escapeHtml(zoneLabel))} · ${isolateAuto(QUALITY[shownQuality][lang])}`,
-    ...(holiday.closed
-      ? [marketHolidayBanner(lang, holidayMarket)]
-      : type === "forex"
-        ? []
-        : [lang === "fa"
-            ? `<b>📌 جمع‌بندی بازار</b>\n\n${escapeHtml(hook(type, data, lang, shownNews.length))}`
-            : escapeHtml(hook(type, data, lang, shownNews.length))]),
+    `${square} ${icon} <b><u>${escapeHtml(title)}</u></b> 📊\n\n` +
+      `📅 ${isolateAuto(escapeHtml(jalaliDate))} · ${isolateAuto(escapeHtml(zoneLabel))}\n` +
+      `📅 ${isolateLtr(escapeHtml(gregorianDate))}`,
+    ...(holiday.closed ? [marketHolidayBanner(lang, holidayMarket)] : []),
   ];
 
   const dataPoints = data.dataPoints ?? [];
@@ -569,21 +560,19 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
         .map((datum) => forexPriceQuote(datum, lang, tomanPerUsd))
         .filter((row): row is string => Boolean(row))
     : [
-        ...dataPoints.map((datum) => datumCard(datum, lang, timeZone, context, holiday.closed)),
-        ...data.metrics.map((metric) => metricCard(metric, lang)),
-      ];
+        ...dataPoints.map((datum) => {
+          const card = datumCard(datum, lang, timeZone, context, holiday.closed);
+          return card ? `<blockquote>${card}</blockquote>` : null;
+        }),
+        ...(dataPoints.length ? [] : data.metrics.map((metric) => `<blockquote>${metricCard(metric, lang)}</blockquote>`)),
+      ].filter((row): row is string => Boolean(row));
   const contextLine = dataContextLine(
     dataPoints, data.metrics, lang, timeZone, context, holiday.closed,
     type === "crypto" && lang === "fa",
   );
-  if (cards.length && type === "forex") {
+  if (cards.length) {
     sections.push(
       `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n${cards.join("\n")}`,
-    );
-  } else if (cards.length) {
-    sections.push(
-      `<b>${lang === "fa" ? (type === "crypto" ? "📊 قیمت‌ها | تغییر ۲۴ ساعته" : "📊 قیمت‌ها و شاخص‌های مهم") : "📊 Key numbers"}</b>\n\n` +
-        `<blockquote>${cards.join("\n\n")}</blockquote>${contextLine ? `\n\n${contextLine}` : ""}`,
     );
   } else if (!shownNews.length) {
     sections.push(lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable market data is available.");
@@ -609,10 +598,10 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
           : minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m remaining` : `${minutes}m remaining`)
         : minutes === 0 ? (lang === "fa" ? "همین حالا" : "now")
         : (lang === "fa" ? `${faDigits(-minutes)} دقیقه پیش` : `${-minutes}m ago`);
-      const shownName = type === "forex"
+      const shownName = true
         ? `<b>${isolateAuto(escapeHtml(name))}</b>`
         : isolateAuto(escapeHtml(name));
-      const shownSource = type === "forex" ? `<blockquote>🔗 ${sourceText}</blockquote>` : sourceText;
+      const shownSource = `<blockquote>🔗 ${sourceText}</blockquote>`;
       const eventDate = new Date(event.startsAt);
       const eventDateText = Number.isNaN(eventDate.getTime()) ? event.startsAt
         : new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en-GB", {
@@ -622,35 +611,21 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       return `${isolateAuto(IMPACT_LABEL[event.impact][lang])} · ${flag(event.currency)} ${isolateLtr(escapeHtml(event.currency))}\n🗓️ <b>${isolateAuto(escapeHtml(eventDateText))}</b> (${isolateAuto(escapeHtml(zoneLabel))}) · ${isolateAuto(escapeHtml(relative))}\n` +
         `${shownName}${figures.length ? `\n${figures.join(" · ")}` : ""}\n${shownSource}`;
     });
-    const official = visibleEvents.some((e) => e.provider === "official");
-    if (type === "forex") {
+    if (type === "forex" || eventCards.length) {
+      const eventTitle = type === "forex"
+        ? (lang === "fa" ? "🗓️ رویدادهای مهم فارکس" : "🗓️ Key forex events")
+        : (lang === "fa" ? "🗓️ رویدادهای مهم" : "🗓️ Key events");
       sections.push(
-        `-----------       🌟🌟🌟       ---------\n\n<b>${lang === "fa" ? "🗓️ رویدادهای مهم فارکس" : "🗓️ Key forex events"}</b>\n\n` +
+        `-----------       🌟🌟🌟       ---------\n\n<b>${eventTitle}</b>\n\n` +
           (eventCards.length
             ? eventCards.join("\n\n")
             : (lang === "fa"
               ? (holiday.closed ? "بازار بسته است." : "خبری نیست.")
-              : (holiday.closed ? "Market closed." : "No news."))) +
-          "",
-      );
-    } else {
-      sections.push(
-        `<b>${lang === "fa" ? "📅 رویدادهای مهم امروز و پیش‌رو" : "📅 Important events today & ahead"}</b>\n\n` +
-          (eventCards.length
-            ? `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>`
-            : (lang === "fa"
-              ? "رویداد قرمز یا زرد پیش‌رو در بازه بررسی‌شده نداریم."
-              : "No upcoming red or yellow event in the checked window.")) +
-          (official ? `\n\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی تحلیلگران" : "Official calendar; no consensus forecast"}` : ""),
+              : (holiday.closed ? "Market closed." : "No news."))),
       );
     }
   }
 
-  if (data.summary) {
-    sections.push(
-      `<b>${lang === "fa" ? "📌 جمع‌بندی" : "📌 Summary"}</b>\n\n${escapeHtml(data.summary)}`,
-    );
-  }
 
   const newsCard = (item: NewsItem, index: number): string => {
     const translatedHeadline = lang === "fa" && item.ai_headline && item.ai_origin !== "fallback"
@@ -685,34 +660,17 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const aiSummary = body && (type === "forex" || index < 2)
       ? `\n\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(body)}`
       : "";
-    if (type === "forex") {
-      // For now forex news is headline-only; body/source details return later.
-      return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b><u>${escapeHtml(topic + headline)}</u></b>`;
-    }
-    return `${importance}${index + 1}. ${escapeHtml(topic + headline)}${aiSummary}` +
-      (meta ? `\n\n${meta}` : "");
+    return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b><u>${escapeHtml(topic + headline)}</u></b>`;
   };
 
   if (shownNews.length) {
-    // One expandable text box for every headline. Telegram shows the first
-    // lines before expansion, so the top items stay visible without making
-    // the whole message huge.
     sections.push(
-      `${type === "forex" ? "-----------       🌟🌟🌟       ---------\n\n" : ""}<b>${lang === "fa"
-        ? (type === "forex" ? "📰 مهم‌ترین خبرها" : "📰 مهم‌ترین خبرها")
-        : (type === "forex" ? "📰 Top forex headlines" : "📰 Top headlines")}</b>\n\n` +
-        (type === "forex"
-          ? shownNews.map((item, i) => newsCard(item, i)).join("\n\n")
-          : `<blockquote expandable>${shownNews.map(newsCard).join("\n\n")}</blockquote>`),
-    );
-  } else {
-    sections.push(
-      `<b>${lang === "fa" ? "📰 مهم‌ترین خبرها" : "📰 Top headlines"}</b>\n\n` +
-        (lang === "fa" ? "خبر تازه و مرتبطی پیدا نشد." : "No fresh relevant headlines were found."),
+      `-----------       🌟🌟🌟       ---------\n\n<b>${lang === "fa" ? "📰 مهم‌ترین خبرها" : "📰 Top headlines"}</b>\n\n` +
+        shownNews.map((item, i) => newsCard(item, i)).join("\n\n"),
     );
   }
 
-  const attributions = (type === "forex" ? [] : Array.from(new Set(data.attributions ?? []))).filter((attribution) => {
+  const attributions: string[] = [] as string[]; const _attributions = (Array.from(new Set(data.attributions ?? []))).filter((attribution) => {
     const normalized = attribution.toLowerCase();
     if (normalized.includes("data provided by")) return true;
     if (!context.source) return true;
@@ -736,20 +694,12 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       ? "#فارکس #ترید_فارکس #اخبار_فارکس #تحلیل_فارکس #Forex #ForexNews #ForexTrading #GMIB"
       : "#Forex #ForexNews #ForexTrading #CurrencyTrading #GMIB")
     : lang === "fa"
-      ? `${hashtagMarket} #اخبار_بازار #GMIB`
-      : `${hashtagMarket} #MarketNews #GMIB`;
-  const footer = type === "forex"
-    ? [
-        lang === "fa" ? "-----------       🌟🌟🌟       ---------\n\n💰 <b>GMIB، پر سود باشید</b> ✨\n\n🌱 آروم، آگاهانه و با برنامه جلو برو؛ بازار همیشه یه فرصت تازه داره." : "-----------       🌟🌟🌟       ---------\n\n💰 <b>GMIB, trade profitably</b> ✨\n\n🌱 Stay calm, informed and planned; the market always brings a new opportunity.",
-        hashtags,
-      ].join("\n\n")
-    : [
-        ...attributions.map((attribution) => isolateLtr(escapeHtml(attribution))),
-        `${square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · ${lang === "fa"
-          ? "فقط برای اطلاعه، نه توصیه خرید یا فروش"
-          : "Information only, not buy/sell advice"}`,
-        hashtags,
-      ].join("\n\n");
+      ? `${hashtagMarket} #اخبار_بازار #ترید #تحلیل_بازار #GMIB`
+      : `${hashtagMarket} #MarketNews #Trading #MarketAnalysis #GMIB`;
+  const footer = [
+    lang === "fa" ? "-----------       🌟🌟🌟       ---------\n\n💰 <b>GMIB، پر سود باشید</b> ✨\n\n🌱 آروم، آگاهانه و با برنامه جلو برو؛ بازار همیشه یه فرصت تازه داره." : "-----------       🌟🌟🌟       ---------\n\n💰 <b>GMIB, trade profitably</b> ✨\n\n🌱 Stay calm, informed and planned; the market always brings a new opportunity.",
+    hashtags,
+  ].join("\n\n");
   sections.push(footer);
   return normalizeTelegramMessage(sections.join("\n\n\n"), lang);
 }

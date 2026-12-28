@@ -511,9 +511,9 @@ describe("Telegram AI UX and formatting", () => {
         is_breaking: doc.isBreaking, source_name: doc.sourceName,
         ai_headline: "فدرال رزرو نرخ بهره را ثابت نگه داشت", ai_summary: validOutput.text, ai_origin: "ai" }],
     }, "fa");
-    expect(text).toContain("<blockquote expandable>");
+    expect(text).not.toContain("<blockquote expandable>");
     expect(text).toContain("فدرال رزرو نرخ بهره را ثابت نگه داشت");
-    expect(text).toContain("خلاصه: فدرال رزرو");
+    expect(text).not.toContain("خلاصه:");
     expect(text).not.toContain("RSS");
   });
 

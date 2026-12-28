@@ -93,7 +93,7 @@ describe("telegram report design", () => {
     expect(text).toContain(MARKET_IDENTITY.crypto.square);
     expect(text).toContain("&lt;b&gt;بالا رفت&lt;/b&gt; &amp; قوی شد");
     expect(text).not.toContain("<b>rises</b>");
-    expect(text).toContain("نه توصیه خرید یا فروش");
+    expect(text).toContain("GMIB، پر سود باشید");
     expect(text.length).toBeLessThanOrEqual(TELEGRAM_MAX_CHARS);
   });
 
