@@ -105,22 +105,15 @@ const FIXTURES: Record<PreviewMarket, { market: Market; data: ReportData }> = {
     data: {
       metrics: [],
       dataPoints: [
-        ["EURUSD", "یورو / دلار EUR/USD", "EUR/USD", 1.0842, 0.12, 4],
-        ["GBPUSD", "پوند / دلار GBP/USD", "GBP/USD", 1.2695, -0.08, 4],
-        ["USDJPY", "دلار / ین USD/JPY", "USD/JPY", 154.32, 0.21, 2],
-        ["DXY", "شاخص دلار DXY (محاسباتی)", "Dollar index DXY (calculated)", 106.42, -0.1, 2],
-      ].map(([symbol, fa, en, value, changePct, decimals]) => ({
-        symbol: String(symbol), label: { fa: String(fa), en: String(en) },
-        value: Number(value), changePct: Number(changePct), decimals: Number(decimals),
-        source: symbol === "DXY" ? "ECB via Frankfurter; GMIB calculation" : "ECB via Frankfurter",
-        dateOnly: true,
-        asOf: "2026-12-23T15:00:00Z", quality: "delayed" as const,
-        note: symbol === "DXY"
-          ? { fa: "فرمول DXY روی نرخ مرجع ECB؛ شاخص رسمی ICE نیست", en: "DXY formula on ECB reference rates; not official ICE" }
-          : { fa: "نرخ مرجع روزانه، نه قیمت لحظه‌ای", en: "daily reference rate, not a live quote" },
-      })),
+        { symbol: "USDIRR", label: { fa: "دلار", en: "Dollar" }, value: 1_400_000, changePct: 0.4, unit: "IRR", decimals: 0, source: "ExchangeRate-API", asOf: AS_OF, quality: "delayed" as const },
+        { symbol: "XAUUSD", label: { fa: "طلا", en: "Gold" }, value: 2648.3, changePct: 0.8, unit: "USD/oz", decimals: 2, source: "Gold-API.com", asOf: AS_OF, quality: "live" as const },
+        { symbol: "XAGUSD", label: { fa: "نقره", en: "Silver" }, value: 31.2, changePct: -0.6, unit: "USD/oz", decimals: 2, source: "Gold-API.com", asOf: AS_OF, quality: "live" as const },
+        { symbol: "BTC", label: { fa: "بیت‌کوین", en: "Bitcoin" }, value: 97250, changePct: 2.4, unit: "USD", decimals: 2, source: "CoinGecko", asOf: AS_OF, quality: "live" as const },
+        { symbol: "ETH", label: { fa: "اتریوم", en: "Ethereum" }, value: 3420, changePct: -1.8, unit: "USD", decimals: 2, source: "CoinGecko", asOf: AS_OF, quality: "live" as const },
+        { symbol: "BRENT", label: { fa: "نفت برنت", en: "Brent" }, value: 73.84, changePct: 1.12, unit: "USD/bbl", decimals: 2, source: "U.S. EIA", asOf: AS_OF, quality: "delayed" as const },
+      ],
       news: NEWS.slice(1), summary: "", dataQuality: "delayed", lastUpdated: AS_OF, marketHoliday: false,
-      timeZone: "Asia/Tehran", attributions: ["Source: ECB statistics via Frankfurter"],
+      timeZone: "Asia/Tehran", attributions: [],
     },
   },
   gold: {

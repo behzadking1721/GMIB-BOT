@@ -156,7 +156,7 @@ export function dedupeNews(news: NewsItem[]): NewsItem[] {
 
 const TITLES: Record<Market, { fa: string; en: string }> = {
   crypto: { fa: "کریپتو | گزارش بازار", en: "Crypto | Market snapshot" },
-  forex: { fa: "فارکس | نرخ‌های مرجع روزانه", en: "Forex | Daily reference rates" },
+  forex: { fa: "فارکس", en: "Forex" },
   stocks: { fa: "سهام و شاخص‌های جهانی", en: "Global stocks & indices" },
   iranian: { fa: "بازارهای ایران", en: "Iranian markets" },
   economy: { fa: "اقتصاد جهانی", en: "Global economy" },
@@ -251,8 +251,9 @@ const COMPACT_LABELS: Record<string, { fa: string; en: string }> = {
   GBPUSD: { fa: "GBP/USD", en: "GBP/USD" },
   USDJPY: { fa: "USD/JPY", en: "USD/JPY" },
   DXY: { fa: "💵 دلار (شاخص DXY)", en: "💵 Dollar index DXY" },
-  USDIRR: { fa: "💵 دلار آمریکا / ریال", en: "💵 USD/IRR" },
+  USDIRR: { fa: "💵 دلار", en: "💵 Dollar" },
   XAUUSD: { fa: "طلای جهانی", en: "Gold" },
+  XAGUSD: { fa: "نقره جهانی", en: "Silver" },
   BRENT: { fa: "نفت برنت", en: "Brent" },
   WTI: { fa: "نفت WTI", en: "WTI" },
 };
@@ -300,23 +301,32 @@ function datumCard(
 const NEWS_SEPARATOR = "┈┈┈┈┈┈┈┈┈┈┈┈";
 const EMOJI_NUMBERS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
 
-function forexDatumRow(datum: MarketDatum, lang: "fa" | "en"): string {
-  const emoji: Record<string, string> = { XAUUSD: "🥇 ", BRENT: "🛢️ ", WTI: "🛢️ ", BTC: "₿ ", ETH: "Ξ " };
-  const label = (emoji[datum.symbol.toUpperCase()] ?? "") + (COMPACT_LABELS[datum.symbol.toUpperCase()]?.[lang] ?? datum.label[lang]);
-  if (datum.value === null || datum.quality === "unavailable") {
-    return `⚪ ${isolateAuto(escapeHtml(label))} │ ${lang === "fa" ? "در دسترس نیست" : "Unavailable"}`;
-  }
-  const arrow = (datum.changePct ?? 0) > 0.005 ? "🔺" : (datum.changePct ?? 0) < -0.005 ? "🔻" : "➖";
-  const change = changeText(datum.changePct);
-  const value = formatNumber(datum.value, datum.decimals ?? 2) + (datum.unit ? ` ${datum.unit}` : "");
-  return `${arrow} ${isolateAuto(escapeHtml(label))} │ ${isolateLtr(escapeHtml(value))}` +
-    (change ? ` │ ${isolateLtr(escapeHtml(change))}` : "");
+function faGrouped(value: number): string {
+  return faDigits(Math.round(value).toLocaleString("en-US").replace(/,/g, "٬"));
 }
-
-function forexMetricRow(metric: Metric, lang: "fa" | "en"): string {
-  const label = lang === "fa" && metric.labelFa ? metric.labelFa : metric.label;
-  return `▫️ ${isolateAuto(escapeHtml(label))} │ ${isolateLtr(escapeHtml(metric.value || "—"))}` +
-    (metric.change ? ` │ ${isolateLtr(escapeHtml(metric.change))}` : "");
+function faPercent(value: number): string {
+  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+  return `${sign}${faDigits(Math.abs(value).toFixed(2))}٪`;
+}
+function shortSourceName(value: string): string {
+  return displaySourceName(value)
+    .replace(/ExchangeRate-API/i, "ExchangeRate")
+    .replace(/Gold-API\.com/i, "Gold-API")
+    .replace(/U\.S\. EIA.*$/i, "EIA")
+    .replace(/ECB via Frankfurter.*$/i, "ECB")
+    .trim();
+}
+function forexPriceQuote(datum: MarketDatum, lang: "fa" | "en", tomanPerUsd: number): string | null {
+  if (datum.value === null || datum.quality === "unavailable" || !(tomanPerUsd > 0)) return null;
+  const symbol = datum.symbol.toUpperCase();
+  const toman = symbol === "USDIRR" ? datum.value / 10 : datum.value * tomanPerUsd;
+  const forexLabels: Record<string,{fa:string;en:string}> = { XAUUSD:{fa:"🥇 طلا (اونس)",en:"🥇 Gold (oz)"}, XAGUSD:{fa:"🥈 نقره (اونس)",en:"🥈 Silver (oz)"}, BTC:{fa:"₿ بیت‌کوین",en:"₿ Bitcoin"}, ETH:{fa:"Ξ اتریوم",en:"Ξ Ethereum"}, BRENT:{fa:"🛢️ نفت برنت (بشکه)",en:"🛢️ Brent (bbl)"} };
+  const label = forexLabels[symbol]?.[lang] ?? COMPACT_LABELS[symbol]?.[lang] ?? datum.label[lang];
+  const mark = direction(datum.changePct);
+  const value = lang === "fa" ? `${faGrouped(toman)} تومان` : `${Math.round(toman).toLocaleString("en-US")} Toman`;
+  const change = datum.changePct === null || datum.changePct === undefined
+    ? "" : ` │ ${lang === "fa" ? faPercent(datum.changePct) : changeText(datum.changePct)}`;
+  return `<blockquote>${mark} ${escapeHtml(label)} │ ${escapeHtml(value)}${escapeHtml(change)}</blockquote>`;
 }
 
 function metricCard(metric: Metric, lang: "fa" | "en"): string {
@@ -367,26 +377,6 @@ function dataContextLine(
 
 function hook(type: Market, data: ReportData, lang: "fa" | "en", newsCount: number): string {
   if (data.mood) return data.mood[lang];
-  if (type === "forex") {
-    const points = new Map((data.dataPoints ?? []).map((d) => [d.symbol.toUpperCase(), d]));
-    const dxy = points.get("DXY")?.changePct;
-    const eur = points.get("EURUSD")?.changePct;
-    const gbp = points.get("GBPUSD")?.changePct;
-    const jpy = points.get("USDJPY")?.changePct;
-    const pct = (v: number | null | undefined) => v === null || v === undefined
-      ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
-    if (lang === "fa") {
-      const dollar = dxy === null || dxy === undefined ? "امروز جهت دلار از روی نرخ‌های مرجع خیلی روشن نیست."
-        : dxy > 0.02 ? "💵 دلار امروز نسبت به سبد ارزهای اصلی قوی‌تر شده؛ یعنی یورو و ین جلوی دلار کمی عقب نشستن. دلیل قطعی رو فقط از قیمت نمی‌شه گفت، برای همین حدس نمی‌زنیم؛ خبرهای پایین تصویر کامل‌تری می‌دن."
-        : dxy < -0.02 ? "💵 دلار امروز نسبت به سبد ارزهای اصلی ضعیف‌تر شده؛ یعنی ارزهای مقابلش کمی جون گرفتن. دلیل قطعی رو فقط از قیمت نمی‌شه گفت، برای همین حدس نمی‌زنیم؛ خبرهای پایین تصویر کامل‌تری می‌دن."
-        : "💵 دلار امروز تقریباً سر جاش مونده و حرکت خاصی نسبت به سبد ارزهای اصلی نداشته.";
-      return `${dollar}\n▫️ شاخص دلار ${pct(dxy)} │ EUR/USD ${pct(eur)}\n▫️ GBP/USD ${pct(gbp)} │ USD/JPY ${pct(jpy)}`;
-    }
-    const dollar = dxy === null || dxy === undefined ? "Dollar direction is unclear."
-      : dxy > 0.02 ? "💵 The dollar is stronger today."
-      : dxy < -0.02 ? "💵 The dollar is weaker today." : "💵 The dollar is broadly flat.";
-    return `${dollar}\n▫️ Dollar index ${pct(dxy)} │ EUR/USD ${pct(eur)}\n▫️ GBP/USD ${pct(gbp)} │ USD/JPY ${pct(jpy)}`;
-  }
   const available = (data.dataPoints ?? []).filter((datum) => datum.value !== null);
   const movers = available.filter((datum) => datum.changePct !== null);
   if (movers.length) {
@@ -509,11 +499,11 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
 
   const reportDate = Number.isNaN(generatedAt.getTime()) ? new Date() : generatedAt;
   const jalaliDate = new Intl.DateTimeFormat("fa-IR", {
-    timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric",
+    timeZone, weekday: "long", day: "numeric", month: "long",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(reportDate);
   const gregorianDate = new Intl.DateTimeFormat("en-GB", {
-    timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric",
+    timeZone, weekday: "long", day: "numeric", month: "long",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(reportDate);
   const sections: string[] = [
@@ -525,24 +515,28 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
         `📅 ${isolateAuto(escapeHtml(dateTime(data.lastUpdated, lang, timeZone)))} · ${isolateAuto(escapeHtml(zoneLabel))} · ${isolateAuto(QUALITY[shownQuality][lang])}`,
     ...(holiday.closed
       ? [marketHolidayBanner(lang, holidayMarket)]
-      : [lang === "fa" && type !== "forex"
-          ? `<b>📌 جمع‌بندی بازار</b>\n\n${escapeHtml(hook(type, data, lang, shownNews.length))}`
-          : escapeHtml(hook(type, data, lang, shownNews.length))]),
+      : type === "forex"
+        ? []
+        : [lang === "fa"
+            ? `<b>📌 جمع‌بندی بازار</b>\n\n${escapeHtml(hook(type, data, lang, shownNews.length))}`
+            : escapeHtml(hook(type, data, lang, shownNews.length))]),
   ];
 
   const dataPoints = data.dataPoints ?? [];
   const context = dataContext(dataPoints, lang, timeZone, holiday.closed);
-  const forexOrder = ["DXY", "USDIRR", "XAUUSD", "BTC", "ETH", "BRENT", "WTI", "EURUSD", "GBPUSD", "USDJPY"];
+  const forexOrder = ["USDIRR", "XAUUSD", "XAGUSD", "BTC", "ETH", "BRENT"];
   const orderedForexPoints = [...dataPoints].sort((a, b) => {
     const ai = forexOrder.indexOf(a.symbol.toUpperCase());
     const bi = forexOrder.indexOf(b.symbol.toUpperCase());
     return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
   });
+  const usdIrr = dataPoints.find((d) => d.symbol.toUpperCase() === "USDIRR" && d.value !== null && d.quality !== "unavailable");
+  const tomanPerUsd = usdIrr?.value ? usdIrr.value / 10 : 0;
   const cards = type === "forex"
-    ? [
-        ...orderedForexPoints.filter((d) => d.value !== null && d.quality !== "unavailable").map((datum) => forexDatumRow(datum, lang)),
-        ...data.metrics.map((metric) => forexMetricRow(metric, lang)),
-      ]
+    ? orderedForexPoints
+        .filter((d) => forexOrder.includes(d.symbol.toUpperCase()))
+        .map((datum) => forexPriceQuote(datum, lang, tomanPerUsd))
+        .filter((row): row is string => Boolean(row))
     : [
         ...dataPoints.map((datum) => datumCard(datum, lang, timeZone, context, holiday.closed)),
         ...data.metrics.map((metric) => metricCard(metric, lang)),
@@ -552,22 +546,15 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     type === "crypto" && lang === "fa",
   );
   if (cards.length && type === "forex") {
-    const sourceUrl = safeUrl(context.sourceUrl);
-    const sourceName = isolateLtr(escapeHtml(
-      (context.source ?? "ECB via Frankfurter").replace(/; GMIB calculation$/i, ""),
-    ));
-    const linkedSource = sourceUrl
-      ? `<a href="${escapeHtml(sourceUrl)}">${sourceName}</a>`
-      : sourceName;
-    const extraSources = Array.from(new Set(dataPoints.map((d) => d.source)
-      .filter((src) => src && !src.includes("Frankfurter"))));
-    const sourceQuote = `<blockquote>📌 ${lang === "fa" ? "منبع" : "Source"}: ${linkedSource} · ` +
-      `${lang === "fa" ? "نرخ مرجع روزانه" : "Daily reference rates"}` +
-      (extraSources.length ? ` · ${isolateLtr(escapeHtml(extraSources.join(" · ")))}` : "") +
-      `</blockquote>`;
+    const sources = Array.from(new Set(orderedForexPoints
+      .filter((d) => forexOrder.includes(d.symbol.toUpperCase()) && d.value !== null && d.quality !== "unavailable")
+      .map((d) => shortSourceName(d.source)).filter(Boolean)));
+    const sourceQuote = sources.length
+      ? `\n<blockquote>${lang === "fa" ? "منبع‌ها" : "Sources"}: ${escapeHtml(sources.join(" · "))}</blockquote>`
+      : "";
     sections.push(
-      `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n\n` +
-        `${cards.join("\n")}\n\n${sourceQuote}`,
+      `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n` +
+        `${cards.join("\n")}${sourceQuote}`,
     );
   } else if (cards.length) {
     sections.push(
@@ -585,12 +572,12 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     const eventCards = visibleEvents.slice(0, 6).map((event) => {
       const name = lang === "fa" && event.titleFa ? event.titleFa : event.title;
       const url = safeUrl(event.url);
-      const source = displaySourceName(event.sourceName) || event.sourceName;
+      const source = shortSourceName(event.sourceName) || event.sourceName;
       const sourceText = url ? `<a href="${escapeHtml(url)}">${isolateLtr(escapeHtml(source))}</a>` : isolateLtr(escapeHtml(source));
       const figures: string[] = [];
-      if (event.actual) figures.push(`${lang === "fa" ? "رقم منتشرشده" : "Actual"}: ${isolateLtr(escapeHtml(event.actual))}`);
-      if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی تحلیلگران" : "Forecast"}: ${isolateLtr(escapeHtml(event.forecast))}`);
-      if (event.previous) figures.push(`${lang === "fa" ? "رقم قبلی" : "Previous"}: ${isolateLtr(escapeHtml(event.previous))}`);
+      if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.actual) : event.actual))}`);
+      if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.forecast) : event.forecast))}`);
+      if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.previous) : event.previous))}`);
       const minutes = Math.round((new Date(event.startsAt).getTime() - generatedAt.getTime()) / 60_000);
       const relative = minutes > 0
         ? (lang === "fa"
@@ -601,7 +588,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       const shownName = type === "forex"
         ? `<b>${isolateAuto(escapeHtml(name))}</b>`
         : isolateAuto(escapeHtml(name));
-      const shownSource = type === "forex" ? `🔗 ${sourceText}` : sourceText;
+      const shownSource = type === "forex" ? `<blockquote>🔗 ${sourceText}</blockquote>` : sourceText;
       const eventDate = new Date(event.startsAt);
       const eventDateText = Number.isNaN(eventDate.getTime()) ? event.startsAt
         : new Intl.DateTimeFormat(lang === "fa" ? "fa-IR" : "en-GB", {
@@ -620,7 +607,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
             : (lang === "fa"
               ? "😌 فعلاً خبر قرمز یا زردی جلوی راه بازار نیست؛ از این جهت فضا آروم‌تره. با این حال چشم از تقویم برندار، چون یه خبر ناگهانی همیشه می‌تونه بازی رو عوض کنه."
               : "⚪ No upcoming red or yellow event.")) +
-          (official ? `\n\n${lang === "fa" ? "🛡️ منبع رسمی · درجه‌بندی GMIB" : "🛡️ Official source · GMIB impact"}` : ""),
+          "",
       );
     } else {
       sections.push(
@@ -651,7 +638,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       ? `[${headlineTopicFa(item.title)}] `
       : "";
     const importance = (item.importance ?? 0) >= 5 || item.is_breaking ? "⚡ " : "";
-    const source = displaySourceName(item.source_name) || sourceLabel(item.url);
+    const source = shortSourceName(displaySourceName(item.source_name) || sourceLabel(item.url));
     const time = item.published_at ? shortTime(item.published_at, lang, timeZone) : "";
     // Headline stays plain readable text; only the source name is the link.
     const linkedSource = source
@@ -668,8 +655,8 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       ? `\n\n${lang === "fa" ? "خلاصه: " : "🤖 "}${escapeHtml(item.ai_summary)}`
       : "";
     if (type === "forex") {
-      return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b>${escapeHtml(topic + headline)}</b>${aiSummary}` +
-        (meta ? `\n${meta}` : "");
+      return `${importance}${EMOJI_NUMBERS[index] ?? `${index + 1}.`} <b><u>${escapeHtml(topic + headline)}</u></b>${aiSummary}` +
+        (meta ? `\n<blockquote>${meta}</blockquote>` : "");
     }
     return `${importance}${index + 1}. ${escapeHtml(topic + headline)}${aiSummary}` +
       (meta ? `\n\n${meta}` : "");
@@ -684,7 +671,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
         ? (type === "forex" ? "📰 مهم‌ترین خبرها" : "📰 مهم‌ترین خبرها")
         : (type === "forex" ? "📰 Top forex headlines" : "📰 Top headlines")}</b>\n\n` +
         (type === "forex"
-          ? shownNews.map((item, i) => `<blockquote>${newsCard(item, i)}</blockquote>`).join(`\n\n${NEWS_SEPARATOR}\n\n`)
+          ? shownNews.map((item, i) => newsCard(item, i)).join(`\n\n${NEWS_SEPARATOR}\n\n`)
           : `<blockquote expandable>${shownNews.map(newsCard).join("\n\n")}</blockquote>`),
     );
   } else {
@@ -722,7 +709,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       : `${hashtagMarket} #MarketNews #GMIB`;
   const footer = type === "forex"
     ? [
-        lang === "fa" ? "-----------       🌟🌟🌟       ---------\n\n✨ <b>با GMIB همیشه آنلاین باشید</b> 🚀\n🌱 آروم، آگاهانه و با برنامه جلو برو؛ بازار همیشه یه فرصت تازه داره." : "-----------       🌟🌟🌟       ---------\n\n✨ <b>Stay online with GMIB</b> 🚀\n🌱 Stay calm, informed and planned; the market always brings a new opportunity.",
+        lang === "fa" ? "-----------       🌟🌟🌟       ---------\n\n💰 <b>GMIB، پر سود باشید</b> ✨\n\n🌱 آروم، آگاهانه و با برنامه جلو برو؛ بازار همیشه یه فرصت تازه داره." : "-----------       🌟🌟🌟       ---------\n\n💰 <b>GMIB, trade profitably</b> ✨\n\n🌱 Stay calm, informed and planned; the market always brings a new opportunity.",
         hashtags,
       ].join("\n\n")
     : [

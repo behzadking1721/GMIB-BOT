@@ -56,7 +56,7 @@ describe("forex report calendar and summary", () => {
     expect(selectUpcomingEvents([low, orange, red], now, 6, ["high", "medium"]).map((e) => e.id))
       .toEqual([red.id, orange.id]);
   });
-  it("shows real dollar summary and calendar inside one forex report", () => {
+  it("shows calendar inside one forex report without pair prices", () => {
     const text = formatReport("forex", {
       metrics: [], summary: "", dataQuality: "delayed",
       lastUpdated: now.toISOString(), generatedAt: now.toISOString(), timeZone: "Asia/Tehran",
@@ -66,7 +66,8 @@ describe("forex report calendar and summary", () => {
       ],
       news: [], economicEvents: [red, orange],
     }, "fa");
-    expect(text).toContain("دلار امروز نسبت به سبد ارزهای اصلی قوی‌تر شده");
+    expect(text).not.toContain("دلار امروز");
+    expect(text).not.toContain("EUR/USD");
     expect(text).toContain("رویدادهای مهم فارکس");
     expect(text).toContain("🔴 اثر بالا");
     expect(text).toContain("🟡 اثر متوسط");

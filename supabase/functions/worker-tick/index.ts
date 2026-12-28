@@ -2,8 +2,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2.58.0";
 import { buildReportButtons, formatReport, hasUsableReportData, Market, ReportData } from "./report-format.ts";
 import {
-  classifyFreshness, formatCompactUsd, forexPairValue, normalizeAssetPreferences,
-  parseEiaOilPayload, parseFrankfurterSeries, parseOilCsv, percentChange,
+  classifyFreshness, formatCompactUsd, normalizeAssetPreferences,
+  parseEiaOilPayload, parseOilCsv, percentChange,
   rankAndDedupeNews, type MarketDatum,
 } from "../_shared/market-data.ts";
 import { getZonedParts, localDateTimeToUtc, nextLocalDay } from "./timezone.ts";
@@ -258,13 +258,15 @@ async function cryptoReport(
   };
 }
 
-async function metalDatum(): Promise<MarketDatum> {
-  const payload = await fetchJson("https://api.gold-api.com/price/XAU", 8000, { cacheMs: 30_000 });
+async function metalDatum(symbol: "XAU" | "XAG" = "XAU"): Promise<MarketDatum> {
+  const payload = await fetchJson(`https://api.gold-api.com/price/${symbol}`, 8000, { cacheMs: 30_000 });
   const asOf = typeof payload?.updatedAt === "string" ? payload.updatedAt : null;
   const quality = classifyFreshness(asOf, new Date(), 5 * 60_000, 24 * 60 * 60_000);
   return {
-    symbol: "XAUUSD",
-    label: { fa: "طلای جهانی XAU/USD", en: "Gold XAU/USD" },
+    symbol: symbol === "XAU" ? "XAUUSD" : "XAGUSD",
+    label: symbol === "XAU"
+      ? { fa: "طلای جهانی XAU/USD", en: "Gold XAU/USD" }
+      : { fa: "نقره جهانی XAG/USD", en: "Silver XAG/USD" },
     value: typeof payload?.price === "number" && quality !== "unavailable" ? payload.price : null,
     changePct: null,
     unit: "USD/oz",
@@ -276,64 +278,19 @@ async function metalDatum(): Promise<MarketDatum> {
   };
 }
 
-const FOREX_LABELS: Record<string, { fa: string; en: string; decimals: number }> = {
-  EURUSD: { fa: "یورو / دلار EUR/USD", en: "EUR/USD", decimals: 4 },
-  GBPUSD: { fa: "پوند / دلار GBP/USD", en: "GBP/USD", decimals: 4 },
-  USDJPY: { fa: "دلار / ین USD/JPY", en: "USD/JPY", decimals: 2 },
-  DXY: { fa: "شاخص دلار DXY (محاسباتی)", en: "Dollar index DXY (calculated)", decimals: 2 },
-  USDCHF: { fa: "دلار / فرانک USD/CHF", en: "USD/CHF", decimals: 4 },
-  AUDUSD: { fa: "دلار استرالیا / دلار AUD/USD", en: "AUD/USD", decimals: 4 },
-  USDCAD: { fa: "دلار / دلار کانادا USD/CAD", en: "USD/CAD", decimals: 4 },
-  NZDUSD: { fa: "دلار نیوزیلند / دلار NZD/USD", en: "NZD/USD", decimals: 4 },
-};
-
 async function forexReport(
   lang: "fa" | "en",
   includeBreakingNews = true,
   allowedSourceIds: string[] = [],
-  assetPreferences: unknown = {},
+  _assetPreferences: unknown = {},
 ): Promise<ReportData> {
-  const end = new Date();
-  const start = new Date(end.getTime() - 10 * 24 * 60 * 60_000);
-  const isoDate = (date: Date) => date.toISOString().slice(0, 10);
-  // ECB reference rates through Frankfurter. One range call gives the
-  // latest fixing and the previous fixing for a factual daily change.
-  const payload = await fetchJson(
-    `https://api.frankfurter.dev/v1/${isoDate(start)}..${isoDate(end)}?base=EUR&symbols=USD,GBP,JPY,CAD,SEK,CHF,AUD,NZD`,
-    8000,
-    { cacheMs: 60 * 60_000 },
-  );
-  const series = parseFrankfurterSeries(payload);
-  const latestDate = series.dates.at(-1) ?? null;
-  const previousDate = series.dates.at(-2) ?? null;
-  const latestRates = latestDate ? series.ratesByDate[latestDate] : {};
-  const previousRates = previousDate ? series.ratesByDate[previousDate] : {};
-  const selected = normalizeAssetPreferences(assetPreferences, "forex");
-  const dataPoints: MarketDatum[] = selected.map((asset) => {
-    const value = forexPairValue(asset, latestRates);
-    const previous = forexPairValue(asset, previousRates);
-    return {
-      symbol: asset,
-      label: FOREX_LABELS[asset] ?? { fa: asset, en: asset },
-      value,
-      changePct: value !== null && previous !== null ? percentChange(value, previous) : null,
-      decimals: FOREX_LABELS[asset]?.decimals ?? 4,
-      source: asset === "DXY" ? "ECB via Frankfurter; GMIB calculation" : "ECB via Frankfurter",
-      sourceUrl: "https://frankfurter.dev",
-      asOf: latestDate ? `${latestDate}T15:00:00Z` : null,
-      quality: value === null ? "unavailable" : "delayed",
-      dateOnly: true,
-      note: {
-        fa: asset === "DXY" ? "فرمول DXY روی نرخ مرجع ECB؛ شاخص رسمی ICE نیست" : "نرخ مرجع روزانه، نه قیمت لحظه‌ای",
-        en: asset === "DXY" ? "DXY formula on ECB reference rates; not official ICE" : "daily reference rate, not a live quote",
-      },
-    };
-  });
-  // Cross-market "today's prices" for the forex template: only valid,
-  // fresh values from existing providers; coin has no reliable free
-  // source here, so it is omitted rather than invented.
-  const [gold, brent, cryptoPayload, irrPayload] = await Promise.all([
-    metalDatum().catch(() => null),
+  // Behzad's forex template shows Toman prices only (dollar, gold, silver,
+  // BTC, ETH, Brent) and no forex pairs. Conversion uses the USD/IRR
+  // reference rate; if it is unavailable, USD prices are omitted by the
+  // formatter rather than shown with an invented conversion.
+  const [gold, silver, brent, cryptoPayload, irrPayload] = await Promise.all([
+    metalDatum("XAU").catch(() => null),
+    metalDatum("XAG").catch(() => null),
     oilDatum("brent").catch(() => null),
     fetchJson(
       "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&price_change_percentage=24h",
@@ -343,12 +300,25 @@ async function forexReport(
     fetchJson("https://open.er-api.com/v6/latest/USD", 8000, { cacheMs: 60 * 60_000 }),
   ]);
   const coins: CoinGeckoCoin[] = Array.isArray(cryptoPayload) ? cryptoPayload : [];
-  const cross: MarketDatum[] = [];
+  const dataPoints: MarketDatum[] = [];
+  const irrAsOf = typeof irrPayload?.time_last_update_utc === "string"
+    ? new Date(irrPayload.time_last_update_utc).toISOString() : null;
+  const irrQuality = classifyFreshness(irrAsOf, new Date(), 0, 48 * 60 * 60_000);
+  if (typeof irrPayload?.rates?.IRR === "number" && irrQuality !== "unavailable") {
+    dataPoints.push({
+      symbol: "USDIRR", label: { fa: "دلار", en: "Dollar" },
+      value: irrPayload.rates.IRR, changePct: null, unit: "IRR", decimals: 0,
+      source: "ExchangeRate-API", sourceUrl: "https://www.exchangerate-api.com",
+      asOf: irrAsOf, quality: irrQuality,
+    });
+  }
+  if (gold && gold.value !== null && gold.quality !== "unavailable") dataPoints.push(gold);
+  if (silver && silver.value !== null && silver.quality !== "unavailable") dataPoints.push(silver);
   for (const symbol of ["BTC", "ETH"]) {
     const coin = coins.find((c) => c.symbol?.toUpperCase() === symbol);
     const quality = coin ? classifyFreshness(coin.last_updated ?? null, new Date(), 10 * 60_000, 6 * 60 * 60_000) : "unavailable";
     if (coin && quality !== "unavailable" && Number.isFinite(coin.current_price)) {
-      cross.push({
+      dataPoints.push({
         symbol, label: CRYPTO_LABELS[symbol], value: coin.current_price,
         changePct: coin.price_change_percentage_24h ?? null, unit: "USD", decimals: 2,
         source: "CoinGecko", sourceUrl: "https://www.coingecko.com/en/api",
@@ -356,27 +326,15 @@ async function forexReport(
       });
     }
   }
-  if (gold && gold.value !== null && gold.quality !== "unavailable") cross.push(gold);
-  if (brent && brent.value !== null && brent.quality !== "unavailable") cross.push(brent);
-  const irrAsOf = typeof irrPayload?.time_last_update_utc === "string"
-    ? new Date(irrPayload.time_last_update_utc).toISOString() : null;
-  const irrQuality = classifyFreshness(irrAsOf, new Date(), 0, 48 * 60 * 60_000);
-  if (typeof irrPayload?.rates?.IRR === "number" && irrQuality !== "unavailable") {
-    cross.push({
-      symbol: "USDIRR", label: { fa: "دلار آمریکا / ریال", en: "USD/IRR" },
-      value: irrPayload.rates.IRR, changePct: null, unit: "IRR", decimals: 0,
-      source: "ExchangeRate-API", sourceUrl: "https://www.exchangerate-api.com",
-      asOf: irrAsOf, quality: irrQuality,
-    });
-  }
+  if (brent && brent.value !== null && brent.quality !== "unavailable") dataPoints.push(brent);
   return {
     metrics: [],
-    dataPoints: [...dataPoints, ...cross],
+    dataPoints,
     news: await getNews("forex", 12, includeBreakingNews, allowedSourceIds),
     summary: "",
     dataQuality: overallQuality(dataPoints),
     lastUpdated: new Date().toISOString(),
-    attributions: [lang === "fa" ? "منبع: آمار بانک مرکزی اروپا از طریق Frankfurter" : "Source: ECB statistics via Frankfurter"],
+    attributions: [],
   };
 }
 
