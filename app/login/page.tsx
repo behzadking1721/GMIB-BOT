@@ -11,27 +11,42 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BarChart3 } from "lucide-react";
 
 export default function LoginPage() {
-  const { signIn, signUp } = useAuth();
+  const { session, loading, signIn, signUp, signOut } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState(isDemoMode ? "demo@gmib.local" : "");
   const [password, setPassword] = useState(isDemoMode ? "demo123" : "");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const doSignIn = async () => {
-    setBusy(true); setError(null);
-    const { error } = await signIn(email, password);
+    setBusy(true); setError(null); setNotice(null);
+    const { error } = await signIn(email.trim(), password);
     setBusy(false);
     if (error) setError(error);
-    else router.push("/dashboard");
+    else router.push("/dashboard/chats");
   };
 
   const doSignUp = async () => {
-    setBusy(true); setError(null);
-    const { error } = await signUp(email, password);
+    setBusy(true); setError(null); setNotice(null);
+    const { error, needsEmailConfirmation } = await signUp(email.trim(), password);
     setBusy(false);
     if (error) setError(error);
-    else router.push("/dashboard");
+    else if (needsEmailConfirmation) {
+      setNotice("حساب ساخته شد. ایمیل تأیید را باز کن، بعد با همان ایمیل و رمز وارد شو.");
+    } else router.push("/dashboard/chats");
+  };
+
+  const doSwitchAccount = async () => {
+    setBusy(true); setError(null); setNotice(null);
+    const { error } = await signOut();
+    setBusy(false);
+    if (error) setError(error);
+    else {
+      setEmail("");
+      setPassword("");
+      setNotice("از حساب قبلی خارج شدی. حالا با ایمیل دوم وارد شو یا حساب تازه بساز.");
+    }
   };
 
   return (
@@ -55,10 +70,39 @@ export default function LoginPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {loading ? (
+            <p className="py-6 text-center text-sm text-purple-200" role="status">
+              در حال بررسی حساب فعلی…
+            </p>
+          ) : session ? (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-purple-700/50 bg-purple-950/50 p-4 text-center">
+                <div className="text-xs text-purple-300" dir="rtl" lang="fa">الان با این حساب وارد هستی</div>
+                <div className="mt-1 break-all font-semibold text-white" dir="ltr">
+                  {session.user?.email}
+                </div>
+              </div>
+              <Button
+                onClick={() => router.push("/dashboard/chats")}
+                disabled={busy}
+                className="w-full min-h-11 bg-purple-600 hover:bg-purple-500 text-white font-semibold"
+              >
+                رفتن به داشبورد
+              </Button>
+              <Button
+                variant="outline"
+                onClick={doSwitchAccount}
+                disabled={busy}
+                className="w-full min-h-11 border-purple-700 text-purple-100 hover:bg-purple-800/40"
+              >
+                {busy ? "در حال خروج…" : "خروج و ورود با حساب دیگر"}
+              </Button>
+            </div>
+          ) : (
           <Tabs defaultValue="signin">
             <TabsList className={`grid ${isDemoMode ? "grid-cols-1" : "grid-cols-2"} w-full bg-purple-900/40`}>
-              <TabsTrigger value="signin">Sign in</TabsTrigger>
-              {!isDemoMode && <TabsTrigger value="signup">Sign up</TabsTrigger>}
+              <TabsTrigger value="signin">ورود · Sign in</TabsTrigger>
+              {!isDemoMode && <TabsTrigger value="signup">ساخت حساب · Sign up</TabsTrigger>}
             </TabsList>
             {isDemoMode && (
               <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-950/40 p-3 text-center text-xs text-amber-100">
@@ -69,34 +113,36 @@ export default function LoginPage() {
             )}
             <TabsContent value="signin" className="space-y-4 mt-4">
               <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email">ایمیل · Email</Label>
                 <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password">رمز عبور · Password</Label>
                 <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignIn()} className="bg-white/10 border-purple-700/50" />
               </div>
               <Button onClick={doSignIn} disabled={busy} className="w-full min-h-11 bg-purple-600 hover:bg-purple-500 text-white font-semibold">
-                {busy ? "Signing in..." : "Sign in"}
+                {busy ? "در حال ورود…" : "ورود به داشبورد"}
               </Button>
             </TabsContent>
             {!isDemoMode && <TabsContent value="signup" className="space-y-4 mt-4">
               <div className="space-y-2">
-                <Label htmlFor="semail">Email</Label>
+                <Label htmlFor="semail">ایمیل دوم · Email</Label>
                 <Input id="semail" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="spassword">Password (min 6 chars)</Label>
+                <Label htmlFor="spassword">رمز عبور تازه (حداقل ۶ نویسه)</Label>
                 <Input id="spassword" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignUp()} className="bg-white/10 border-purple-700/50" />
               </div>
               <Button onClick={doSignUp} disabled={busy} className="w-full min-h-11 bg-purple-600 hover:bg-purple-500 text-white font-semibold">
-                {busy ? "Creating account..." : "Create account"}
+                {busy ? "در حال ساخت حساب…" : "ساخت حساب تازه"}
               </Button>
               <p className="text-xs text-purple-300 text-center">
-                The first account created becomes the main administrator.
+                حساب تازه نقش مدیر گروه می‌گیرد؛ مدیر اصلی همان حساب اول است.
               </p>
             </TabsContent>}
           </Tabs>
+          )}
+          {notice && <p role="status" className="mt-4 rounded-lg border border-emerald-500/40 bg-emerald-950/50 px-3 py-2 text-sm text-emerald-200 text-center" dir="rtl" lang="fa">{notice}</p>}
           {error && <p role="alert" className="mt-4 rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-sm text-red-200 text-center">{error}</p>}
         </CardContent>
       </Card>

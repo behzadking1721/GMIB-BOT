@@ -38,6 +38,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     !["/dashboard/donations", "/dashboard/ai"].includes(item.href) ||
       role === "main_admin");
 
+  const handleSignOut = async () => {
+    setSignOutError(null);
+    const result = await signOut();
+    if (result.error) {
+      setSignOutError(result.error);
+      return;
+    }
+    router.replace("/login");
+  };
+
   if (loading || !session) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-purple-200" role="status" aria-live="polite">
@@ -90,14 +100,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <Button
             variant="outline"
             size="sm"
-            className="w-full border-purple-700 text-purple-200 hover:bg-purple-800/40"
-            onClick={async () => {
-              setSignOutError(null);
-              const result = await signOut();
-              if (result.error) setSignOutError(result.error);
-            }}
+            className="w-full min-h-11 border-purple-700 text-purple-200 hover:bg-purple-800/40"
+            onClick={handleSignOut}
           >
-            <LogOut className="w-4 h-4 mr-2" /> Sign out
+            <LogOut className="w-4 h-4 mr-2" /> Sign out · خروج / تعویض حساب
           </Button>
           {signOutError && (
             <p role="alert" className="mt-2 text-xs text-red-300">{signOutError}</p>
@@ -106,6 +112,31 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </aside>
 
       <div className="flex-1 min-w-0">
+        <div className="md:hidden border-b border-purple-900/50 bg-[#150d2b] px-4 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs text-purple-400" dir="rtl" lang="fa">حساب فعلی</div>
+              <div className="truncate text-sm font-semibold text-purple-50" dir="ltr">
+                {session.user?.email}
+              </div>
+              <div className="text-xs text-purple-300">
+                {role === "main_admin" ? "Main Admin · مدیر اصلی" : "Group Admin · مدیر گروه"}
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 shrink-0 border-purple-700 text-purple-100 hover:bg-purple-800/40"
+              onClick={handleSignOut}
+            >
+              <LogOut className="mr-2 h-4 w-4" aria-hidden="true" />
+              خروج / تعویض حساب
+            </Button>
+          </div>
+          {signOutError && (
+            <p role="alert" className="mt-2 text-xs text-red-300">{signOutError}</p>
+          )}
+        </div>
         <header className="md:hidden flex items-center gap-2 px-4 py-3 border-b border-purple-900/50 bg-[#150d2b] overflow-x-auto">
           {visibleNav.map((n) => {
             const active = n.href === "/dashboard"
