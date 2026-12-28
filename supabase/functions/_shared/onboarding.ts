@@ -285,6 +285,8 @@ export const ONBOARDING_CALLBACK_ACTIONS = [
   "schedule", "scheduleadd", "schedulemarket", "schedulepreset",
   "scheduletoggle", "scheduleinfo", "scheduledelete",
   "scheduledeleteconfirm",
+  "src", "srcadd", "srcmarket", "srcok", "srcno",
+  "srctoggle", "srcdel", "srcdelok",
 ] as const;
 export type OnboardingCallbackAction = (typeof ONBOARDING_CALLBACK_ACTIONS)[number];
 
@@ -315,8 +317,10 @@ export function parseOnboardingCallback(data: unknown): OnboardingCallback | nul
   if (action === "timezone" && !value) return null;
   if (action === "test" && value !== undefined &&
       !["crypto", "forex", "stocks", "iranian", "economy", "commodities"].includes(value)) return null;
-  if (action === "schedulemarket" &&
+  if ((action === "schedulemarket" || action === "srcmarket") &&
       !["crypto", "forex", "stocks", "iranian", "economy", "commodities"].includes(value ?? "")) return null;
+  if (["srctoggle", "srcdel", "srcdelok"].includes(action) &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value ?? "")) return null;
   if ((action === "schedulepreset" || action === "scheduletoggle" ||
       action === "scheduledelete" || action === "scheduledeleteconfirm") &&
       !/^(crypto|forex|stocks|iranian|economy|commodities)_(?:[01]\d|2[0-3])[0-5]\d$/.test(value ?? "")) return null;
@@ -538,9 +542,15 @@ export function onboardingKeyboard(
         text: fa ? "🕒 ساعت گزارش" : "🕒 Report times",
         callback_data: buildOnboardingCallback("schedule", target),
       });
-      first.push({ text: fa ? "⚙️ داشبورد GMIB" : "⚙️ GMIB dashboard", url: options.dashboardUrl });
+      first.push({
+        text: fa ? "📰 منبع خبر" : "📰 News sources",
+        callback_data: buildOnboardingCallback("src", target),
+      });
     }
     if (first.length) rows.push(first);
+    if (options.context !== "group") {
+      rows.push([{ text: fa ? "⚙️ داشبورد GMIB" : "⚙️ GMIB dashboard", url: options.dashboardUrl }]);
+    }
     if (options.links) {
       rows.push([
         { text: fa ? "➕ افزودن به گروه دیگر" : "➕ Add to another group", url: options.links.addToGroup },

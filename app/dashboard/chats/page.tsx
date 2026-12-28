@@ -48,6 +48,7 @@ interface Chat {
   asset_preferences?: { commodities?: string[] };
   bot_status?: string | null;
   alert_settings?: Record<string, unknown>;
+  source_selection_mode?: string | null;
 }
 interface AlertDelivery {
   id: string; chat_id: string; alert_kind: string; market: string | null;
@@ -79,7 +80,7 @@ interface Schedule {
   next_run_at: string | null;
 }
 interface ChatSource { chat_id: string; source_id: string; enabled: boolean; }
-interface Source { id: string; name: string; owner_id: string | null; active: boolean; kind: string; }
+interface Source { id: string; name: string; owner_id: string | null; owner_chat_id: string | null; active: boolean; kind: string; }
 
 const TIME_ZONES = listTimeZones();
 const OPEN_CHATS_STORAGE_KEY = "gmib-groups-open-chats-v1";
@@ -195,7 +196,7 @@ export default function ChatsPage() {
       supabase.from("chats").select("*").order("created_at", { ascending: false }),
       supabase.from("schedules").select("*").order("report_type"),
       supabase.from("chat_sources").select("chat_id,source_id,enabled"),
-      supabase.from("news_sources").select("id,name,owner_id,active,kind"),
+      supabase.from("news_sources").select("id,name,owner_id,owner_chat_id,active,kind"),
       // Slice 6 tables: optional until the migration is applied, so a
       // missing table must not break the whole settings page.
       supabase.from("news_deliveries")
@@ -439,6 +440,9 @@ export default function ChatsPage() {
     runSave(`sources:${chat.id}`, async () => {
       const { error } = await supabase.from("chat_sources").delete().eq("chat_id", chat.id);
       if (error) throw new Error(error.message);
+      const { error: modeError } = await supabase.from("chats")
+        .update({ source_selection_mode: "explicit" }).eq("id", chat.id);
+      if (modeError) throw new Error(modeError.message);
     }, "منابع به پیش‌فرض GMIB برگشت");
 
   const sendTestReport = async (chat: Chat, market: Market) => {
@@ -494,13 +498,20 @@ export default function ChatsPage() {
 
   const sourceSummary = (chat: Chat) => {
     const chatSelections = selections.filter((s) => s.chat_id === chat.id);
+    const defaults = sources.filter((s) =>
+      s.owner_id === null && s.owner_chat_id === null && s.active && s.kind === "rss").length;
     if (chatSelections.length === 0) {
-      const defaults = sources.filter((s) => s.owner_id === null && s.active && s.kind === "rss").length;
       return { explicit: false, text: `منابع پیش‌فرض GMIB (${defaults.toLocaleString("fa-IR")} منبع فعال)` };
     }
     const enabledIds = new Set(chatSelections.filter((s) => s.enabled).map((s) => s.source_id));
     const activeSelected = sources.filter((s) => enabledIds.has(s.id) && s.active && s.kind === "rss");
     const names = activeSelected.slice(0, 3).map((s) => s.name).join(", ");
+    if (chat.source_selection_mode === "additive") {
+      return {
+        explicit: true,
+        text: `پیش‌فرض GMIB + ${activeSelected.length.toLocaleString("fa-IR")} منبع چت${names ? ` — ${names}${activeSelected.length > 3 ? "، …" : ""}` : ""}`,
+      };
+    }
     return {
       explicit: true,
       text: `انتخاب دستی: ${activeSelected.length.toLocaleString("fa-IR")} منبع فعال${names ? ` — ${names}${activeSelected.length > 3 ? "، …" : ""}` : ""}`,

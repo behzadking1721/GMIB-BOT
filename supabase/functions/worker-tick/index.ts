@@ -693,19 +693,24 @@ async function loadDefaultAiDocuments(args: {
   // Private chat: global defaults only. Group chat: exactly that chat's
   // explicit selection, or defaults when it has no selection rows. This
   // keeps one group's personal sources out of every other group.
-  const [{ data: sourceRows, error: sourcesError }, selection] =
+  const [{ data: sourceRows, error: sourcesError }, selection, chatMode] =
     await Promise.all([
-      db.from("news_sources").select("id, owner_id, active, kind")
+      db.from("news_sources").select("id, owner_id, owner_chat_id, active, kind")
         .eq("kind", "rss"),
       args.chatDbId
         ? db.from("chat_sources").select("source_id, enabled")
             .eq("chat_id", args.chatDbId)
         : Promise.resolve({ data: [], error: null }),
+      args.chatDbId
+        ? db.from("chats").select("source_selection_mode")
+            .eq("id", args.chatDbId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
     ]);
   if (sourcesError) throw sourcesError;
   if (selection.error) throw selection.error;
+  if (chatMode.error) throw chatMode.error;
   const sourceIds = resolveAllowedSourceIds(
-    sourceRows ?? [], selection.data ?? []);
+    sourceRows ?? [], selection.data ?? [], chatMode.data?.source_selection_mode);
   if (!sourceIds.length) return [];
   const cutoff = new Date(Date.now() - 72 * 60 * 60_000).toISOString();
   let query = db.from("news_items")
@@ -785,7 +790,7 @@ async function handleAiRequest(body: any): Promise<Response> {
     }
     const { data: source } = await db.from("news_sources")
       .select("id,name").eq("id", item.source_id)
-      .eq("kind", "rss").eq("active", true).is("owner_id", null)
+      .eq("kind", "rss").eq("active", true).is("owner_id", null).is("owner_chat_id", null)
       .maybeSingle();
     if (!source) return jsonResponse({ error: "news_not_found" }, 404);
     market = item.market;
@@ -1417,7 +1422,7 @@ async function processAlerts(now = new Date()): Promise<void> {
   if (!activeChats.length) return;
 
   const [{ data: sourceRows }, { data: selectionRows }, { data: historyRows }] = await Promise.all([
-    db.from("news_sources").select("id, owner_id, active, kind, name").eq("kind", "rss"),
+    db.from("news_sources").select("id, owner_id, owner_chat_id, active, kind, name").eq("kind", "rss"),
     db.from("chat_sources").select("chat_id, source_id, enabled"),
     db.from("news_deliveries").select("chat_id, alert_kind, dedupe_key, finished_at")
       .eq("status", "sent")
@@ -1426,6 +1431,7 @@ async function processAlerts(now = new Date()): Promise<void> {
   ]);
   const sourceNames = new Map((sourceRows ?? []).map((s: any) => [s.id, s.name]));
   const sourceOwners = new Map((sourceRows ?? []).map((s: any) => [s.id, s.owner_id]));
+  const sourceChatOwners = new Map((sourceRows ?? []).map((s: any) => [s.id, s.owner_chat_id]));
   const historyByChat = new Map<string, DeliveryHistoryEntry[]>();
   for (const row of historyRows ?? []) {
     const list = historyByChat.get(row.chat_id) ?? [];
@@ -1469,6 +1475,7 @@ async function processAlerts(now = new Date()): Promise<void> {
     const allowedSourceIds = new Set(resolveAllowedSourceIds(
       sourceRows ?? [],
       (selectionRows ?? []).filter((row: any) => row.chat_id === chat.id),
+      chat.source_selection_mode,
     ));
     const decide = (kind: AlertKind, critical: boolean, cooldownScope?: string) =>
       decideAlertDelivery({ kind, settings, history, now, localMinutes, critical, cooldownScope });
@@ -1492,7 +1499,8 @@ async function processAlerts(now = new Date()): Promise<void> {
         });
         continue;
       }
-      const whyUrl = sourceOwners.get(item.source_id) == null
+      const whyUrl = sourceOwners.get(item.source_id) == null &&
+          sourceChatOwners.get(item.source_id) == null
         ? await privateDeepLink(`why_${item.id}`)
         : null;
       const sent = await deliverAlert({
@@ -1684,7 +1692,7 @@ async function processChat(
   types = [...new Set(types)]; // never send the same market twice in one run
   const result: ProcessChatResult = { sentCount: 0, failedCount: 0, skippedCount: 0, messageIds: [], errors: [] };
   const { data: chatPrefs, error: prefsError } = await db.from("chats")
-    .select("type, breaking_news_enabled, timezone, asset_preferences").eq("id", chatId).maybeSingle();
+    .select("type, breaking_news_enabled, timezone, asset_preferences, source_selection_mode").eq("id", chatId).maybeSingle();
   if (prefsError) {
     result.failedCount += types.length;
     result.errors.push("Could not load chat preferences: " + prefsError.message);
@@ -1696,7 +1704,7 @@ async function processChat(
   // means active global defaults (existing chats keep current behavior);
   // any rows mean explicit selection only, including breaking-news items.
   const [{ data: sourceRows, error: sourcesError }, { data: selectionRows, error: selectionsError }] = await Promise.all([
-    db.from("news_sources").select("id, owner_id, active, kind").eq("kind", "rss"),
+    db.from("news_sources").select("id, owner_id, owner_chat_id, active, kind").eq("kind", "rss"),
     db.from("chat_sources").select("source_id, enabled").eq("chat_id", chatId),
   ]);
   if (sourcesError || selectionsError) {
@@ -1704,7 +1712,7 @@ async function processChat(
     result.errors.push("Could not load chat news sources: " + (sourcesError?.message ?? selectionsError?.message));
     return result;
   }
-  const allowedSourceIds = resolveAllowedSourceIds(sourceRows ?? [], selectionRows ?? []);
+  const allowedSourceIds = resolveAllowedSourceIds(sourceRows ?? [], selectionRows ?? [], chatPrefs?.source_selection_mode);
 
   for (let reportIndex = 0; reportIndex < types.length; reportIndex++) {
     const type = types[reportIndex];
@@ -1914,7 +1922,8 @@ async function privatePreview(body: any): Promise<Response> {
     .select("id")
     .eq("kind", "rss")
     .eq("active", true)
-    .is("owner_id", null);
+    .is("owner_id", null)
+    .is("owner_chat_id", null);
   if (sourcesError) throw sourcesError;
   const defaultSourceIds = (sourceRows ?? []).map((row: any) => row.id);
   const reportMarket = reportMarketForPrivate(market);

@@ -90,8 +90,8 @@ export function friendlySourceError(message: string | null | undefined): string 
   if (/HTTP 404|not found/i.test(text)) return "فید پیدا نشد (404).";
   if (/HTTP 403|forbidden/i.test(text)) return "منبع دسترسی ربات را رد کرد (403).";
   if (/HTTP 429|rate/i.test(text)) return "منبع موقتاً درخواست‌ها را محدود کرده است (429).";
-  if (/not.*rss|not.*atom|invalid.*feed|parse/i.test(text)) {
-    return "پاسخ منبع RSS یا Atom معتبر نبود.";
+  if (/not.*rss|not.*atom|not.*json|invalid.*feed|parse|readable/i.test(text)) {
+    return "پاسخ منبع خوراک خبر معتبر RSS، Atom یا JSON نبود.";
   }
   if (/fetch failed|network|dns|ENOTFOUND|ECONN/i.test(text)) {
     return "اتصال شبکه به منبع برقرار نشد.";
@@ -106,9 +106,9 @@ export function validateSourceForm(name: string, feedUrl: string): string | null
   try {
     url = new URL(feedUrl.trim());
   } catch {
-    return "نشانی RSS معتبر وارد کنید.";
+    return "نشانی خوراک خبر معتبر وارد کنید.";
   }
   if (url.protocol !== "https:") return "فقط نشانی عمومی HTTPS پذیرفته می‌شود.";
-  if (url.username || url.password) return "نام کاربری یا رمز را داخل نشانی RSS نگذارید.";
+  if (url.username || url.password) return "نام کاربری یا رمز را داخل نشانی خوراک نگذارید.";
   return null;
 }

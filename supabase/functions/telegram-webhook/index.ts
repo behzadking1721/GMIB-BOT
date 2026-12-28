@@ -40,6 +40,10 @@ import {
   type DonationConfig, type DonationPaymentSummary,
 } from "../_shared/donations.ts";
 import { isolateAuto, isolateLtr, normalizeTelegramMessage } from "../_shared/telegram-text.ts";
+import {
+  friendlyFeedError, isKnownDeadFeedUrl, safeFetchFeed, SourceValidationError,
+  validateFeedUrl,
+} from "../_shared/source-validation.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SECRET_KEYS_RAW = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
@@ -540,11 +544,25 @@ interface PendingScheduleTime {
   requestedAt: string;
 }
 
+interface PendingSource {
+  targetChatId: string;
+  market: string;
+  requestedAt: string;
+  url: string | null;
+  name: string | null;
+  format: string | null;
+  language: string | null;
+  latestTitle: string | null;
+  latestUrl: string | null;
+  itemCount: number | null;
+}
+
 interface PrivateState {
   prefs: PrivatePreferences;
   pendingDonationRequestedAt: string | null;
   pendingAiQuestionRequestedAt: string | null;
   pendingScheduleTime: PendingScheduleTime | null;
+  pendingSource: PendingSource | null;
 }
 
 async function loadPrivateState(msg: any): Promise<PrivateState> {
@@ -555,10 +573,11 @@ async function loadPrivateState(msg: any): Promise<PrivateState> {
       pendingDonationRequestedAt: null,
       pendingAiQuestionRequestedAt: null,
       pendingScheduleTime: null,
+      pendingSource: null,
     };
   }
   const { data, error } = await db.from("telegram_user_preferences")
-    .select("language,timezone,favorite_market,pending_donation_requested_at,pending_ai_question_requested_at,pending_schedule_chat_id,pending_schedule_market,pending_schedule_requested_at")
+    .select("language,timezone,favorite_market,pending_donation_requested_at,pending_ai_question_requested_at,pending_schedule_chat_id,pending_schedule_market,pending_schedule_requested_at,pending_source_chat_id,pending_source_market,pending_source_url,pending_source_name,pending_source_format,pending_source_language,pending_source_latest_title,pending_source_latest_url,pending_source_item_count,pending_source_requested_at")
     .eq("telegram_user_id", userId)
     .maybeSingle();
   if (error) {
@@ -570,6 +589,7 @@ async function loadPrivateState(msg: any): Promise<PrivateState> {
       pendingDonationRequestedAt: null,
       pendingAiQuestionRequestedAt: null,
       pendingScheduleTime: null,
+      pendingSource: null,
     };
   }
   return {
@@ -584,12 +604,40 @@ async function loadPrivateState(msg: any): Promise<PrivateState> {
           requestedAt: data.pending_schedule_requested_at,
         }
       : null,
+    pendingSource: data?.pending_source_chat_id &&
+        data?.pending_source_market && data?.pending_source_requested_at
+      ? {
+          targetChatId: String(data.pending_source_chat_id),
+          market: data.pending_source_market,
+          requestedAt: data.pending_source_requested_at,
+          url: data.pending_source_url ?? null,
+          name: data.pending_source_name ?? null,
+          format: data.pending_source_format ?? null,
+          language: data.pending_source_language ?? null,
+          latestTitle: data.pending_source_latest_title ?? null,
+          latestUrl: data.pending_source_latest_url ?? null,
+          itemCount: data.pending_source_item_count ?? null,
+        }
+      : null,
   };
 }
 
 async function loadPrivatePreferences(msg: any): Promise<PrivatePreferences> {
   return (await loadPrivateState(msg)).prefs;
 }
+
+const CLEAR_PENDING_SOURCE = {
+  pending_source_chat_id: null,
+  pending_source_market: null,
+  pending_source_url: null,
+  pending_source_name: null,
+  pending_source_format: null,
+  pending_source_language: null,
+  pending_source_latest_title: null,
+  pending_source_latest_url: null,
+  pending_source_item_count: null,
+  pending_source_requested_at: null,
+};
 
 async function setPendingDonationAmount(
   userId: number,
@@ -602,7 +650,7 @@ async function setPendingDonationAmount(
     timezone: prefs.timezone,
     favorite_market: prefs.favoriteMarket,
     pending_donation_requested_at: pending ? new Date().toISOString() : null,
-    ...(pending ? { pending_ai_question_requested_at: null, pending_schedule_chat_id: null, pending_schedule_market: null, pending_schedule_requested_at: null } : {}),
+    ...(pending ? { pending_ai_question_requested_at: null, pending_schedule_chat_id: null, pending_schedule_market: null, pending_schedule_requested_at: null, ...CLEAR_PENDING_SOURCE } : {}),
   }, { onConflict: "telegram_user_id" });
   return !error;
 }
@@ -620,7 +668,7 @@ async function setPendingAiQuestion(
     timezone: prefs.timezone,
     favorite_market: prefs.favoriteMarket,
     pending_ai_question_requested_at: pending ? new Date().toISOString() : null,
-    ...(pending ? { pending_donation_requested_at: null, pending_schedule_chat_id: null, pending_schedule_market: null, pending_schedule_requested_at: null } : {}),
+    ...(pending ? { pending_donation_requested_at: null, pending_schedule_chat_id: null, pending_schedule_market: null, pending_schedule_requested_at: null, ...CLEAR_PENDING_SOURCE } : {}),
   }, { onConflict: "telegram_user_id" });
   return !error;
 }
@@ -655,7 +703,7 @@ async function setPendingScheduleTime(
     pending_schedule_market: pending?.market ?? null,
     pending_schedule_requested_at: pending ? new Date().toISOString() : null,
     ...(pending
-      ? { pending_donation_requested_at: null, pending_ai_question_requested_at: null }
+      ? { pending_donation_requested_at: null, pending_ai_question_requested_at: null, ...CLEAR_PENDING_SOURCE }
       : {}),
   }, { onConflict: "telegram_user_id" });
   return !error;
@@ -678,6 +726,74 @@ async function clearPendingScheduleTime(from: any): Promise<void> {
   if (!from?.id) return;
   const prefs = await loadPrivatePreferences({ from });
   await setPendingScheduleTime(from.id, prefs, null);
+}
+
+const PENDING_SOURCE_TTL_MS = 15 * 60_000;
+
+function pendingSourceActive(value: PendingSource | null): boolean {
+  if (!value || !markets.includes(value.market as any)) return false;
+  const requestedAt = new Date(value.requestedAt).getTime();
+  return Number.isFinite(requestedAt) &&
+    Date.now() - requestedAt <= PENDING_SOURCE_TTL_MS;
+}
+
+async function setPendingSource(
+  userId: number,
+  prefs: PrivatePreferences,
+  pending: Omit<PendingSource, "requestedAt"> | null,
+): Promise<boolean> {
+  const { error } = await db.from("telegram_user_preferences").upsert({
+    telegram_user_id: userId,
+    language: prefs.language,
+    timezone: prefs.timezone,
+    favorite_market: prefs.favoriteMarket,
+    pending_source_chat_id: pending?.targetChatId ?? null,
+    pending_source_market: pending?.market ?? null,
+    pending_source_url: pending?.url ?? null,
+    pending_source_name: pending?.name ?? null,
+    pending_source_format: pending?.format ?? null,
+    pending_source_language: pending?.language ?? null,
+    pending_source_latest_title: pending?.latestTitle ?? null,
+    pending_source_latest_url: pending?.latestUrl ?? null,
+    pending_source_item_count: pending?.itemCount ?? null,
+    pending_source_requested_at: pending ? new Date().toISOString() : null,
+    ...(pending
+      ? {
+          pending_donation_requested_at: null,
+          pending_ai_question_requested_at: null,
+          pending_schedule_chat_id: null,
+          pending_schedule_market: null,
+          pending_schedule_requested_at: null,
+        }
+      : {}),
+  }, { onConflict: "telegram_user_id" });
+  return !error;
+}
+
+async function rememberPendingSource(
+  from: any,
+  targetChatId: string | number,
+  market: string,
+): Promise<void> {
+  if (!from?.id || !markets.includes(market as any)) return;
+  const prefs = await loadPrivatePreferences({ from });
+  await setPendingSource(from.id, prefs, {
+    targetChatId: String(targetChatId),
+    market,
+    url: null,
+    name: null,
+    format: null,
+    language: null,
+    latestTitle: null,
+    latestUrl: null,
+    itemCount: null,
+  });
+}
+
+async function clearPendingSource(from: any): Promise<void> {
+  if (!from?.id) return;
+  const prefs = await loadPrivatePreferences({ from });
+  await setPendingSource(from.id, prefs, null);
 }
 
 let donationConfigCache: { expiresAt: number; value: DonationConfig } | null = null;
@@ -2028,6 +2144,7 @@ async function handleCommand(msg: any): Promise<void> {
     const channelClaim = parseChannelClaimCommand(text);
     const startPayload = /^\/start(?:@\w+)?\s+(\S+)$/i.exec(text.trim())?.[1];
     const setupMatch = /^\/setup(?:@\w+)?\s+(@[A-Za-z0-9_]{5,32}|-\d+)$/i.exec(text.trim());
+    if (await handlePendingSourceLink(msg)) return;
     if (await handlePendingScheduleTime(msg)) return;
     if (await handlePrivateCustomSchedule(msg)) return;
     if (channelClaim) await handleChannelClaim(msg, channelClaim.code, channelClaim.target);
@@ -2055,6 +2172,7 @@ async function handleCommand(msg: any): Promise<void> {
     if (chat.type !== "channel") await handleClaim(msg, row, lang, claim);
     return;
   }
+  if (chat.type !== "channel" && await handlePendingSourceLink(msg)) return;
   if (chat.type !== "channel" && await handlePendingScheduleTime(msg)) return;
   const privateCommand = parsePrivateCommand(text);
   if (chat.type !== "channel" && ["/support", "/donate", "/paysupport", "/terms"].includes(command)) {
@@ -2365,7 +2483,7 @@ function scheduleNotice(
     : `✅ ${label} report at ${time} is on.`;
 }
 
-function targetScheduleKeyboard(
+function targetSettingsKeyboard(
   keyboard: any[][],
   targetChatId: number | string,
 ): any[][] {
@@ -2396,6 +2514,22 @@ function targetScheduleKeyboard(
     if (parts[1] === "deletescheduletime") {
       return buildOnboardingCallback("scheduledeleteconfirm", targetChatId, `${parts[2]}_${parts[3]}`);
     }
+    if (parts[1] === "sources") return buildOnboardingCallback("src", targetChatId);
+    if (parts[1] === "sourceadd") return buildOnboardingCallback("srcadd", targetChatId);
+    if (parts[1] === "sourceaddmarket") {
+      return buildOnboardingCallback("srcmarket", targetChatId, parts[2]);
+    }
+    if (parts[1] === "sourceconfirm") return buildOnboardingCallback("srcok", targetChatId);
+    if (parts[1] === "sourcecancel") return buildOnboardingCallback("srcno", targetChatId);
+    if (parts[1] === "sourcetoggle") {
+      return buildOnboardingCallback("srctoggle", targetChatId, parts[2]);
+    }
+    if (parts[1] === "sourcedelete") {
+      return buildOnboardingCallback("srcdel", targetChatId, parts[2]);
+    }
+    if (parts[1] === "deletesource") {
+      return buildOnboardingCallback("srcdelok", targetChatId, parts[2]);
+    }
     return callback;
   };
   return keyboard.map((row) => row.map((button) => button.callback_data
@@ -2403,28 +2537,368 @@ function targetScheduleKeyboard(
     : button));
 }
 
-async function loadChatSettings(chatId: number): Promise<any> {
+async function loadChatSettings(
+  chatId: number,
+  pendingSource?: PendingSource | null,
+): Promise<any> {
   const { data: row } = await db.from("chats").select("*").eq("chat_id", chatId).maybeSingle();
   if (!row) return null;
-  const { data: schedules } = await db.from("schedules").select("report_type,enabled,time_of_day").eq("chat_id", row.id);
-  const { data: selections } = await db.from("chat_sources").select("source_id,enabled").eq("chat_id", row.id);
-  return { ...row, _schedules: schedules ?? [], _selections: selections ?? [] };
+  const [{ data: schedules }, { data: selections }] = await Promise.all([
+    db.from("schedules").select("report_type,enabled,time_of_day").eq("chat_id", row.id),
+    db.from("chat_sources").select("source_id,enabled").eq("chat_id", row.id),
+  ]);
+  const selectionRows = selections ?? [];
+  let sources: any[] = [];
+  if (selectionRows.length) {
+    const { data: sourceRows } = await db.from("news_sources")
+      .select("id,name,category,feed_url,feed_format,active,status,owner_id,owner_chat_id")
+      .in("id", selectionRows.map((item: any) => item.source_id));
+    const custom = (sourceRows ?? []).filter((source: any) =>
+      source.owner_id !== null || source.owner_chat_id !== null);
+    const healthBySource = new Map<string, any>();
+    if (custom.length) {
+      const { data: healthRows } = await db.from("source_health")
+        .select("source_id,ok,error,checked_at")
+        .in("source_id", custom.map((source: any) => source.id))
+        .order("checked_at", { ascending: false })
+        .limit(200);
+      for (const health of healthRows ?? []) {
+        if (!healthBySource.has(health.source_id)) healthBySource.set(health.source_id, health);
+      }
+    }
+    const enabledBySource = new Map(selectionRows.map((item: any) => [item.source_id, item.enabled]));
+    sources = custom.map((source: any) => {
+      const health = healthBySource.get(source.id);
+      return {
+        ...source,
+        enabled: enabledBySource.get(source.id) !== false,
+        healthy: health ? health.ok === true : source.status !== "red",
+        health_error: health?.ok === false ? health.error : null,
+      };
+    }).sort((a: any, b: any) =>
+      String(a.category).localeCompare(String(b.category)) ||
+      String(a.name).localeCompare(String(b.name), "fa"));
+  }
+  return {
+    ...row,
+    _schedules: schedules ?? [],
+    _selections: selectionRows,
+    _sources: sources,
+    _pendingSource: pendingSource?.url && pendingSource.name && pendingSource.format
+      ? {
+          market: pendingSource.market,
+          url: pendingSource.url,
+          name: pendingSource.name,
+          format: pendingSource.format,
+          itemCount: pendingSource.itemCount ?? 0,
+          latestTitle: pendingSource.latestTitle,
+          latestUrl: pendingSource.latestUrl,
+        }
+      : null,
+  };
 }
+async function resolveFeedDns(hostname: string): Promise<string[]> {
+  const resolve = (Deno as any).resolveDns;
+  if (typeof resolve !== "function") throw new Error("resolveDns not implemented");
+  const [a, aaaa] = await Promise.all([
+    resolve(hostname, "A").catch(() => []),
+    resolve(hostname, "AAAA").catch(() => []),
+  ]);
+  return [...a, ...aaaa];
+}
+
+function extractFeedUrl(text: string): string | null {
+  const match = text.match(/https?:\/\/[^\s<>"']+/i);
+  if (!match) return null;
+  return match[0].replace(/[),.!?؟،؛]+$/u, "");
+}
+
+async function assertSourceNotDuplicate(row: any, feedUrl: string): Promise<void> {
+  const [{ data: sameFeed }, { data: selections }] = await Promise.all([
+    db.from("news_sources")
+      .select("id,owner_id,owner_chat_id,feed_url")
+      .eq("feed_url", feedUrl),
+    db.from("chat_sources").select("source_id").eq("chat_id", row.id),
+  ]);
+  const selectedIds = new Set((selections ?? []).map((item: any) => item.source_id));
+  const duplicate = (sameFeed ?? []).some((source: any) =>
+    source.owner_chat_id === row.id ||
+    selectedIds.has(source.id) ||
+    (source.owner_id === null && source.owner_chat_id === null));
+  if (duplicate) {
+    throw new SourceValidationError("duplicate_source", "Source already registered.", 409);
+  }
+}
+
+async function checkSourceValidationRateLimit(telegramUserId: number): Promise<void> {
+  const since = new Date(Date.now() - 60 * 60_000).toISOString();
+  const { count, error } = await db.from("source_validation_attempts")
+    .select("id", { count: "exact", head: true })
+    .eq("telegram_user_id", telegramUserId)
+    .gte("created_at", since);
+  if (!error && (count ?? 0) >= 20) {
+    throw new SourceValidationError("rate_limited", "Too many source checks.", 429);
+  }
+  await db.from("source_validation_attempts").insert({
+    telegram_user_id: telegramUserId,
+  });
+}
+
+async function uniqueChatSourceName(row: any, desired: string, feedUrl: string): Promise<string> {
+  const clean = desired.trim().replace(/\s+/g, " ").slice(0, 80) ||
+    new URL(feedUrl).hostname.replace(/^www\./, "");
+  const { data: existing } = await db.from("news_sources")
+    .select("name")
+    .eq("owner_chat_id", row.id);
+  const names = new Set((existing ?? []).map((item: any) => String(item.name).toLowerCase()));
+  if (!names.has(clean.toLowerCase())) return clean;
+  const host = new URL(feedUrl).hostname.replace(/^www\./, "");
+  const withHost = `${clean.slice(0, 55)} (${host})`.slice(0, 80);
+  if (!names.has(withHost.toLowerCase())) return withHost;
+  for (let i = 2; i <= 20; i++) {
+    const candidate = `${clean.slice(0, 72)} ${i}`;
+    if (!names.has(candidate.toLowerCase())) return candidate;
+  }
+  return clean;
+}
+
+async function validateSourceCandidate(args: {
+  row: any;
+  market: string;
+  rawUrl: string;
+  telegramUserId: number;
+}): Promise<Omit<PendingSource, "requestedAt">> {
+  const url = validateFeedUrl(args.rawUrl).toString();
+  if (isKnownDeadFeedUrl(url)) {
+    throw new SourceValidationError("known_dead_feed", "Known dead feed.", 422);
+  }
+  await assertSourceNotDuplicate(args.row, url);
+  await checkSourceValidationRateLimit(args.telegramUserId);
+  const inspected = await safeFetchFeed(url, {
+    timeoutMs: 10_000,
+    maxBytes: 2_000_000,
+    maxRedirects: 3,
+    resolveDns: resolveFeedDns,
+  });
+  await assertSourceNotDuplicate(args.row, inspected.finalUrl);
+  const hostname = new URL(inspected.finalUrl).hostname.replace(/^www\./, "");
+  const name = await uniqueChatSourceName(
+    args.row,
+    inspected.feedTitle || hostname,
+    inspected.finalUrl,
+  );
+  return {
+    targetChatId: String(args.row.chat_id),
+    market: args.market,
+    url: inspected.finalUrl,
+    name,
+    format: inspected.format,
+    language: inspected.language,
+    latestTitle: inspected.latestItem?.title ?? null,
+    latestUrl: inspected.latestItem?.url ?? null,
+    itemCount: inspected.itemCount,
+  };
+}
+
+async function confirmPendingSource(args: {
+  row: any;
+  pending: PendingSource;
+  telegramUserId: number;
+}): Promise<void> {
+  if (!args.pending.url) throw new Error("pending source has no URL");
+  const candidate = await validateSourceCandidate({
+    row: args.row,
+    market: args.pending.market,
+    rawUrl: args.pending.url,
+    telegramUserId: args.telegramUserId,
+  });
+  const { count } = await db.from("news_sources")
+    .select("id", { count: "exact", head: true })
+    .eq("owner_chat_id", args.row.id);
+  if ((count ?? 0) >= 20) {
+    throw new SourceValidationError("source_limit", "Chat source limit reached.", 409);
+  }
+  const { data: priorSelections } = await db.from("chat_sources")
+    .select("source_id").eq("chat_id", args.row.id).limit(1);
+  const hadSelections = (priorSelections?.length ?? 0) > 0;
+
+  const { data: source, error: insertError } = await db.from("news_sources").insert({
+    name: candidate.name,
+    category: candidate.market,
+    kind: "rss",
+    feed_format: candidate.format,
+    language: candidate.language ?? "en",
+    website: new URL(candidate.url!).origin,
+    feed_url: candidate.url,
+    status: "green",
+    active: true,
+    owner_id: null,
+    owner_chat_id: args.row.id,
+    telegram_added_by: args.telegramUserId,
+  }).select("id").single();
+  if (insertError || !source) {
+    if (insertError?.code === "23505") {
+      throw new SourceValidationError("duplicate_source", "Source already registered.", 409);
+    }
+    throw insertError ?? new Error("source insert failed");
+  }
+
+  const { error: selectionError } = await db.from("chat_sources").upsert({
+    chat_id: args.row.id,
+    source_id: source.id,
+    enabled: true,
+  }, { onConflict: "chat_id,source_id" });
+  if (selectionError) {
+    await db.from("news_sources").delete().eq("id", source.id);
+    throw selectionError;
+  }
+
+  // First bot source: defaults stay on and this source is added to them.
+  // If the dashboard already made an exact selection, preserve that mode.
+  if (!hadSelections && args.row.source_selection_mode !== "additive") {
+    const { error: modeError } = await db.from("chats")
+      .update({ source_selection_mode: "additive" })
+      .eq("id", args.row.id);
+    if (modeError) throw modeError;
+  }
+  await ensureScheduleMarketEnabled(args.row, candidate.market);
+  await db.from("source_health").insert({
+    source_id: source.id,
+    ok: true,
+    latency_ms: 0,
+    error: null,
+  });
+}
+
+async function toggleChatSource(row: any, sourceId: string): Promise<boolean> {
+  const source = (row._sources ?? []).find((item: any) => item.id === sourceId);
+  if (!source) return false;
+  const nextEnabled = !(source.enabled && source.active);
+  const { error } = await db.from("chat_sources")
+    .update({ enabled: nextEnabled })
+    .eq("chat_id", row.id)
+    .eq("source_id", sourceId);
+  if (error) throw error;
+  if (nextEnabled && source.owner_chat_id === row.id && !source.active) {
+    await db.from("news_sources").update({ active: true }).eq("id", sourceId);
+  }
+  if (nextEnabled) await ensureScheduleMarketEnabled(row, source.category);
+  return true;
+}
+
+async function deleteChatSource(row: any, sourceId: string): Promise<boolean> {
+  const source = (row._sources ?? []).find((item: any) => item.id === sourceId);
+  if (!source) return false;
+  if (source.owner_chat_id === row.id) {
+    const { error } = await db.from("news_sources").delete().eq("id", sourceId);
+    if (error) throw error;
+    return true;
+  }
+  // Dashboard personal source: remove it from this chat only, never delete
+  // the owner's source or affect another chat.
+  const { error } = await db.from("chat_sources").delete()
+    .eq("chat_id", row.id)
+    .eq("source_id", sourceId);
+  if (error) throw error;
+  return true;
+}
+
+async function handlePendingSourceLink(msg: any): Promise<boolean> {
+  const text = String(msg.text ?? "").trim();
+  if (!text || !msg.from?.id || !msg.chat?.id) return false;
+  const state = await loadPrivateState(msg);
+  const pending = state.pendingSource;
+  if (!pendingSourceActive(pending) || !pending || pending.url) return false;
+  const isPrivate = msg.chat.type === "private";
+  if (!isPrivate && String(msg.chat.id) !== pending.targetChatId) return false;
+  if (text.startsWith("/")) return false;
+
+  const targetRow = await loadChatSettings(Number(pending.targetChatId));
+  const lang = targetRow?.language === "en" ? "en" : "fa";
+  const fail = async (message: string) => {
+    await tg("sendMessage", { chat_id: msg.chat.id, text: message });
+  };
+  if (!targetRow) {
+    await clearPendingSource(msg.from);
+    await fail(lang === "en" ? "I could not find that group or channel." : "این گروه یا کانال را پیدا نکردم.");
+    return true;
+  }
+  if (!(await isAdmin(pending.targetChatId, msg.from.id))) {
+    await clearPendingSource(msg.from);
+    await fail(lang === "en" ? "Only an admin can do this." : "این کار فقط دست مدیر است.");
+    return true;
+  }
+  if (isPrivate) {
+    const me = await tg("getMe", {});
+    const botMember = me?.result?.id
+      ? await tg("getChatMember", { chat_id: pending.targetChatId, user_id: me.result.id })
+      : null;
+    if (!["administrator", "member"].includes(botMember?.result?.status)) {
+      await clearPendingSource(msg.from);
+      await fail(lang === "en" ? "Add GMIB to the group or channel first." : "اول GMIB را به گروه یا کانال اضافه کن.");
+      return true;
+    }
+  }
+
+  const rawUrl = extractFeedUrl(text);
+  if (!rawUrl) {
+    await fail(lang === "en"
+      ? "Send the full RSS, Atom, or news JSON link; it starts with https://"
+      : "لینک کامل RSS، Atom یا JSON خبری را بفرست؛ با https:// شروع می‌شود.");
+    return true;
+  }
+  try {
+    const candidate = await validateSourceCandidate({
+      row: targetRow,
+      market: pending.market,
+      rawUrl,
+      telegramUserId: msg.from.id,
+    });
+    await setPendingSource(msg.from.id, state.prefs, candidate);
+    await renderSettings(
+      msg.chat.id,
+      undefined,
+      "sourceconfirm",
+      undefined,
+      isPrivate ? Number(pending.targetChatId) : msg.chat.id,
+      { ...candidate, requestedAt: new Date().toISOString() },
+    );
+  } catch (error) {
+    const code = error instanceof SourceValidationError ? error.code : "";
+    if (code === "duplicate_source") {
+      await clearPendingSource(msg.from);
+      await renderSettings(
+        msg.chat.id,
+        undefined,
+        "sources",
+        friendlyFeedError(error, lang),
+        isPrivate ? Number(pending.targetChatId) : msg.chat.id,
+      );
+    } else {
+      await fail(`🔴 ${friendlyFeedError(error, lang)}`);
+    }
+  }
+  return true;
+}
+
 async function renderSettings(
   chatId: number,
   messageId: number | undefined,
   page: string,
   notice?: string,
   targetChatId: number = chatId,
+  pendingSource?: PendingSource | null,
 ): Promise<void> {
-  const row = await loadChatSettings(targetChatId);
+  const row = await loadChatSettings(targetChatId, pendingSource);
   if (!row) return;
   const lang = row.language === "en" ? "en" : "fa";
-  const normalized = page.startsWith("scheduletime:") || page.startsWith("scheduledelete:")
+  const normalized = page.startsWith("scheduletime:") ||
+      page.startsWith("scheduledelete:") || page.startsWith("sourcelink:") ||
+      page.startsWith("sourcedelete:")
     ? page
     : normalizeTelegramSettingsPage(page);
   let keyboard = telegramSettingsKeyboard(lang, normalized, row, DASHBOARD_URL);
-  if (targetChatId !== chatId) keyboard = targetScheduleKeyboard(keyboard, targetChatId);
+  if (targetChatId !== chatId) keyboard = targetSettingsKeyboard(keyboard, targetChatId);
   const payload: any = {
     chat_id: chatId,
     text: `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${telegramSettingsText(lang, normalized, row)}`,
@@ -2778,6 +3252,98 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       await renderSettings(callbackChat.id, messageId, "schedule", notice, row.chat_id);
       await answer();
       return true;
+    } else if (parsed.action === "src" || parsed.action === "srcadd") {
+      await renderSettings(
+        callbackChat.id, messageId,
+        parsed.action === "src" ? "sources" : "sourceadd",
+        undefined, row.chat_id,
+      );
+      await answer();
+      return true;
+    } else if (parsed.action === "srcmarket" && parsed.value) {
+      await rememberPendingSource(q.from, row.chat_id, parsed.value);
+      await renderSettings(
+        callbackChat.id, messageId, `sourcelink:${parsed.value}`,
+        undefined, row.chat_id,
+      );
+      await answer();
+      return true;
+    } else if (parsed.action === "srcno") {
+      await clearPendingSource(q.from);
+      await renderSettings(
+        callbackChat.id, messageId, "sources",
+        lang === "en" ? "Cancelled." : "لغو شد.",
+        row.chat_id,
+      );
+      await answer();
+      return true;
+    } else if (parsed.action === "srcok") {
+      const state = await loadPrivateState({ from: q.from });
+      const pending = state.pendingSource;
+      if (!pendingSourceActive(pending) || !pending?.url ||
+          pending.targetChatId !== String(row.chat_id)) {
+        await clearPendingSource(q.from);
+        await renderSettings(
+          callbackChat.id, messageId, "sources",
+          lang === "en" ? "That request expired; add the source again." : "این درخواست تمام شده؛ دوباره منبع را اضافه کن.",
+          row.chat_id,
+        );
+        await answer();
+        return true;
+      }
+      try {
+        const settingsRow = await loadChatSettings(row.chat_id);
+        await confirmPendingSource({
+          row: settingsRow,
+          pending,
+          telegramUserId: userId,
+        });
+        await clearPendingSource(q.from);
+        await renderSettings(
+          callbackChat.id, messageId, "sources",
+          lang === "en" ? "✅ Source added." : "✅ منبع با موفقیت ثبت شد.",
+          row.chat_id,
+        );
+      } catch (error) {
+        const code = error instanceof SourceValidationError ? error.code : "";
+        if (code === "duplicate_source" || code === "source_limit") {
+          await clearPendingSource(q.from);
+          await renderSettings(
+            callbackChat.id, messageId, "sources",
+            friendlyFeedError(error, lang), row.chat_id,
+          );
+        } else {
+          await answer(`🔴 ${friendlyFeedError(error, lang)}`);
+          return true;
+        }
+      }
+      await answer();
+      return true;
+    } else if (parsed.action === "srctoggle" && parsed.value) {
+      const settingsRow = await loadChatSettings(row.chat_id);
+      await toggleChatSource(settingsRow, parsed.value);
+      await renderSettings(callbackChat.id, messageId, "sources", undefined, row.chat_id);
+      await answer();
+      return true;
+    } else if (parsed.action === "srcdel" && parsed.value) {
+      await renderSettings(
+        callbackChat.id, messageId, `sourcedelete:${parsed.value}`,
+        undefined, row.chat_id,
+      );
+      await answer();
+      return true;
+    } else if (parsed.action === "srcdelok" && parsed.value) {
+      const settingsRow = await loadChatSettings(row.chat_id);
+      const deleted = await deleteChatSource(settingsRow, parsed.value);
+      await renderSettings(
+        callbackChat.id, messageId, "sources",
+        deleted
+          ? (lang === "en" ? "🗑 Source deleted." : "🗑 منبع حذف شد.")
+          : (lang === "en" ? "That source is already gone." : "این منبع دیگر نیست."),
+        row.chat_id,
+      );
+      await answer();
+      return true;
     } else if (parsed.action === "help") {
       await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیران می‌توانند تنظیمات را تغییر دهند.");
       return true;
@@ -2929,6 +3495,72 @@ async function handleSettingsCallback(q: any): Promise<void> {
     const result = await sendManualTestReport(row, action[2], chatId, lang);
     if (result !== "sent") await reportManualTestFailure(chatId, lang, result);
     return;
+  } else if (page === "sources" || page === "sourceadd") {
+    await renderSettings(chatId, messageId, page);
+  } else if (page === "sourceaddmarket" && markets.includes(action[2] as any)) {
+    await rememberPendingSource(q.from, chatId, action[2]);
+    await renderSettings(chatId, messageId, `sourcelink:${action[2]}`);
+  } else if (page === "sourcecancel") {
+    await clearPendingSource(q.from);
+    await renderSettings(chatId, messageId, "sources", fa ? "لغو شد." : "Cancelled.");
+  } else if (page === "sourceconfirm") {
+    if (!(await claimOnboardingEvent(row.id, "callback", `callback:${q.id}`, userId))) {
+      await renderSettings(chatId, messageId, "sources");
+      await answer();
+      return;
+    }
+    const state = await loadPrivateState({ from: q.from });
+    const pending = state.pendingSource;
+    if (!pendingSourceActive(pending) || !pending?.url ||
+        pending.targetChatId !== String(chatId)) {
+      await clearPendingSource(q.from);
+      await renderSettings(
+        chatId, messageId, "sources",
+        fa ? "این درخواست تمام شده؛ دوباره منبع را اضافه کن." : "That request expired; add the source again.",
+      );
+      await answer();
+      return;
+    }
+    try {
+      await confirmPendingSource({ row, pending, telegramUserId: userId });
+      await clearPendingSource(q.from);
+      await renderSettings(
+        chatId, messageId, "sources",
+        fa ? "✅ منبع با موفقیت ثبت شد." : "✅ Source added.",
+      );
+    } catch (error) {
+      const code = error instanceof SourceValidationError ? error.code : "";
+      if (code === "duplicate_source" || code === "source_limit") {
+        await clearPendingSource(q.from);
+        await renderSettings(chatId, messageId, "sources", friendlyFeedError(error, lang));
+      } else {
+        await answer(`🔴 ${friendlyFeedError(error, lang)}`);
+        return;
+      }
+    }
+  } else if (page === "sourcetoggle" && action[2]) {
+    if (!(await claimOnboardingEvent(row.id, "callback", `callback:${q.id}`, userId))) {
+      await renderSettings(chatId, messageId, "sources");
+      await answer();
+      return;
+    }
+    await toggleChatSource(row, action[2]);
+    await renderSettings(chatId, messageId, "sources");
+  } else if (page === "sourcedelete" && action[2]) {
+    await renderSettings(chatId, messageId, `sourcedelete:${action[2]}`);
+  } else if (page === "deletesource" && action[2]) {
+    if (!(await claimOnboardingEvent(row.id, "callback", `callback:${q.id}`, userId))) {
+      await renderSettings(chatId, messageId, "sources");
+      await answer();
+      return;
+    }
+    const deleted = await deleteChatSource(row, action[2]);
+    await renderSettings(
+      chatId, messageId, "sources",
+      deleted
+        ? (fa ? "🗑 منبع حذف شد." : "🗑 Source deleted.")
+        : (fa ? "این منبع دیگر نیست." : "That source is already gone."),
+    );
   } else if (page === "scheduleadd") {
     await renderSettings(chatId, messageId, "scheduleadd");
   } else if (page === "scheduleaddmarket" && markets.includes(action[2] as any)) {

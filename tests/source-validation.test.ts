@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  friendlyFeedError,
   inspectFeedBody,
   isPrivateIp,
   safeFetchFeed,
@@ -60,12 +61,47 @@ describe("feed URL validation", () => {
 });
 
 describe("feed inspection and safe fetch", () => {
-  it("detects RSS items and titles", () => {
-    expect(inspectFeedBody(RSS, "application/rss+xml")).toEqual({
-      itemCount: 2,
-      sampleTitles: ["Bitcoin market update", "Gold price update"],
+  it("detects RSS items, source name, and latest headline", () => {
+    const inspected = inspectFeedBody(RSS, "application/rss+xml");
+    expect(inspected.format).toBe("rss");
+    expect(inspected.feedTitle).toBe("Feed");
+    expect(inspected.itemCount).toBe(2);
+    expect(inspected.sampleTitles).toEqual(["Bitcoin market update", "Gold price update"]);
+    expect(inspected.latestItem).toMatchObject({
+      title: "Bitcoin market update",
+      url: "https://example.com/a",
     });
     expect(() => inspectFeedBody("<html><title>No</title></html>", "text/html")).toThrow();
+  });
+
+  it("detects Atom and Persian JSON news feeds", () => {
+    const atom = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Atom News</title><entry><title>Oil rises</title>
+      <link href="https://example.com/oil"/><published>2026-12-29T00:00:00Z</published>
+      <summary>Brent moved.</summary></entry></feed>`;
+    expect(inspectFeedBody(atom, "application/atom+xml")).toMatchObject({
+      format: "atom",
+      feedTitle: "Atom News",
+      latestItem: { title: "Oil rises", url: "https://example.com/oil" },
+    });
+
+    const json = JSON.stringify({
+      title: "خبر بازار",
+      items: [{
+        title: "قیمت طلا بالا رفت",
+        url: "https://example.com/gold",
+        summary: "خلاصه خبر",
+        date_published: "2026-12-29T00:00:00Z",
+      }],
+    });
+    expect(inspectFeedBody(json, "application/feed+json")).toMatchObject({
+      format: "json",
+      feedTitle: "خبر بازار",
+      language: "fa",
+      latestItem: { title: "قیمت طلا بالا رفت", url: "https://example.com/gold" },
+    });
+    expect(() => inspectFeedBody('{"hello":"world"}', "application/json")).toThrow();
+    expect(friendlyFeedError(new Error("x"), "fa")).toContain("دوباره");
   });
 
   it("revalidates redirects and rejects a private redirect target", async () => {

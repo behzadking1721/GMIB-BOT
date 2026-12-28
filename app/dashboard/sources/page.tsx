@@ -42,6 +42,8 @@ import {
 interface Source {
   id: string;
   owner_id: string | null;
+  owner_chat_id: string | null;
+  feed_format?: string | null;
   name: string;
   category: string;
   language: string;
@@ -52,7 +54,10 @@ interface Source {
   reliability: number;
   active: boolean;
 }
-interface Chat { id: string; title: string; type: string; is_active: boolean }
+interface Chat {
+  id: string; title: string; type: string; is_active: boolean;
+  source_selection_mode?: string | null;
+}
 interface ChatSource { chat_id: string; source_id: string; enabled: boolean }
 type Health = SourceHealthSummary & { source_id: string };
 
@@ -128,7 +133,7 @@ export default function SourcesPage() {
     const [sourceResult, chatResult, selectionResult, healthResult, successResult] =
       await Promise.all([
         supabase.from("news_sources").select("*").order("category, name"),
-        supabase.from("chats").select("id,title,type,is_active").order("created_at", { ascending: false }),
+        supabase.from("chats").select("id,title,type,is_active,source_selection_mode").order("created_at", { ascending: false }),
         supabase.from("chat_sources").select("chat_id,source_id,enabled"),
         supabase
           .from("source_health")
@@ -191,21 +196,32 @@ export default function SourcesPage() {
   }, [successHealth]);
 
   const ownSources = useMemo(
-    () => sources.filter((source) => user && source.owner_id === user.id),
-    [sources, user],
+    () => sources.filter((source) =>
+      (user && source.owner_id === user.id) ||
+      (!isAdmin && source.owner_chat_id !== null)),
+    [sources, user, isAdmin],
   );
-  const defaultSources = useMemo(() => sources.filter((source) => source.owner_id === null), [sources]);
+  const defaultSources = useMemo(
+    () => sources.filter((source) => source.owner_id === null && source.owner_chat_id === null),
+    [sources],
+  );
   const otherSources = useMemo(
     () => isAdmin
-      ? sources.filter((source) => source.owner_id !== null && source.owner_id !== user?.id)
+      ? sources.filter((source) =>
+          source.owner_chat_id !== null ||
+          (source.owner_id !== null && source.owner_id !== user?.id))
       : [],
     [sources, isAdmin, user],
   );
 
   const matchesFilters = useCallback((source: Source) => {
-    if (scopeFilter === "mine" && source.owner_id !== user?.id) return false;
-    if (scopeFilter === "default" && source.owner_id !== null) return false;
-    if (scopeFilter === "users" && (source.owner_id === null || source.owner_id === user?.id)) return false;
+    if (scopeFilter === "mine" &&
+        source.owner_id !== user?.id && source.owner_chat_id === null) return false;
+    if (scopeFilter === "default" &&
+        (source.owner_id !== null || source.owner_chat_id !== null)) return false;
+    if (scopeFilter === "users" &&
+        source.owner_chat_id === null &&
+        (source.owner_id === null || source.owner_id === user?.id)) return false;
     if (categoryFilter !== "all" && source.category !== categoryFilter) return false;
     const state = sourceHealthState(source, latestHealth.get(source.id));
     if (healthFilter === "healthy" && state !== "healthy") return false;
@@ -233,23 +249,31 @@ export default function SourcesPage() {
     () => selections.filter((selection) => selection.chat_id === selectedChatId),
     [selections, selectedChatId],
   );
-  const explicitMode = chatSelections.length > 0;
+  const selectedChatForMode = chats.find((chat) => chat.id === selectedChatId);
+  const additiveMode = chatSelections.length > 0 &&
+    selectedChatForMode?.source_selection_mode === "additive";
+  const explicitMode = chatSelections.length > 0 && !additiveMode;
   const effectiveIds = useMemo(() => {
     const usableRss = sources.filter(
       (source) => source.active && source.kind === "rss" && !isKnownDeadSource(source),
     );
-    if (!explicitMode) {
-      return new Set(usableRss.filter((source) => source.owner_id === null).map((source) => source.id));
-    }
+    const defaults = usableRss.filter(
+      (source) => source.owner_id === null && source.owner_chat_id === null,
+    );
+    if (!chatSelections.length) return new Set(defaults.map((source) => source.id));
     const enabled = new Set(
       chatSelections.filter((selection) => selection.enabled).map((selection) => selection.source_id),
     );
-    return new Set(usableRss.filter((source) => enabled.has(source.id)).map((source) => source.id));
-  }, [sources, chatSelections, explicitMode]);
+    const selected = usableRss.filter((source) => enabled.has(source.id));
+    return new Set((additiveMode ? [...defaults, ...selected] : selected).map((source) => source.id));
+  }, [sources, chatSelections, additiveMode]);
 
   const selectableSources = sources.filter(
     (source) => source.kind === "rss" &&
-      (source.owner_id === null || source.owner_id === user?.id || isAdmin) &&
+      ((source.owner_id === null && source.owner_chat_id === null) ||
+        source.owner_id === user?.id ||
+        source.owner_chat_id === selectedChatId ||
+        (isAdmin && source.owner_chat_id === null)) &&
       matchesFilters(source),
   );
   const selectedChat = chats.find((chat) => chat.id === selectedChatId);
@@ -287,7 +311,7 @@ export default function SourcesPage() {
         normalizeSourceSearch(form.feedUrl.trim()),
     );
     if (action === "create" && duplicate) {
-      setError("همین نشانی RSS قبلاً در منابع شما یا منابع پیش‌فرض ثبت شده است.");
+      setError("همین نشانی خوراک قبلاً در منابع شما یا منابع پیش‌فرض ثبت شده است.");
       return;
     }
     setBusyKey(action);
@@ -354,7 +378,9 @@ export default function SourcesPage() {
     }
   };
 
-  const canManage = (source: Source) => isAdmin || Boolean(user && source.owner_id === user.id);
+  const canManage = (source: Source) => isAdmin ||
+    Boolean(user && source.owner_id === user.id) ||
+    Boolean(source.owner_chat_id && chats.some((chat) => chat.id === source.owner_chat_id));
   const toggleSource = async (source: Source) => {
     if (isReadOnlyPreview || busyKey || !canManage(source)) return;
     if (!source.active && isKnownDeadSource(source)) {
@@ -398,6 +424,10 @@ export default function SourcesPage() {
         : [{ chat_id: selectedChatId, source_id: source.id, enabled: false }];
       const { error: insertError } = await supabase.from("chat_sources").insert(rows);
       if (insertError) throw new Error(insertError.message);
+      const { error: modeError } = await supabase.from("chats")
+        .update({ source_selection_mode: "explicit" })
+        .eq("id", selectedChatId);
+      if (modeError) throw new Error(modeError.message);
       setNotice("انتخاب منابع این چت ذخیره شد؛ از حالا انتخاب اختصاصی دارد.");
       await load();
     } catch (caught) {
@@ -418,7 +448,13 @@ export default function SourcesPage() {
       .from("chat_sources")
       .delete()
       .eq("chat_id", selectedChatId);
-    if (deleteError) setError(friendlySourceError(deleteError.message));
+    const { error: modeError } = deleteError ? { error: null } : await supabase
+      .from("chats")
+      .update({ source_selection_mode: "explicit" })
+      .eq("id", selectedChatId);
+    if (deleteError || modeError) {
+      setError(friendlySourceError((deleteError ?? modeError)?.message ?? "بازنشانی انجام نشد."));
+    }
     else setNotice("این چت دوباره از منابع پیش‌فرض فعال GMIB استفاده می‌کند.");
     await load();
     setBusyKey(null);
@@ -457,9 +493,11 @@ export default function SourcesPage() {
     const state = sourceHealthState(source, latest);
     const isOpen = (openSourceIds ?? []).includes(source.id);
     const detailsId = `source-details-${source.id}`;
-    const scopeLabel = source.owner_id === null
-      ? "پیش‌فرض GMIB"
-      : source.owner_id === user?.id ? "شخصی شما" : "منبع کاربر";
+    const scopeLabel = source.owner_chat_id !== null
+      ? "منبع گروه/کانال"
+      : source.owner_id === null
+        ? "پیش‌فرض GMIB"
+        : source.owner_id === user?.id ? "شخصی شما" : "منبع کاربر";
     return (
       <div key={source.id} className="px-3 py-3 sm:px-4">
         <div className="flex items-start gap-3">
@@ -719,7 +757,7 @@ export default function SourcesPage() {
               className="flex min-h-14 w-full items-center gap-3 rounded-t-xl px-4 py-3 text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-300"
             >
               <span className="min-w-0 flex-1">
-                <CardTitle className="text-base">افزودن منبع RSS</CardTitle>
+                <CardTitle className="text-base">افزودن منبع خبر</CardTitle>
                 <span className="mt-1 block text-xs leading-5 text-purple-300">
                   اول فید را آزمایش کنید؛ فقط نشانی عمومی HTTPS پذیرفته می‌شود.
                 </span>
@@ -728,7 +766,7 @@ export default function SourcesPage() {
             </button>
           </CardHeader>
           {addOpen && (
-            <CardContent id="add-source-region" role="region" aria-label="افزودن منبع RSS" className="grid gap-3 md:grid-cols-3">
+            <CardContent id="add-source-region" role="region" aria-label="افزودن منبع خبر" className="grid gap-3 md:grid-cols-3">
               <div className="space-y-1">
                 <Label htmlFor="source-name" className="text-xs">نام منبع</Label>
                 <Input
@@ -741,7 +779,7 @@ export default function SourcesPage() {
                 />
               </div>
               <div className="space-y-1 md:col-span-2">
-                <Label htmlFor="source-feed" className="text-xs">نشانی عمومی HTTPS فید RSS</Label>
+                <Label htmlFor="source-feed" className="text-xs">نشانی عمومی HTTPS خوراک RSS، Atom یا JSON</Label>
                 <Input
                   id="source-feed"
                   value={form.feedUrl}
@@ -858,9 +896,9 @@ export default function SourcesPage() {
                     </Select>
                   </div>
                   <Badge className="border border-purple-700 text-purple-100">
-                    {explicitMode ? "انتخاب اختصاصی" : "منابع پیش‌فرض"}
+                    {additiveMode ? "پیش‌فرض + منبع‌های چت" : explicitMode ? "انتخاب اختصاصی" : "منابع پیش‌فرض"}
                   </Badge>
-                  {explicitMode && !isReadOnlyPreview && (
+                  {(explicitMode || additiveMode) && !isReadOnlyPreview && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -899,7 +937,7 @@ export default function SourcesPage() {
                           <span className="block truncate font-medium" dir="auto">{source.name}</span>
                           <span className="mt-0.5 block text-xs leading-5 text-purple-300">
                             {SOURCE_CATEGORY_LABELS[source.category] ?? source.category} ·{" "}
-                            {source.owner_id === null ? "پیش‌فرض" : source.owner_id === user?.id ? "شخصی شما" : "کاربر"} ·{" "}
+                            {source.owner_chat_id !== null ? "منبع چت" : source.owner_id === null ? "پیش‌فرض" : source.owner_id === user?.id ? "شخصی شما" : "کاربر"} ·{" "}
                             {SOURCE_HEALTH_LABELS[state]}
                             {unavailable ? " · قابل انتخاب نیست" : ""}
                           </span>
@@ -909,7 +947,7 @@ export default function SourcesPage() {
                   })}
                   {selectableSources.length === 0 && (
                     <p className="py-6 text-center text-sm text-purple-300">
-                      با جست‌وجو و فیلتر فعلی منبع RSS قابل انتخابی پیدا نشد.
+                      با جست‌وجو و فیلتر فعلی منبع خبر قابل انتخابی پیدا نشد.
                     </p>
                   )}
                 </div>
@@ -926,7 +964,7 @@ export default function SourcesPage() {
         "فقط شما این منابع را می‌بینید و می‌توانید برای چت‌های خودتان انتخابشان کنید.",
         visibleOwn,
         ownSources.length,
-        "هنوز منبع شخصی اضافه نکرده‌اید؛ از بخش «افزودن منبع RSS» شروع کنید.",
+        "هنوز منبع شخصی اضافه نکرده‌اید؛ از بخش «افزودن منبع خبر» شروع کنید.",
       )}
       {renderSection(
         "defaults",

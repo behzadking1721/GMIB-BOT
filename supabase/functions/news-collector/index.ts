@@ -3,11 +3,8 @@ import { createClient } from "npm:@supabase/supabase-js@2.58.0";
 import {
   categorize,
   cleanSummary,
-  extractLink,
-  extractTag,
   isRelevantTitle,
   normalizeUrl,
-  splitFeedItems,
   validPublishedAt,
 } from "../_shared/news-helpers.ts";
 import { isKnownDeadFeedUrl, safeFetchFeed } from "../_shared/source-validation.ts";
@@ -42,6 +39,7 @@ const authClient = AUTH_KEY
 type Source = {
   id: string;
   owner_id: string | null;
+  owner_chat_id: string | null;
   name: string;
   category: string;
   language: string | null;
@@ -97,7 +95,13 @@ async function hashUrl(url: string): Promise<string> {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function recordHealth(sourceId: string, ok: boolean, latencyMs: number, error: string | null) {
+async function recordHealth(
+  sourceId: string,
+  ok: boolean,
+  latencyMs: number,
+  error: string | null,
+  feedFormat?: string,
+) {
   const { error: insertError } = await db.from("source_health").insert({
     source_id: sourceId,
     ok,
@@ -105,6 +109,11 @@ async function recordHealth(sourceId: string, ok: boolean, latencyMs: number, er
     error,
   });
   if (insertError) console.error("source_health insert failed", sourceId, insertError.message);
+  const { error: statusError } = await db.from("news_sources").update({
+    status: ok ? "green" : "red",
+    ...(feedFormat ? { feed_format: feedFormat } : {}),
+  }).eq("id", sourceId);
+  if (statusError) console.error("source status update failed", sourceId, statusError.message);
 }
 
 async function mapWithConcurrency<T, R>(
@@ -143,23 +152,16 @@ async function fetchFeed(source: Source) {
       maxRedirects: 3,
       resolveDns,
     });
-    const xml = inspected.body;
-    const items = splitFeedItems(xml).slice(0, 30);
+    const items = inspected.items.slice(0, 30);
+    const isCustomSource = source.owner_id !== null || source.owner_chat_id !== null;
     let inserted = 0;
     let skipped = 0;
     for (const item of items) {
-      const title = extractTag(item, "title");
-      const rawLink = extractLink(item);
-      const url = rawLink ? normalizeUrl(rawLink) : null;
+      const title = item.title;
+      const url = normalizeUrl(item.url);
       if (!title || !url) { skipped++; continue; }
 
-      const published = validPublishedAt(
-        extractTag(item, "pubDate") ??
-        extractTag(item, "published") ??
-        extractTag(item, "updated") ??
-        extractTag(item, "dc:date")
-      );
-
+      const published = validPublishedAt(item.publishedAt);
       if (published) {
         const publishedMs = Date.parse(published);
         const nowMs = Date.now();
@@ -168,15 +170,13 @@ async function fetchFeed(source: Source) {
           continue;
         }
       }
-      if (!isRelevantTitle(title, source.category)) {
+      // A source added by a chat admin is trusted for the market they chose.
+      // This also keeps Persian custom feeds from being rejected by the
+      // mostly-English relevance terms used for global defaults.
+      if (!isCustomSource && !isRelevantTitle(title, source.category)) {
         skipped++;
         continue;
       }
-      const summaryRaw =
-        extractTag(item, "description") ??
-        extractTag(item, "summary") ??
-        extractTag(item, "content:encoded") ??
-        extractTag(item, "content");
       const cat = categorize(title, source.category);
       const urlHash = await hashUrl(url);
 
@@ -187,8 +187,8 @@ async function fetchFeed(source: Source) {
         url,
         url_hash: urlHash,
         title: title.slice(0, 300),
-        summary: cleanSummary(summaryRaw),
-        market: cat.market,
+        summary: cleanSummary(item.summary),
+        market: isCustomSource ? source.category : cat.market,
         topic: cat.topic,
         language: source.language === "fa" ? "fa" : "en",
         importance: cat.importance,
@@ -201,7 +201,7 @@ async function fetchFeed(source: Source) {
     }
 
     const latencyMs = performance.now() - started;
-    await recordHealth(source.id, true, latencyMs, null);
+    await recordHealth(source.id, true, latencyMs, null, inspected.format);
     return { source: source.name, fetched: items.length, inserted, skipped, error: null, latency_ms: Math.round(latencyMs) };
   } catch (error) {
     const latencyMs = performance.now() - started;
@@ -229,7 +229,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { data: sources, error: sourceError } = await db
-      .from("news_sources").select("id,owner_id,name,category,language,website,feed_url,active")
+      .from("news_sources").select("id,owner_id,owner_chat_id,name,category,language,website,feed_url,active")
       .eq("active", true).eq("kind", "rss");
     if (sourceError) throw sourceError;
 
@@ -247,7 +247,7 @@ Deno.serve(async (req: Request) => {
     const failed = results.filter((result) => result.error).length;
     const meta = { sources: results, source_count: results.length, failed_count: failed, inserted_count: totalInserted };
     const level = failed ? "warn" : "info";
-    const message = `Collected ${totalInserted} new news items from ${results.length} RSS sources (${failed} failed)`;
+    const message = `Collected ${totalInserted} new news items from ${results.length} news sources (${failed} failed)`;
     let shouldLog = true;
     if (failed) {
       const failedNames = results.filter((r) => r.error).map((r) => r.source).sort().join(",");
