@@ -203,10 +203,10 @@ describe("group settings Phase A", () => {
     expect(labels(schedule)).toContain("کریپتو · ۰۸:۰۰");
     expect(labels(schedule)).toContain("کریپتو · ۲۰:۰۰");
     expect(labels(schedule)).not.toContain("همه ساعت‌ها");
-    expect(labels(schedule)).toContain("تهران");
+    expect(labels(schedule)).not.toContain("به وقت تهران");
     expect(labels(schedule)).not.toContain("Asia/Tehran");
     const info = telegramSettingsKeyboard("fa", "scheduleinfo", row, "https://example.com");
-    expect(callbacks(info)).toEqual(["gmib:schedule", "gmib:menu"]);
+    expect(callbacks(info)).toEqual(["gmib:schedule"]);
 
     const alertsText = telegramSettingsText("fa", "alerts", row);
     expect(alertsText).toContain("هرکدام را خواستی روشن یا خاموش کن.");

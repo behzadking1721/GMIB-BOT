@@ -2329,6 +2329,18 @@ async function toggleScheduleTime(
   return true;
 }
 
+async function deleteScheduleTime(
+  row: any,
+  market: string,
+  timeOfDay: string,
+): Promise<boolean> {
+  const { data, error } = await db.from("schedules").delete()
+    .eq("chat_id", row.id).eq("report_type", market).eq("time_of_day", timeOfDay)
+    .select("id");
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
 function scheduleNotice(
   lang: "fa" | "en",
   result: AddScheduleResult,
@@ -2374,6 +2386,12 @@ function targetScheduleKeyboard(
     if (parts[1] === "togglescheduletime") {
       return buildOnboardingCallback("scheduletoggle", targetChatId, `${parts[2]}_${parts[3]}`);
     }
+    if (parts[1] === "scheduledelete") {
+      return buildOnboardingCallback("scheduledelete", targetChatId, `${parts[2]}_${parts[3]}`);
+    }
+    if (parts[1] === "deletescheduletime") {
+      return buildOnboardingCallback("scheduledeleteconfirm", targetChatId, `${parts[2]}_${parts[3]}`);
+    }
     return callback;
   };
   return keyboard.map((row) => row.map((button) => button.callback_data
@@ -2398,7 +2416,7 @@ async function renderSettings(
   const row = await loadChatSettings(targetChatId);
   if (!row) return;
   const lang = row.language === "en" ? "en" : "fa";
-  const normalized = page.startsWith("scheduletime:")
+  const normalized = page.startsWith("scheduletime:") || page.startsWith("scheduledelete:")
     ? page
     : normalizeTelegramSettingsPage(page);
   let keyboard = telegramSettingsKeyboard(lang, normalized, row, DASHBOARD_URL);
@@ -2680,6 +2698,31 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       );
       await answer();
       return true;
+    } else if (parsed.action === "scheduledelete" && parsed.value) {
+      const [market, compactTime] = parsed.value.split("_");
+      await renderSettings(
+        callbackChat.id, messageId, `scheduledelete:${market}:${compactTime}`,
+        undefined, row.chat_id,
+      );
+      await answer();
+      return true;
+    } else if (parsed.action === "scheduledeleteconfirm" && parsed.value) {
+      const [market, compactTime] = parsed.value.split("_");
+      const timeOfDay = `${compactTime.slice(0, 2)}:${compactTime.slice(2)}`;
+      const settingsRow = await loadChatSettings(row.chat_id);
+      const deleted = await deleteScheduleTime(settingsRow, market, timeOfDay);
+      const label = MARKET_LABELS[market as keyof typeof MARKET_LABELS]?.[lang] ?? market;
+      const shownTime = lang === "fa"
+        ? timeOfDay.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]) : timeOfDay;
+      await renderSettings(
+        callbackChat.id, messageId, "schedule",
+        deleted
+          ? (lang === "fa" ? `🗑 ساعت ${shownTime} ${label} حذف شد.` : `🗑 ${label} at ${shownTime} was deleted.`)
+          : (lang === "fa" ? "این ساعت دیگر نیست." : "That time is already gone."),
+        row.chat_id,
+      );
+      await answer();
+      return true;
     } else if (
       (parsed.action === "schedulepreset" || parsed.action === "scheduletoggle") &&
       parsed.value
@@ -2828,7 +2871,7 @@ async function handleSettingsCallback(q: any): Promise<void> {
     await rememberPendingScheduleTime(q.from, chatId, action[2]);
     await renderSettings(chatId, messageId, `scheduletime:${action[2]}`);
   } else if (
-    (page === "togglescheduletime" || page === "addscheduletime" || page === "adddefaults") &&
+    (page === "togglescheduletime" || page === "addscheduletime" || page === "deletescheduletime" || page === "adddefaults") &&
     markets.includes(action[2] as any)
   ) {
     await clearPendingScheduleTime(q.from);
@@ -2856,6 +2899,14 @@ async function handleSettingsCallback(q: any): Promise<void> {
         if (timeOfDay && page === "addscheduletime") {
           const result = await addScheduleTime(row, market, timeOfDay);
           notice = scheduleNotice(lang, result, market, timeOfDay);
+        } else if (timeOfDay && page === "deletescheduletime") {
+          const deleted = await deleteScheduleTime(row, market, timeOfDay);
+          const label = MARKET_LABELS[market as keyof typeof MARKET_LABELS]?.[lang] ?? market;
+          const shownTime = fa
+            ? timeOfDay.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]) : timeOfDay;
+          notice = deleted
+            ? (fa ? `🗑 ساعت ${shownTime} ${label} حذف شد.` : `🗑 ${label} at ${shownTime} was deleted.`)
+            : (fa ? "این ساعت دیگر نیست." : "That time is already gone.");
         } else if (timeOfDay) {
           await toggleScheduleTime(row, market, timeOfDay);
         }
@@ -2887,8 +2938,10 @@ async function handleSettingsCallback(q: any): Promise<void> {
       );
     }
     await renderSettings(chatId, messageId, "schedule");
+  } else if (page === "scheduledelete" && markets.includes(action[2] as any)) {
+    await renderSettings(chatId, messageId, `scheduledelete:${action[2]}:${action[3] ?? ""}`);
   } else if (page === "scheduleinfo") {
-    await renderSettings(chatId, messageId, "scheduleinfo");
+    await renderSettings(chatId, messageId, "schedule");
   } else {
     await renderSettings(chatId, messageId, normalizeTelegramSettingsPage(page));
   }

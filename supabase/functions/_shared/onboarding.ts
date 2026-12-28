@@ -283,7 +283,8 @@ export const ONBOARDING_CALLBACK_ACTIONS = [
   "menu", "market", "language", "breaking", "timezone", "finish",
   "confirm", "change", "disable", "test", "help",
   "schedule", "scheduleadd", "schedulemarket", "schedulepreset",
-  "scheduletoggle", "scheduleinfo",
+  "scheduletoggle", "scheduleinfo", "scheduledelete",
+  "scheduledeleteconfirm",
 ] as const;
 export type OnboardingCallbackAction = (typeof ONBOARDING_CALLBACK_ACTIONS)[number];
 
@@ -314,7 +315,8 @@ export function parseOnboardingCallback(data: unknown): OnboardingCallback | nul
   if (action === "timezone" && !value) return null;
   if (action === "schedulemarket" &&
       !["crypto", "forex", "stocks", "iranian", "economy", "commodities"].includes(value ?? "")) return null;
-  if ((action === "schedulepreset" || action === "scheduletoggle") &&
+  if ((action === "schedulepreset" || action === "scheduletoggle" ||
+      action === "scheduledelete" || action === "scheduledeleteconfirm") &&
       !/^(crypto|forex|stocks|iranian|economy|commodities)_(?:[01]\d|2[0-3])[0-5]\d$/.test(value ?? "")) return null;
   return {
     action: action as OnboardingCallbackAction,

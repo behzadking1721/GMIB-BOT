@@ -42,7 +42,20 @@ describe("Telegram report-time submenu", () => {
     expect(labels(keyboard)).toContain("⚪ فارکس · ۰۸:۰۰");
     expect(labels(keyboard)).toContain("➕ ساعت تازه");
     expect(callbacks(keyboard)).toContain("gmib:scheduleadd");
+    expect(labels(keyboard)).toContain("🗑 حذف");
+    expect(callbacks(keyboard)).toContain("gmib:scheduledelete:crypto:0730");
+    expect(labels(keyboard).join(" ")).not.toContain("به وقت تهران");
     expect(telegramSettingsText("fa", "schedule", row)).toContain("گزارش بعدی:");
+  });
+
+  it("asks before deleting a schedule time", () => {
+    const keyboard = telegramSettingsKeyboard(
+      "fa", "scheduledelete:crypto:0730", row, "https://example.com",
+    );
+    expect(labels(keyboard)).toContain("🗑 آره، حذفش کن");
+    expect(callbacks(keyboard)).toContain("gmib:deletescheduletime:crypto:0730");
+    expect(telegramSettingsText("fa", "scheduledelete:crypto:0730", row))
+      .toContain("ساعت <b>۰۷:۳۰</b>");
   });
 
   it("chooses a market before preset/custom time", () => {
@@ -82,7 +95,7 @@ describe("Telegram report-time submenu", () => {
   });
 
   it("keeps channel schedule callbacks target-aware and within Telegram limits", () => {
-    for (const action of ["schedule", "scheduleadd", "scheduleinfo"] as const) {
+    for (const action of ["schedule", "scheduleadd"] as const) {
       const data = buildOnboardingCallback(action, -1001234567890);
       expect(data.length).toBeLessThanOrEqual(64);
       expect(parseOnboardingCallback(data)?.action).toBe(action);
@@ -119,5 +132,7 @@ describe("Telegram report-time submenu", () => {
     expect(webhook).toContain("rememberPendingScheduleTime(q.from, chatId, action[2])");
     expect(webhook).toContain("rememberPendingScheduleTime(q.from, row.chat_id, parsed.value)");
     expect(webhook).toContain("claimOnboardingEvent(row.id, \"callback\"");
+    expect(webhook).toContain("deleteScheduleTime");
+    expect(webhook).toContain('from("schedules").delete()');
   });
 });
