@@ -112,15 +112,15 @@ describe("manual report rate limit", () => {
     });
   });
 
-  it("blocks a second request within 5 minutes", () => {
-    const result = evaluateManualRateLimit([now - 60_000], now);
+  it("blocks a second request within 1 minute", () => {
+    const result = evaluateManualRateLimit([now - 30_000], now);
     expect(result.allowed).toBe(false);
     expect(result.reason).toBe("too-soon");
-    expect(result.retryAfterSeconds).toBe(240);
+    expect(result.retryAfterSeconds).toBe(30);
   });
 
-  it("allows again after 5 minutes", () => {
-    expect(evaluateManualRateLimit([now - 5 * 60_000], now).allowed).toBe(true);
+  it("allows again after 1 minute", () => {
+    expect(evaluateManualRateLimit([now - 60_000], now).allowed).toBe(true);
   });
 
   it("blocks the 11th request in 24 hours", () => {

@@ -121,7 +121,7 @@ const messages = {
     claimRateLimited: "تلاش‌های ناموفق زیاد شده است. ۱۰ دقیقه صبر کن و بعد با یک کد جدید از داشبورد تلاش کن.",
     claimPrivate: "برای اتصال گروه، کد را داخل همان گروه بفرست: /claim CODE",
     reportNone: "هنوز بازاری برای این گروه فعال نیست. اول با /settings یک بازار را انتخاب کن.",
-    reportRateLimited: "به‌تازگی گزارش دستی ارسال شده است. چند دقیقه صبر کن و دوباره تلاش کن.",
+    reportRateLimited: "به‌تازگی گزارش دستی ارسال شده است. یک دقیقه صبر کن و دوباره تلاش کن.",
     reportFailed: "ارسال گزارش ناموفق بود. بعداً دوباره تلاش کن.",
     timezoneCurrent: (tz: string) => `منطقهٔ زمانی گزارش‌ها ${tz} است.\nبرای تغییر، نام منطقهٔ زمانی را بفرست؛ مثلاً:\n/timezone Asia/Tehran`,
     timezoneUpdated: (tz: string) => `منطقهٔ زمانی گزارش‌ها روی ${tz} تنظیم شد.`,
@@ -147,7 +147,7 @@ const messages = {
     claimRateLimited: "Too many failed attempts. Wait 10 minutes, then try again with a new dashboard code.",
     claimPrivate: "To connect a group, send the code inside that group: /claim CODE",
     reportNone: "No markets are enabled for this group yet. Choose one with /settings first.",
-    reportRateLimited: "A manual report was sent recently. Wait a few minutes and try again.",
+    reportRateLimited: "A manual report was sent recently. Wait one minute and try again.",
     reportFailed: "The report could not be sent. Try again later.",
     timezoneCurrent: (tz: string) => `Report times use ${tz}.\nTo change it, send a timezone name, for example:\n/timezone Asia/Tehran`,
     timezoneUpdated: (tz: string) => `Report times now use ${tz}.`,
@@ -2351,7 +2351,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
         await tg("sendMessage", {
           chat_id: callbackChat.id,
           text: response?.status === 429
-            ? (lang === "en" ? "A test report was sent recently. Wait a few minutes." : "به‌تازگی گزارش آزمایشی ارسال شده؛ چند دقیقه صبر کن.")
+            ? (lang === "en" ? "A test report was sent recently. Wait one minute." : "به‌تازگی گزارش آزمایشی ارسال شده؛ یک دقیقه صبر کن.")
             : (lang === "en" ? "Test report failed. Try again later." : "ارسال گزارش آزمایشی ناموفق بود؛ بعداً تلاش کن."),
           reply_markup: { inline_keyboard: [[
             { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },

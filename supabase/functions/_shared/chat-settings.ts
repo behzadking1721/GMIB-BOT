@@ -142,7 +142,7 @@ export function scheduleState(
 
 // ---- Manual test report authorization + rate limit ----
 
-export const MANUAL_MIN_INTERVAL_MS = 5 * 60 * 1000;
+export const MANUAL_MIN_INTERVAL_MS = 60 * 1000;
 export const MANUAL_DAILY_LIMIT = 10;
 export const MANUAL_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -161,7 +161,7 @@ export interface ManualRateLimitResult {
 
 /**
  * Pure mirror of the claim_manual_report RPC rules: at most one manual
- * report per chat per 5 minutes and 10 per rolling 24 hours. Timestamps
+ * report per chat per minute and 10 per rolling 24 hours. Timestamps
  * are previous claim instants (any status) for the same chat.
  */
 export function evaluateManualRateLimit(

@@ -46,7 +46,7 @@ without the market semantics above.
   must name one enabled `report_type`; arbitrary chats and markets are
   rejected, as are inactive chats (`409`).
 - Rate limit is server-side and atomic (`claim_manual_report` RPC):
-  **1 manual report per chat per 5 minutes, 10 per rolling 24 hours**,
+  **1 manual report per chat per minute, 10 per rolling 24 hours**,
   counting claimed/failed attempts too. Denials return `429` with
   `retry_after_seconds`. Telegram `/report` (internal secret, all enabled
   markets) shares the same per-chat limit.
