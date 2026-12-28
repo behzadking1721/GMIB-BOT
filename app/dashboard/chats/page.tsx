@@ -530,7 +530,7 @@ export default function ChatsPage() {
 
   return (
     <div dir="rtl" lang="fa">
-      <h1 className="mb-1 text-2xl font-bold">گروه‌ها و کانال‌ها <span className="text-base font-medium text-purple-400" dir="ltr">Groups</span></h1>
+      <h1 className="mb-1 text-2xl font-bold">گروه‌ها و کانال‌ها</h1>
       <p className="mb-6 text-sm leading-7 text-purple-300">تنظیمات هر گروه یا کانال جدا است. گزارش روزانه فقط وقتی ارسال می‌شود که چت فعال و بازار و زمان‌بندی آن روشن باشند. ساعت‌ها بر اساس منطقه زمانی همان چت‌اند و هر مدیر فقط چت‌های خودش را می‌بیند.</p>
 
       <Card className="bg-[#1a1033] border-purple-900/50 mb-4">

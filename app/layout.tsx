@@ -8,8 +8,8 @@ const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 const vazirmatn = Vazirmatn({ subsets: ['arabic'], variable: '--font-vazirmatn' });
 
 export const metadata: Metadata = {
-  title: 'GMIB — Global Market Intelligence Bot',
-  description: 'Telegram market intelligence bot with admin dashboard',
+  title: 'GMIB | اخبار بازار',
+  description: 'ربات اخبار بازار در تلگرام و داشبورد مدیریت GMIB',
 };
 
 export default function RootLayout({
@@ -18,7 +18,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="fa">
       <body className={`${inter.variable} ${vazirmatn.variable} font-sans antialiased`}>
         <AuthProvider>
           {children}

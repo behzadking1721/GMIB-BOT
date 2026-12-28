@@ -58,10 +58,7 @@ export default function LoginPage() {
           </div>
           <CardTitle className="text-2xl font-bold">GMIB</CardTitle>
           <CardDescription className="text-purple-200">
-            Global Market Intelligence Bot — Admin Dashboard
-            <span className="mt-1 block text-purple-300" dir="rtl" lang="fa">
-              ربات هوشمند بازارهای جهانی — پنل مدیریت
-            </span>
+            <span className="block text-purple-300" dir="rtl" lang="fa">ربات اخبار بازار — داشبورد مدیریت</span>
             <span className="mt-3 flex items-center justify-center gap-1.5" aria-hidden="true">
               {["#fb923c", "#38bdf8", "#4ade80", "#2dd4bf", "#c084fc", "#facc15"].map((hex) => (
                 <span key={hex} className="h-2 w-2 rounded-[3px]" style={{ backgroundColor: hex }} />
@@ -101,23 +98,23 @@ export default function LoginPage() {
           ) : (
           <Tabs defaultValue="signin">
             <TabsList className={`grid ${isDemoMode ? "grid-cols-1" : "grid-cols-2"} w-full bg-purple-900/40`}>
-              <TabsTrigger value="signin">ورود · Sign in</TabsTrigger>
-              {!isDemoMode && <TabsTrigger value="signup">ساخت حساب · Sign up</TabsTrigger>}
+              <TabsTrigger value="signin">ورود</TabsTrigger>
+              {!isDemoMode && <TabsTrigger value="signup">ساخت حساب</TabsTrigger>}
             </TabsList>
             {isDemoMode && (
               <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-950/40 p-3 text-center text-xs text-amber-100">
-                <div className="font-semibold">Isolated demo account</div>
+                <div className="font-semibold">حساب نمایشی جدا</div>
                 <div className="mt-1">demo@gmib.local / demo123</div>
-                <div className="mt-1 text-amber-200/70">No real account is created. Sign-up is disabled.</div>
+                <div className="mt-1 text-amber-200/70">حساب واقعی ساخته نمی‌شود و ساخت حساب در این حالت بسته است.</div>
               </div>
             )}
             <TabsContent value="signin" className="space-y-4 mt-4">
               <div className="space-y-2">
-                <Label htmlFor="email">ایمیل · Email</Label>
+                <Label htmlFor="email">ایمیل</Label>
                 <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="password">رمز عبور · Password</Label>
+                <Label htmlFor="password">رمز عبور</Label>
                 <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignIn()} className="bg-white/10 border-purple-700/50" />
               </div>
               <Button onClick={doSignIn} disabled={busy} className="w-full min-h-11 bg-purple-600 hover:bg-purple-500 text-white font-semibold">
@@ -126,11 +123,11 @@ export default function LoginPage() {
             </TabsContent>
             {!isDemoMode && <TabsContent value="signup" className="space-y-4 mt-4">
               <div className="space-y-2">
-                <Label htmlFor="semail">ایمیل دوم · Email</Label>
+                <Label htmlFor="semail">ایمیل</Label>
                 <Input id="semail" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="bg-white/10 border-purple-700/50" />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="spassword">رمز عبور تازه (حداقل ۶ نویسه)</Label>
+                <Label htmlFor="spassword">رمز عبور تازه (حداقل ۸ نویسه)</Label>
                 <Input id="spassword" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSignUp()} className="bg-white/10 border-purple-700/50" />
               </div>
               <Button onClick={doSignUp} disabled={busy} className="w-full min-h-11 bg-purple-600 hover:bg-purple-500 text-white font-semibold">

@@ -12,16 +12,16 @@ import {
 } from "lucide-react";
 
 const NAV = [
-  { href: "/dashboard", label: "نمای کلی", icon: LayoutDashboard },
-  { href: "/dashboard/chats", label: "گروه‌ها و کانال‌ها", icon: Users },
-  { href: "/dashboard/markets", label: "تنظیم بازارها", icon: LineChart },
-  { href: "/dashboard/sources", label: "منابع خبر", icon: Newspaper },
-  { href: "/dashboard/schedules", label: "زمان‌بندی‌ها", icon: CalendarClock },
-  { href: "/dashboard/health", label: "سلامت منابع", icon: HeartPulse },
-  { href: "/dashboard/logs", label: "گزارش‌های سیستم", icon: ScrollText },
-  { href: "/dashboard/donations", label: "حمایت‌ها", icon: Heart },
-  { href: "/dashboard/ai", label: "هوش مصنوعی", icon: Bot },
-  { href: "/dashboard/settings", label: "تنظیمات", icon: Settings },
+  { href: "/dashboard", label: "نمای کلی", short: "نمای کلی", icon: LayoutDashboard },
+  { href: "/dashboard/chats", label: "گروه‌ها و کانال‌ها", short: "گروه‌ها", icon: Users },
+  { href: "/dashboard/markets", label: "تنظیم بازارها", short: "بازارها", icon: LineChart },
+  { href: "/dashboard/sources", label: "منابع خبر", short: "منابع", icon: Newspaper },
+  { href: "/dashboard/schedules", label: "زمان‌بندی‌ها", short: "ساعت‌ها", icon: CalendarClock },
+  { href: "/dashboard/health", label: "سلامت منابع", short: "سلامت", icon: HeartPulse },
+  { href: "/dashboard/logs", label: "گزارش‌های سیستم", short: "گزارش‌ها", icon: ScrollText },
+  { href: "/dashboard/donations", label: "حمایت‌ها", short: "حمایت", icon: Heart },
+  { href: "/dashboard/ai", label: "هوش مصنوعی", short: "هوش مصنوعی", icon: Bot },
+  { href: "/dashboard/settings", label: "تنظیمات", short: "تنظیمات", icon: Settings },
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -52,8 +52,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-purple-200" role="status" aria-live="polite">
         <div className="h-9 w-9 animate-spin rounded-full border-2 border-purple-700 border-t-purple-200" aria-hidden="true" />
-        <p className="text-sm">Loading your dashboard…</p>
-        <p className="text-xs text-purple-400" dir="rtl" lang="fa">در حال بارگذاری داشبورد…</p>
+        <p className="text-sm" dir="rtl" lang="fa">در حال بارگذاری داشبورد…</p>
       </div>
     );
   }
@@ -67,7 +66,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
           <div>
             <div className="font-bold">GMIB</div>
-            <div className="text-xs text-purple-400">Market Intelligence</div>
+            <div className="text-xs text-purple-400" dir="rtl" lang="fa">اخبار بازار</div>
           </div>
         </div>
         <nav className="flex-1 px-3 py-4 space-y-1">
@@ -95,7 +94,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="px-3 py-4 border-t border-purple-900/50">
           <div className="text-xs text-purple-400 mb-2 truncate">{session.user?.email}</div>
           <div className="text-xs text-purple-300 mb-3">
-            Role: {role === "main_admin" ? "Main Admin" : "Group Admin"}
+            {role === "main_admin" ? "مدیر اصلی" : "مدیر گروه"}
           </div>
           <Button
             variant="outline"
@@ -103,7 +102,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             className="w-full min-h-11 border-purple-700 text-purple-200 hover:bg-purple-800/40"
             onClick={handleSignOut}
           >
-            <LogOut className="w-4 h-4 mr-2" /> Sign out · خروج / تعویض حساب
+            <LogOut className="w-4 h-4 mr-2" /> خروج / تعویض حساب
           </Button>
           {signOutError && (
             <p role="alert" className="mt-2 text-xs text-red-300">{signOutError}</p>
@@ -120,7 +119,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 {session.user?.email}
               </div>
               <div className="text-xs text-purple-300">
-                {role === "main_admin" ? "Main Admin · مدیر اصلی" : "Group Admin · مدیر گروه"}
+                {role === "main_admin" ? "مدیر اصلی" : "مدیر گروه"}
               </div>
             </div>
             <Button
@@ -152,7 +151,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 }`}
               >
                 <n.icon className="w-4 h-4" aria-hidden="true" />
-                {n.label.split(" ")[0]}
+                {n.short}
               </Link>
             );
           })}
@@ -161,7 +160,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {isReadOnlyPreview && (
           <div className="border-b border-sky-500/30 bg-sky-950/70 px-4 py-3 md:px-8">
             <div className="mx-auto max-w-6xl text-sm font-semibold text-sky-200">
-              READ-ONLY PREVIEW — live Supabase data is visible; all dashboard changes and Telegram actions are disabled.
+              پیش‌نمایش فقط‌خواندنی — داده زنده دیده می‌شود، اما تغییر داشبورد و اقدام تلگرامی بسته است.
             </div>
           </div>
         )}
@@ -170,9 +169,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="border-b border-amber-500/30 bg-amber-950/70 px-4 py-3 md:px-8">
             <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-sm font-bold text-amber-200">DEMO MODE — isolated test data</div>
+                <div className="text-sm font-bold text-amber-200">حالت نمایشی — داده آزمایشی جدا</div>
                 <p className="mt-1 text-xs text-amber-100/80">
-                  Changes stay in this browser. Supabase Production and Telegram are not contacted.
+                  تغییرها فقط در همین مرورگر می‌مانند و به داده واقعی یا تلگرام وصل نمی‌شوند.
                 </p>
               </div>
               <Button
@@ -180,16 +179,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 size="sm"
                 className="border-amber-500/50 text-amber-100 hover:bg-amber-900/50"
                 onClick={() => {
-                  if (window.confirm("Reset all demo data in this browser to the original sample records?")) {
+                  if (window.confirm("همه داده نمایشی این مرورگر به نمونه اولیه برگردد؟")) {
                     if (!resetDemoDatabase()) {
-                      window.alert("Demo data reset could not be saved to browser storage. Check browser storage availability and try again. The page was not reloaded.");
+                      window.alert("بازنشانی داده نمایشی ذخیره نشد؛ حافظه مرورگر را بررسی و دوباره تلاش کنید. صفحه تازه‌سازی نشد.");
                       return;
                     }
                     window.location.reload();
                   }
                 }}
               >
-                Reset demo data
+                بازنشانی داده نمایشی
               </Button>
             </div>
           </div>
