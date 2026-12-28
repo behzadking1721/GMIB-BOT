@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { useAuth, isDemoMode, isReadOnlyPreview } from "@/lib/auth";
-import { resetDemoDatabase } from "@/lib/demo-supabase";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Users, LineChart, Newspaper, CalendarClock,
@@ -78,6 +77,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <Link
                 key={n.href}
                 href={n.href}
+                prefetch
                 aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
                   active
@@ -145,8 +145,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <Link
                 key={n.href}
                 href={n.href}
+                prefetch
                 aria-current={active ? "page" : undefined}
-                className={`flex shrink-0 flex-col items-center gap-1 rounded-lg px-2.5 py-2 text-[10px] leading-none ${
+                className={`flex shrink-0 flex-col items-center gap-1 rounded-lg px-2.5 py-2 text-xs leading-tight ${
                   active ? "bg-purple-600/35 text-white font-semibold" : "text-purple-200 hover:bg-purple-800/40"
                 }`}
               >
@@ -178,8 +179,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 variant="outline"
                 size="sm"
                 className="border-amber-500/50 text-amber-100 hover:bg-amber-900/50"
-                onClick={() => {
+                onClick={async () => {
                   if (window.confirm("همه داده نمایشی این مرورگر به نمونه اولیه برگردد؟")) {
+                    const { resetDemoDatabase } = await import("@/lib/demo-supabase");
                     if (!resetDemoDatabase()) {
                       window.alert("بازنشانی داده نمایشی ذخیره نشد؛ حافظه مرورگر را بررسی و دوباره تلاش کنید. صفحه تازه‌سازی نشد.");
                       return;

@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
+import { readDashboardCache, writeDashboardCache } from "@/lib/dashboard-cache";
 import { MARKET_IDENTITY } from "@/lib/market-theme";
 import {
   COMMON_TIMEZONES,
@@ -63,9 +64,10 @@ function timezoneOptions(current: string): string[] {
 
 export default function SchedulesPage() {
   const { toast } = useToast();
-  const [chats, setChats] = useState<Chat[]>([]);
-  const [rows, setRows] = useState<Schedule[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cached = readDashboardCache<{ chats: Chat[]; rows: Schedule[] }>("schedules");
+  const [chats, setChats] = useState<Chat[]>(cached?.chats ?? []);
+  const [rows, setRows] = useState<Schedule[]>(cached?.rows ?? []);
+  const [loading, setLoading] = useState(!cached);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [openChatIds, setOpenChatIds] = useState<string[] | null>(null);
@@ -79,7 +81,7 @@ export default function SchedulesPage() {
   const disabled = isReadOnlyPreview || busyKey !== null;
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!readDashboardCache("schedules")) setLoading(true);
     setLoadError(null);
     const [chatResult, scheduleResult] = await Promise.all([
       supabase
@@ -93,8 +95,11 @@ export default function SchedulesPage() {
     ]);
     const firstError = chatResult.error ?? scheduleResult.error;
     if (firstError) setLoadError(firstError.message);
-    setChats((chatResult.data as Chat[]) ?? []);
-    setRows((scheduleResult.data as Schedule[]) ?? []);
+    const nextChats = (chatResult.data as Chat[]) ?? [];
+    const nextRows = (scheduleResult.data as Schedule[]) ?? [];
+    setChats(nextChats);
+    setRows(nextRows);
+    if (!firstError) writeDashboardCache("schedules", { chats: nextChats, rows: nextRows });
     setLoading(false);
   }, []);
 

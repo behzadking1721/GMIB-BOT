@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ChevronDown, ExternalLink, Heart, LockKeyhole,
   RefreshCw, RotateCcw, Search, Star,
@@ -18,6 +18,8 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
+import { DashboardLoading } from "@/components/dashboard-loading";
+import { readDashboardCache, writeDashboardCache } from "@/lib/dashboard-cache";
 import {
   DEFAULT_DONATION_TEXT_EN,
   DEFAULT_DONATION_TEXT_FA,
@@ -97,20 +99,23 @@ const STATUS_STYLES: Record<string, string> = {
 export default function DonationsPage() {
   const { toast } = useToast();
   const { session, role, loading: authLoading } = useAuth();
-  const [loading, setLoading] = useState(true);
+  const cachedSnapshot = readDashboardCache<SettingsSnapshot>("donations-settings");
+  const cachedPayments = readDashboardCache<DashboardDonationPayment[]>("donations-payments");
+  const cached = cachedSnapshot && cachedPayments ? { snapshot: cachedSnapshot, payments: cachedPayments } : null;
+  const [loading, setLoading] = useState(!cached);
   const [saving, setSaving] = useState(false);
   const [refundingId, setRefundingId] = useState<string | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [paymentsError, setPaymentsError] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<SettingsSnapshot>(DEFAULT_SNAPSHOT);
-  const [fa, setFa] = useState(DEFAULT_SNAPSHOT.fa);
-  const [en, setEn] = useState(DEFAULT_SNAPSHOT.en);
-  const [starsEnabled, setStarsEnabled] = useState(false);
+  const [snapshot, setSnapshot] = useState<SettingsSnapshot>(cached?.snapshot ?? DEFAULT_SNAPSHOT);
+  const [fa, setFa] = useState(cached?.snapshot.fa ?? DEFAULT_SNAPSHOT.fa);
+  const [en, setEn] = useState(cached?.snapshot.en ?? DEFAULT_SNAPSHOT.en);
+  const [starsEnabled, setStarsEnabled] = useState(cached?.snapshot.starsEnabled ?? false);
   const [starsTouched, setStarsTouched] = useState(false);
-  const [suggestedInput, setSuggestedInput] = useState(DEFAULT_SNAPSHOT.suggestedInput);
-  const [externalUrl, setExternalUrl] = useState("");
+  const [suggestedInput, setSuggestedInput] = useState(cached?.snapshot.suggestedInput ?? DEFAULT_SNAPSHOT.suggestedInput);
+  const [externalUrl, setExternalUrl] = useState(cached?.snapshot.externalUrl ?? "");
   const [externalTouched, setExternalTouched] = useState(false);
-  const [payments, setPayments] = useState<DashboardDonationPayment[]>([]);
+  const [payments, setPayments] = useState<DashboardDonationPayment[]>(cached?.payments ?? []);
   const [paymentsTruncated, setPaymentsTruncated] = useState(false);
   const [query, setQuery] = useState("");
   const [groupFilter, setGroupFilter] = useState<DonationStatusGroup>("all");
@@ -121,6 +126,7 @@ export default function DonationsPage() {
   const [openPaymentIds, setOpenPaymentIds] = useState<string[]>([]);
 
   const isMainAdmin = role === "main_admin";
+  const preloadStartedFor = useRef<string | null>(null);
   const stats = useMemo(() => summarizeDashboardDonations(payments), [payments]);
   const visiblePayments = useMemo(() => filterDashboardDonations(payments, {
     query, group: groupFilter, language: languageFilter, sort,
@@ -137,12 +143,12 @@ export default function DonationsPage() {
     ? safeDonationExternalUrl(trimmedExternalUrl) : "";
   const externalInvalid = Boolean(trimmedExternalUrl && !safeExternalUrl);
 
-  const load = useCallback(async () => {
-    if (!isMainAdmin) {
+  const load = useCallback(async (preload = false) => {
+    if (!isMainAdmin && !preload) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!readDashboardCache("donations-settings")) setLoading(true);
     setSettingsError(null);
     setPaymentsError(null);
     const [settingsResult, paymentsResult] = await Promise.all([
@@ -161,7 +167,7 @@ export default function DonationsPage() {
           "last_error,created_at",
         )
         .order("created_at", { ascending: false })
-        .limit(1000),
+        .limit(300),
     ]);
 
     if (settingsResult.error) {
@@ -189,6 +195,7 @@ export default function DonationsPage() {
         }
       }
       setSnapshot(next);
+      if (isMainAdmin) writeDashboardCache("donations-settings", next);
       setFa(next.fa);
       setEn(next.en);
       setStarsEnabled(next.starsEnabled);
@@ -205,14 +212,23 @@ export default function DonationsPage() {
     } else {
       const rows = (paymentsResult.data ?? []) as unknown as DashboardDonationPayment[];
       setPayments(rows);
-      setPaymentsTruncated(rows.length >= 1000);
+      if (isMainAdmin) writeDashboardCache("donations-payments", rows);
+      setPaymentsTruncated(rows.length >= 300);
     }
     setLoading(false);
   }, [isMainAdmin]);
 
   useEffect(() => {
-    if (!authLoading && role !== null) void load();
-  }, [authLoading, role, load]);
+    // Start the data queries while the role query is still running. RLS
+    // protects the data and nothing renders until main_admin is verified.
+    const userId = session?.user?.id;
+    if (!authLoading && userId && role === null && preloadStartedFor.current !== userId) {
+      preloadStartedFor.current = userId;
+      void load(true);
+    } else if (!authLoading && role !== null && preloadStartedFor.current !== userId) {
+      void load();
+    }
+  }, [authLoading, role, load, session]);
 
   useEffect(() => {
     if (openSections === null) {
@@ -304,6 +320,7 @@ export default function DonationsPage() {
         externalPresent: snapshot.externalPresent || externalTouched,
       };
       setSnapshot(next);
+      if (isMainAdmin) writeDashboardCache("donations-settings", next);
       setFa(next.fa);
       setEn(next.en);
       setSuggestedInput(next.suggestedInput);
@@ -374,12 +391,7 @@ export default function DonationsPage() {
   };
 
   if (authLoading || role === null || loading) {
-    return (
-      <div dir="rtl" lang="fa" className="py-12 text-center text-sm text-purple-300"
-        role="status" aria-live="polite">
-        در حال بارگذاری حمایت‌ها…
-      </div>
-    );
+    return <DashboardLoading title="حمایت‌ها" />;
   }
 
   if (!isMainAdmin) {

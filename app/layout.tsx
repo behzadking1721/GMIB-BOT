@@ -1,11 +1,10 @@
 import './globals.css';
 import type { Metadata } from 'next';
-import { Inter, Vazirmatn } from 'next/font/google';
+import { Vazirmatn } from 'next/font/google';
 import { AuthProvider } from '@/lib/auth';
 import { Toaster } from '@/components/ui/toaster';
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
-const vazirmatn = Vazirmatn({ subsets: ['arabic'], variable: '--font-vazirmatn' });
+const vazirmatn = Vazirmatn({ subsets: ['arabic'], variable: '--font-vazirmatn', display: 'swap' });
 
 export const metadata: Metadata = {
   title: 'GMIB | اخبار بازار',
@@ -19,7 +18,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="fa">
-      <body className={`${inter.variable} ${vazirmatn.variable} font-sans antialiased`}>
+      <body className={`${vazirmatn.variable} font-sans antialiased`}>
         <AuthProvider>
           {children}
           <Toaster />

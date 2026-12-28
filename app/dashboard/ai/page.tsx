@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, Bot, ChevronDown, Database, Gauge, LockKeyhole,
   RefreshCw, RotateCcw, Search,
@@ -18,6 +18,8 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
+import { DashboardLoading } from "@/components/dashboard-loading";
+import { readDashboardCache, writeDashboardCache } from "@/lib/dashboard-cache";
 import {
   AI_SETTING_KEYS, DEFAULT_AI_CONFIG, normalizeAiConfig,
 } from "@/supabase/functions/_shared/ai/config";
@@ -80,26 +82,30 @@ const STATUS_STYLES: Record<string, string> = {
 
 export default function AiPage() {
   const { toast } = useToast();
-  const { role, loading: authLoading } = useAuth();
+  const { session, role, loading: authLoading } = useAuth();
   const isMainAdmin = role === "main_admin";
-  const [loading, setLoading] = useState(true);
+  const preloadStartedFor = useRef<string | null>(null);
+  const cachedSnapshot = readDashboardCache<DashboardAiFormConfig>("ai-settings");
+  const cachedUsage = readDashboardCache<DashboardAiUsageRow[]>("ai-usage");
+  const cachedCacheCount = readDashboardCache<number>("ai-cache-count");
+  const [loading, setLoading] = useState(!(cachedSnapshot && cachedUsage));
   const [saving, setSaving] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [usageError, setUsageError] = useState<string | null>(null);
   const [cacheError, setCacheError] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<DashboardAiFormConfig>(DEFAULT_FORM);
-  const [enabled, setEnabled] = useState(DEFAULT_FORM.enabled);
-  const [model, setModel] = useState(DEFAULT_FORM.model);
+  const [snapshot, setSnapshot] = useState<DashboardAiFormConfig>(cachedSnapshot ?? DEFAULT_FORM);
+  const [enabled, setEnabled] = useState(cachedSnapshot?.enabled ?? DEFAULT_FORM.enabled);
+  const [model, setModel] = useState(cachedSnapshot?.model ?? DEFAULT_FORM.model);
   const [dailyBudgetInput, setDailyBudgetInput] = useState(
-    String(DEFAULT_FORM.dailyUnitBudget));
+    String(cachedSnapshot?.dailyUnitBudget ?? DEFAULT_FORM.dailyUnitBudget));
   const [perUserLimitInput, setPerUserLimitInput] = useState(
-    String(DEFAULT_FORM.perUserDailyLimit));
-  const [summaryEnabled, setSummaryEnabled] = useState(DEFAULT_FORM.summaryEnabled);
-  const [whyEnabled, setWhyEnabled] = useState(DEFAULT_FORM.whyEnabled);
-  const [qaEnabled, setQaEnabled] = useState(DEFAULT_FORM.qaEnabled);
-  const [usage, setUsage] = useState<DashboardAiUsageRow[]>([]);
+    String(cachedSnapshot?.perUserDailyLimit ?? DEFAULT_FORM.perUserDailyLimit));
+  const [summaryEnabled, setSummaryEnabled] = useState(cachedSnapshot?.summaryEnabled ?? DEFAULT_FORM.summaryEnabled);
+  const [whyEnabled, setWhyEnabled] = useState(cachedSnapshot?.whyEnabled ?? DEFAULT_FORM.whyEnabled);
+  const [qaEnabled, setQaEnabled] = useState(cachedSnapshot?.qaEnabled ?? DEFAULT_FORM.qaEnabled);
+  const [usage, setUsage] = useState<DashboardAiUsageRow[]>(cachedUsage ?? []);
   const [usageTruncated, setUsageTruncated] = useState(false);
-  const [cacheCount, setCacheCount] = useState<number | null>(null);
+  const [cacheCount, setCacheCount] = useState<number | null>(cachedCacheCount);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<AiUsageStatusGroup>("all");
   const [taskFilter, setTaskFilter] = useState("all");
@@ -132,22 +138,27 @@ export default function AiPage() {
   const changedRows = currentForm
     ? changedAiSettingRows(snapshot, currentForm) : [];
 
-  const load = useCallback(async () => {
-    if (!isMainAdmin) {
+  const load = useCallback(async (preload = false) => {
+    if (!isMainAdmin && !preload) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!readDashboardCache("ai-settings")) setLoading(true);
     setSettingsError(null);
     setUsageError(null);
     setCacheError(null);
-    const [settingsResult, usageResult, cacheResult] = await Promise.all([
+    const [settingsResult, usageResult, recentResult, cacheResult] = await Promise.all([
       supabase.from("app_settings").select("key, value")
         .in("key", [...AI_SETTING_KEYS]),
       supabase.from("ai_usage_events")
         .select("id,day_utc,provider,model,task,status,estimated_units,input_tokens,output_tokens,error_code,created_at")
+        .eq("day_utc", todayUtc)
         .order("created_at", { ascending: false })
         .limit(1000),
+      supabase.from("ai_usage_events")
+        .select("id,day_utc,provider,model,task,status,estimated_units,input_tokens,output_tokens,error_code,created_at")
+        .order("created_at", { ascending: false })
+        .limit(100),
       supabase.from("ai_cache").select("cache_key", { count: "exact", head: true }),
     ]);
 
@@ -166,6 +177,7 @@ export default function AiPage() {
         qaEnabled: config.tasks.grounded_qa,
       };
       setSnapshot(next);
+      if (isMainAdmin) writeDashboardCache("ai-settings", next);
       setEnabled(next.enabled);
       setModel(next.model);
       setDailyBudgetInput(String(next.dailyUnitBudget));
@@ -175,14 +187,19 @@ export default function AiPage() {
       setQaEnabled(next.qaEnabled);
     }
 
-    if (usageResult.error) {
+    if (usageResult.error || recentResult.error) {
       setUsage([]);
       setUsageTruncated(false);
       setUsageError(
         "مصرف هوش مصنوعی بارگذاری نشد؛ آمار صفر نمایش داده نمی‌شود تا گمراه‌کننده نباشد.");
     } else {
-      const rows = (usageResult.data ?? []) as unknown as DashboardAiUsageRow[];
+      const merged = new Map<string, DashboardAiUsageRow>();
+      for (const row of [...(recentResult.data ?? []), ...(usageResult.data ?? [])] as unknown as DashboardAiUsageRow[]) {
+        merged.set(row.id, row);
+      }
+      const rows = Array.from(merged.values()).sort((a, b) => b.created_at.localeCompare(a.created_at));
       setUsage(rows);
+      if (isMainAdmin) writeDashboardCache("ai-usage", rows);
       setUsageTruncated(rows.length >= 1000);
     }
 
@@ -191,13 +208,22 @@ export default function AiPage() {
       setCacheError("تعداد خروجی‌های کش بارگذاری نشد؛ صفر جعلی نمایش داده نمی‌شود.");
     } else {
       setCacheCount(cacheResult.count ?? 0);
+      if (isMainAdmin) writeDashboardCache("ai-cache-count", cacheResult.count ?? 0);
     }
     setLoading(false);
   }, [isMainAdmin]);
 
   useEffect(() => {
-    if (!authLoading && role !== null) void load();
-  }, [authLoading, role, load]);
+    // Start the data queries while the role query is still running. RLS
+    // protects the data and nothing renders until main_admin is verified.
+    const userId = session?.user?.id;
+    if (!authLoading && userId && role === null && preloadStartedFor.current !== userId) {
+      preloadStartedFor.current = userId;
+      void load(true);
+    } else if (!authLoading && role !== null && preloadStartedFor.current !== userId) {
+      void load();
+    }
+  }, [authLoading, role, load, session]);
 
   useEffect(() => {
     if (openSections === null) {
@@ -281,12 +307,7 @@ export default function AiPage() {
   };
 
   if (authLoading || role === null || loading) {
-    return (
-      <div dir="rtl" lang="fa" className="py-12 text-center text-sm text-purple-300"
-        role="status" aria-live="polite">
-        در حال بارگذاری هوش مصنوعی…
-      </div>
-    );
+    return <DashboardLoading title="هوش مصنوعی" />;
   }
 
   if (!isMainAdmin) {

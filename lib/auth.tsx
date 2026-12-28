@@ -101,10 +101,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => { mounted = false; sub.subscription.unsubscribe(); };
   }, []);
 
+  const sessionUserId = session?.user?.id ?? null;
   useEffect(() => {
     let mounted = true;
-    setRole(null);
-    if (!session?.user) return () => { mounted = false; };
+    if (!sessionUserId) {
+      setRole(null);
+      return () => { mounted = false; };
+    }
+    // Reuse the last verified role for this same account so tab changes do
+    // not wait for another profiles query; it is refreshed below anyway.
+    try {
+      const cached = window.sessionStorage.getItem(`gmib-role:${sessionUserId}`);
+      if (cached === "main_admin" || cached === "group_admin") setRole(cached);
+      else setRole(null);
+    } catch { setRole(null); }
 
     if (isDemoMode) {
       setRole("main_admin");
@@ -113,16 +123,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     void (async () => {
       try {
-        const { data, error } = await supabase.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+        const { data, error } = await supabase.from("profiles").select("role").eq("id", sessionUserId).maybeSingle();
         if (!mounted) return;
         if (error) console.error("Unable to load account role:", error.message);
-        setRole(data?.role ?? "group_admin");
+        const nextRole = data?.role ?? "group_admin";
+        setRole(nextRole);
+        try { window.sessionStorage.setItem(`gmib-role:${sessionUserId}`, nextRole); } catch { /* optional */ }
       } catch (error) {
         if (mounted) { console.error("Unable to load account role:", error); setRole("group_admin"); }
       }
     })();
     return () => { mounted = false; };
-  }, [session]);
+  }, [sessionUserId]);
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
