@@ -72,6 +72,21 @@ describe("forex report calendar and summary", () => {
     expect(text).toContain("🟠 اثر متوسط");
     expect(text).toContain("۳۰ دقیقه مانده");
   });
+  it("always shows forex calendar section, explicitly empty when no red/orange", () => {
+    const text = formatReport("forex", {
+      metrics: [], summary: "", dataQuality: "delayed",
+      lastUpdated: now.toISOString(), generatedAt: now.toISOString(), timeZone: "Asia/Tehran",
+      dataPoints: [{ symbol: "DXY", label: { fa: "شاخص دلار", en: "Dollar index" }, value: 106.36, changePct: 0.14, decimals: 2, source: "ECB via Frankfurter", quality: "delayed", asOf: now.toISOString() }],
+      news: [
+        { title: "Trump says Cuba attacks were successful", ai_headline: "ترامپ: حمله به کوبا کاملاً موفق بود", ai_origin: "ai", url: "https://a.test/1", source_name: "ForexLive", published_at: now.toISOString() },
+        { title: "Trump: another attack on Cuba is possible", ai_headline: "ترامپ: حمله دیگری به کوبا ممکن است انجام شود", ai_origin: "ai", url: "https://a.test/2", source_name: "ForexLive", published_at: now.toISOString() },
+      ],
+      economicEvents: [],
+    }, "fa");
+    expect(text).toContain("رویدادهای مهم امروز و پیش‌رو");
+    expect(text).toContain("رویداد قرمز یا نارنجی پیش‌رو");
+    expect(text.match(/کوبا/g)).toHaveLength(1);
+  });
   it("dedupes similar Cuba and yen stories", () => {
     const items = [
       { title: "Trump: Another attack on Cuba is possible", url: "https://a.test/1", importance: 5, published_at: now.toISOString() },

@@ -66,8 +66,13 @@ export function validateAiOutput(
   if (input.language === "fa") {
     // Gibberish guard: invented compounds seen live, repeated words, and
     // numbers that do not exist in the source document.
-    const GIBBERISH = /(فدرال\s*سوزن|سودآوری\s+فدرال|سوزن\s+درصدی|فورچس|یان\s+ژاپن|احتمالاً\s+است|بازخوردی\s+نشان\s+ندهد)/;
+    const GIBBERISH = /(فدرال\s*سوزن|سودآوری\s+فدرال|سوزن\s+درصدی|فورچس|یان\s+ژاپن|یون\s+به\s+پایین|احتمالاً\s+است|بازخوردی\s+نشان\s+ندهد)/;
     if (GIBBERISH.test(text) || (headline && GIBBERISH.test(headline))) {
+      throw new Error("ai_output_gibberish");
+    }
+    const sourceText = input.documents.map((d) => `${d.title} ${d.summary ?? ""}`).join(" ");
+    if (/\b(yen|jpy|japanese yen)\b/i.test(sourceText) &&
+        /(?:^|\s)یون(?:\s|$)/.test(`${headline} ${text}`)) {
       throw new Error("ai_output_gibberish");
     }
     const words = text.split(/\s+/);

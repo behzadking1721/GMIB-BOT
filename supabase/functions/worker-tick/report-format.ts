@@ -404,6 +404,37 @@ export function formatReport(type: Market, data: ReportData, lang: "fa" | "en"):
   return cut.slice(0, cut.lastIndexOf("\n"));
 }
 
+function semanticNewsTokens(item: NewsItem): Set<string> {
+  const stop = new Set(["ترامپ", "گفت", "اعلام", "کرد", "ممکن", "است", "دوباره", "دیگر", "انجام", "شود", "خواهد", "بود", "برای", "این", "که", "با", "به", "از", "در", "را"]);
+  const synonyms: Record<string, string> = {
+    "حملات": "حمله", "حمله‌ای": "حمله", "حملهٔ": "حمله",
+    "موفق": "موفق", "کاملاً": "کاملا",
+  };
+  const text = `${item.ai_headline ?? ""} ${item.title}`
+    .toLowerCase().replace(/[^a-z0-9\u0600-\u06ff ]+/g, " ");
+  return new Set(text.split(/\s+/)
+    .map((token) => synonyms[token] ?? token)
+    .filter((token) => token.length > 2 && !stop.has(token)));
+}
+
+function dedupeSemanticNews(news: NewsItem[]): NewsItem[] {
+  const selected: NewsItem[] = [];
+  for (const item of news) {
+    const tokens = semanticNewsTokens(item);
+    const duplicate = selected.some((chosen) => {
+      const other = semanticNewsTokens(chosen);
+      const shared = Array.from(tokens).filter((token) => other.has(token));
+      // Same place + action (e.g. Cuba + attack) is one story even when
+      // one headline says "successful" and the next says "another possible".
+      const samePlaceAction = shared.includes("کوبا") && shared.includes("حمله");
+      return samePlaceAction ||
+        (shared.length >= 3 && shared.length / Math.max(1, Math.min(tokens.size, other.size)) >= 0.55);
+    });
+    if (!duplicate) selected.push(item);
+  }
+  return selected;
+}
+
 function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimit: number): string {
   const identity = MARKET_IDENTITY[type];
   const timeZone = data.timeZone || "Asia/Tehran";
@@ -415,7 +446,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
         /[\u0600-\u06ff]/.test(item.ai_origin !== "fallback" ? item.ai_headline ?? "" : "") ||
         /[\u0600-\u06ff]/.test(item.title))
     : data.news;
-  const shownNews = eligibleNews.slice(0, newsLimit);
+  const shownNews = dedupeSemanticNews(eligibleNews).slice(0, newsLimit);
   const symbols = new Set((data.dataPoints ?? []).map((point) => point.symbol));
   const title = type === "commodities" && symbols.has("XAUUSD") && !symbols.has("BRENT")
     ? (lang === "fa" ? "طلا | گزارش بازار" : "Gold | Market snapshot")
@@ -481,8 +512,8 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
     sections.push(lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable market data is available.");
   }
 
-  if (data.economicEvents?.length) {
-    const eventCards = data.economicEvents.slice(0, 6).map((event) => {
+  if (type === "forex" || data.economicEvents?.length) {
+    const eventCards = (data.economicEvents ?? []).slice(0, 6).map((event) => {
       const name = lang === "fa" && event.titleFa ? event.titleFa : event.title;
       const url = safeUrl(event.url);
       const source = displaySourceName(event.sourceName) || event.sourceName;
@@ -501,10 +532,14 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       return `${isolateAuto(IMPACT_LABEL[event.impact][lang])} · ${flag(event.currency)} ${isolateLtr(escapeHtml(event.currency))} · ${isolateAuto(escapeHtml(dateTime(event.startsAt, lang, timeZone)))} (${isolateAuto(escapeHtml(zoneLabel))}) · ${isolateAuto(escapeHtml(relative))}\n` +
         `${isolateAuto(escapeHtml(name))}${figures.length ? `\n${figures.join(" · ")}` : ""}\n${sourceText}`;
     });
-    const official = data.economicEvents.some((e) => e.provider === "official");
+    const official = (data.economicEvents ?? []).some((e) => e.provider === "official");
     sections.push(
       `<b>${lang === "fa" ? "📅 رویدادهای مهم امروز و پیش‌رو" : "📅 Important events today & ahead"}</b>\n\n` +
-        `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>` +
+        (eventCards.length
+          ? `<blockquote expandable>${eventCards.join("\n\n")}</blockquote>`
+          : (lang === "fa"
+            ? "رویداد قرمز یا نارنجی پیش‌رو در بازه بررسی‌شده نداریم."
+            : "No upcoming red or orange event in the checked window.")) +
         (official ? `\n\n${lang === "fa" ? "تقویم رسمی؛ بدون پیش‌بینی تحلیلگران" : "Official calendar; no consensus forecast"}` : ""),
     );
   }

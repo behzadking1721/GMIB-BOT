@@ -149,6 +149,14 @@ describe("AI cache, validation and fallback", () => {
       insufficient_evidence: false,
     }), summaryInput)).toThrow(/gibberish|invented_number/);
     expect(() => validateAiOutput(JSON.stringify({
+      text: "یون به پایین‌ترین سطح پنج ماهه رسید و بازار فارکس واکنش نشان داد.",
+      headline: "یون به پایین‌ترین سطح رسید", source_ids: ["yen-doc"],
+      insufficient_evidence: false,
+    }), {
+      ...summaryInput,
+      documents: [{ id: "yen-doc", title: "Yen hits 5-month low", summary: "Japanese yen weakened.", sourceName: "Investing.com", url: "https://example.com/yen" }],
+    })).toThrow(/gibberish/);
+    expect(() => validateAiOutput(JSON.stringify({
       text: "بیت‌کوین به ۹۸۷۶۵ دلار رسید و بازار آرام شد.",
       headline: "بیت‌کوین بالا رفت", source_ids: [doc.id],
       insufficient_evidence: false,
