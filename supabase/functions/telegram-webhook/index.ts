@@ -2855,14 +2855,24 @@ async function handleSettingsCallback(q: any): Promise<void> {
     }
     await renderSettings(chatId, messageId, "markets");
   } else if (page === "togglebreaking") {
-    await db.from("chats").update({ breaking_news_enabled: row.breaking_news_enabled === false }).eq("id", row.id);
+    const nextBreaking = row.breaking_news_enabled === false;
+    const cfg = normalizeAlertSettings(row.alert_settings, nextBreaking);
+    await db.from("chats").update({
+      breaking_news_enabled: nextBreaking,
+      alert_settings: alertSettingsToJson(cfg),
+    }).eq("id", row.id);
     await renderSettings(chatId, messageId, "alerts");
   } else if (["togglecalendar", "togglesharp", "togglepin", "togglecalpin"].includes(page)) {
     const cfg = normalizeAlertSettings(row.alert_settings, row.breaking_news_enabled !== false);
     if (page === "togglecalendar") cfg.calendarEnabled = !cfg.calendarEnabled;
     if (page === "togglesharp") cfg.sharpMovesEnabled = !cfg.sharpMovesEnabled;
     if (page === "togglepin") cfg.pinImportant = !cfg.pinImportant;
-    if (page === "togglecalpin") cfg.pinRedCalendarEvents = !cfg.pinRedCalendarEvents;
+    if (page === "togglecalpin") {
+      cfg.pinRedCalendarEvents = !cfg.pinRedCalendarEvents;
+      // The pin is part of calendar alerts: turning it on must not leave
+      // a silently disconnected switch behind a disabled calendar.
+      if (cfg.pinRedCalendarEvents) cfg.calendarEnabled = true;
+    }
     await db.from("chats").update({ alert_settings: alertSettingsToJson(cfg) }).eq("id", row.id);
     await renderSettings(chatId, messageId, "alerts");
   } else if (page === "scheduleadd") {

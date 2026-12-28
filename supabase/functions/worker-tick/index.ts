@@ -1304,8 +1304,7 @@ async function processCalendarPins(
     const timeZone = chat.timezone || "Asia/Tehran";
     const settings = normalizeAlertSettings(chat.alert_settings, chat.breaking_news_enabled !== false);
     const enabledMarkets = normalizeEnabledMarkets(chat.enabled_markets);
-    const optedIn = settings.pinRedCalendarEvents && settings.calendarEnabled &&
-      enabledMarkets.includes("forex");
+    const optedIn = settings.pinRedCalendarEvents && settings.calendarEnabled;
     const selection = optedIn
       ? selectCalendarPinEvent(events, enabledMarkets, commodityAssets(chat.asset_preferences), now)
       : null;
