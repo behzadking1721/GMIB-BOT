@@ -137,7 +137,7 @@ describe("Phase B group schedule and language/time", () => {
     expect(callbacks(keyboard)).toContain("gmib:togglescheduletime:crypto:0800");
     expect(callbacks(keyboard)).toContain("gmib:togglescheduletime:crypto:2000");
     expect(callbacks(keyboard)).not.toContain("gmib:toggleschedule:crypto");
-    expect(telegramSettingsText("fa", "schedule", row)).toContain("هر ساعت را جدا");
+    expect(telegramSettingsText("fa", "schedule", row)).toContain("روی هر ساعت بزن");
   });
 
   it("keeps language and local time on one settings page", () => {
@@ -145,7 +145,7 @@ describe("Phase B group schedule and language/time", () => {
     expect(labels(keyboard)).toContain("فارسی");
     expect(labels(keyboard)).toContain("English");
     expect(labels(keyboard)).toContain("تهران");
-    expect(telegramSettingsText("fa", "language", row)).toContain("زبان و منطقهٔ زمانی");
+    expect(telegramSettingsText("fa", "language", row)).toContain("زبان و ساعت");
   });
 });
 

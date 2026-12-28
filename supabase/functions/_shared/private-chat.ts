@@ -485,7 +485,7 @@ export function privateSettingsKeyboard(
   const fa = lang === "fa";
   const rows: PrivateButton[][] = [
     [
-      button(fa ? "🌐 زبان و منطقهٔ زمانی" : "🌐 Language & time zone", { action: "language" }),
+      button(fa ? "🌐 زبان و ساعت" : "🌐 Language & time zone", { action: "language" }),
       button(fa ? "📌 بازار محبوب" : "📌 Favorite market", { action: "markets" }),
     ],
   ];
@@ -623,7 +623,7 @@ export function privateHelpText(
     return fa
       ? [
           "<b>⚙️ راهنمای مدیران</b>",
-          "<code>/settings</code> — بازارها، ساعت‌های گزارش، هشدارها، زبان و منطقهٔ زمانی",
+          "<code>/settings</code> — بازارها، ساعت‌های گزارش، هشدارها، زبان و ساعت",
           "<code>/report</code> — گزارش فوری",
           "<code>/ask سؤال</code> — پاسخ هوش مصنوعی در همان گروه",
           "برای منبع شخصی و تنظیم دقیق‌تر، گروه یا کانال را از داشبورد وصل کن. اتصال کانال در <b>افزودن GMIB</b> توضیح داده شده است.",
