@@ -436,8 +436,8 @@ export function privateAddText(lang: PrivateLang): string {
       ].join("\n\n")
     : [
         "<b>➕ افزودن GMIB</b>",
-        "GMIB را به گروه یا کانالت اضافه کن، کریپتو، فارکس، طلا یا نفت را انتخاب کن و خبر و قیمت را خودکار بگیر. همه قابلیت‌ها رایگان‌اند.",
-        "مدیر کانال: بعد از افزودن GMIB به‌عنوان مدیر کانال، اینجا با <code>/setup @yourchannel</code> راه‌اندازی کن. برای اتصال کانال به داشبورد هم اینجا بفرست: <code>/claimchannel CODE @yourchannel</code>",
+        "GMIB را به گروه یا کانالت اضافه کن، بازار را انتخاب کن و خبر و قیمت را خودکار بگیر. همه‌چیز رایگان است.",
+        "مدیر کانال: اول GMIB را مدیر کانال کن، بعد اینجا بفرست: <code>/setup @yourchannel</code>\nبرای اتصال به داشبورد: <code>/claimchannel CODE @yourchannel</code>",
       ].join("\n\n");
 }
 
@@ -581,8 +581,8 @@ export function privateHelpText(
     return fa
       ? [
           "<b>💹 قیمت، خبر و پرسش</b>",
-          "• <b>قیمت‌ها</b> و <b>خبرها</b>: بازار را انتخاب کن؛ در صفحه نتیجه می‌توانی به‌روزرسانی کنی یا بازار را عوض کنی.",
-          "• <b>از GMIB بپرس</b>: سؤالت را بدون دستور بنویس. پاسخ فقط بر اساس خبرها و منبع‌های GMIB است.",
+          "• <b>قیمت‌ها</b> و <b>خبرها</b>: بازار را انتخاب کن؛ بعد می‌توانی تازه‌اش کنی یا بازار را عوض کنی.",
+          "• <b>از GMIB بپرس</b>: سؤالت را ساده بنویس. جواب فقط از خبرها و منبع‌های GMIB می‌آید.",
           "• اسم دارایی هم کار می‌کند؛ مثل <b>BTC</b>، <b>طلا</b> یا <b>EUR/USD</b>.",
           "• زیر خبرها، دکمه‌های <b>چرا مهم است؟ ۱/۲/۳</b> توضیح کوتاه همان خبر را می‌دهند.",
         ].join("\n\n")
@@ -598,9 +598,9 @@ export function privateHelpText(
     return fa
       ? [
           "<b>➕ افزودن به گروه/کانال</b>",
-          "از <b>افزودن GMIB</b>، ربات را به گروه یا کانال اضافه کن و بازار را انتخاب کن. گزارش‌ها ساعت ۰۸:۰۰ و ۲۰:۰۰ به وقت محلی گروه شروع می‌شوند.",
-          "در کانال پیام راه‌اندازی برای اعضا ارسال نمی‌شود؛ مدیر در چت خصوصی تنظیم می‌کند.",
-          "مدیر کانال بعد از افزودن ربات به‌عنوان مدیر، اینجا می‌فرستد: <code>/setup @yourchannel</code>",
+          "از <b>افزودن GMIB</b>، ربات را به گروه یا کانال اضافه کن و بازار را انتخاب کن. گزارش‌ها ساعت ۰۸:۰۰ و ۲۰:۰۰ به وقت همان چت می‌آیند.",
+          "در کانال پیام راه‌اندازی برای اعضا نمی‌رود؛ مدیر در چت خصوصی تنظیم می‌کند.",
+          "مدیر کانال بعد از مدیرکردن ربات، اینجا می‌فرستد: <code>/setup @yourchannel</code>",
         ].join("\n\n")
       : [
           "<b>➕ Add to a group/channel</b>",
@@ -613,10 +613,10 @@ export function privateHelpText(
     return fa
       ? [
           "<b>⚙️ راهنمای مدیران</b>",
-          "<code>/settings</code> — بازارها، ساعت‌های گزارش، هشدارها و زبان",
-          "<code>/report</code> — گزارش فوری",
+          "<code>/settings</code> — بازارها، ساعت گزارش، هشدارها، منبع خبر و زبان",
+          "<code>/report</code> — گزارش همین حالا",
           "<code>/ask سؤال</code> — پاسخ هوش مصنوعی در همان گروه",
-          "برای منبع شخصی و تنظیم دقیق‌تر، گروه یا کانال را از داشبورد وصل کن. اتصال کانال در <b>افزودن GMIB</b> توضیح داده شده است.",
+          "منبع خبر را از <b>تنظیمات ← منبع خبر</b> اضافه کن. برای تنظیم‌های بیشتر، داشبورد هم هست.",
         ].join("\n\n")
       : [
           "<b>⚙️ Admin help</b>",
@@ -629,7 +629,7 @@ export function privateHelpText(
   return fa
     ? [
         "<b>⭐ حمایت و پرداخت</b>",
-        "GMIB برای همه رایگان است. حمایت با استارز تلگرام (Telegram Stars) داوطلبانه است و هیچ قابلیت اضافه‌ای را فعال نمی‌کند.",
+        "GMIB برای همه رایگان است. حمایت با استارز تلگرام داوطلبانه است و قابلیت اضافه‌ای فعال نمی‌کند.",
         "برای حمایت، شرایط و بازپرداخت یا پشتیبانی پرداخت، از <b>تنظیمات من</b> استفاده کن یا <code>/support</code> را بفرست.",
       ].join("\n\n")
     : [
@@ -666,7 +666,7 @@ export function privateHelpKeyboard(
 
 export function privateAskPromptText(lang: PrivateLang): string {
   return lang === "fa"
-    ? "🤖 سؤالت را همین‌جا بنویس؛ مثلاً:\n<b>چرا امروز طلا حرکت کرده؟</b>\n\nفقط بر اساس خبر و منبع‌های GMIB جواب می‌دهم؛ توصیه معامله نمی‌دهم."
+    ? "🤖 سؤالت را همین‌جا بنویس؛ مثلاً:\n<b>چرا امروز طلا حرکت کرده؟</b>\n\nفقط از خبر و منبع‌های GMIB جواب می‌دهم؛ توصیه معامله نمی‌دهم."
     : "🤖 Write your question here, for example:\n<b>Why is gold moving today?</b>\n\nI answer only from GMIB headlines and sources; no trading advice.";
 }
 
@@ -775,23 +775,23 @@ export function privateGroupRedirectText(
   }
   switch (kind) {
     case "support":
-      return "⭐ حمایت داوطلبانه در چت خصوصی انجام می‌شود تا گروه شلوغ نشود.";
+      return "⭐ حمایت داوطلبانه در چت خصوصی است تا گروه شلوغ نشود.";
     case "terms":
       return "📜 شرایط حمایت و بازپرداخت در چت خصوصی GMIB است.";
     case "paysupport":
-      return "🧾 پشتیبانی پرداخت و درخواست بازپرداخت در چت خصوصی GMIB انجام می‌شود.";
+      return "🧾 پشتیبانی پرداخت و بازپرداخت در چت خصوصی GMIB است.";
     case "menu":
     case "help":
       return "💬 برای قیمت، خبر، تقویم و راهنما وارد چت خصوصی GMIB شو.";
     default:
-      return "💬 برای اینکه گروه شلوغ نشود، قیمت، خبر و تقویم را در چت خصوصی GMIB بگیر.";
+      return "💬 برای شلوغ‌نشدن گروه، قیمت، خبر و تقویم را در چت خصوصی GMIB بگیر.";
   }
 }
 
 const QUALITY: Record<DataQuality, { fa: string; en: string }> = {
   live: { fa: "🟢 زنده", en: "🟢 Live" },
   delayed: { fa: "🟡 با تأخیر", en: "🟡 Delayed" },
-  unavailable: { fa: "🔴 در دسترس نیست", en: "🔴 Unavailable" },
+  unavailable: { fa: "🔴 فعلاً نیست", en: "🔴 Unavailable" },
 };
 
 function safeHttpsUrl(value: string | undefined | null): string | null {
@@ -843,7 +843,7 @@ function privateFooter(market: PrivateMarket, lang: PrivateLang): string {
     ? `${label.hashtagFa} #اخبار_بازار #GMIB`
     : `${label.hashtagEn} #MarketNews #GMIB`;
   return `${label.square} <b>GMIB | ${lang === "fa" ? "اخبار بازار" : "Market News"}</b> · ` +
-    `${lang === "fa" ? "این پیام صرفاً اطلاع‌رسانی است و توصیهٔ خرید یا فروش نیست" : "Information only, not buy/sell advice"}\n${hashtags}`;
+    `${lang === "fa" ? "فقط برای اطلاعه؛ توصیه خرید یا فروش نیست" : "Information only, not buy/sell advice"}\n${hashtags}`;
 }
 
 function direction(changePct: number | null): string {
@@ -886,7 +886,7 @@ export function formatPrivatePrices(args: {
     const asset = PRIVATE_ASSETS.find((item) => item.symbol === point.symbol.toUpperCase());
     const name = asset?.label[lang] ?? point.label[lang];
     if (point.value === null || point.quality === "unavailable") {
-      return `⚪ ${isolateAuto(escapeTelegramHtml(name))} · ${lang === "fa" ? "قیمت به‌روز در دسترس نیست" : "Fresh data unavailable"}`;
+      return `⚪ ${isolateAuto(escapeTelegramHtml(name))} · ${lang === "fa" ? "قیمت تازه نداریم" : "Fresh data unavailable"}`;
     }
     const change = point.changePct === null || !Number.isFinite(point.changePct)
       ? ""
@@ -919,7 +919,7 @@ export function formatPrivatePrices(args: {
     ...(holiday.closed ? [marketHolidayBanner(lang, market)] : []),
     cards.length
       ? `<blockquote>${cards.join("\n\n")}</blockquote>${meta ? `\n\n${meta}` : ""}`
-      : (lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable price data is available."),
+      : (lang === "fa" ? "داده مطمئنی الان نداریم." : "No reliable price data is available."),
   ];
   for (const attribution of Array.from(new Set(args.attributions ?? []))) {
     sections.push(isolateLtr(escapeTelegramHtml(attribution)));
@@ -972,12 +972,12 @@ export function formatPrivateNews(args: {
     `${label.square} 📰 <b><u>${escapeTelegramHtml(title)}</u></b>`,
     ...(cards.length
       ? [`${lang === "fa"
-          ? "برای توضیح کوتاه، شمارهٔ خبر را در دکمه‌های «چرا مهم است؟» انتخاب کن."
+          ? "برای توضیح کوتاه، شماره خبر را در دکمه‌های «چرا مهم است؟» بزن."
           : "Tap a numbered Why? button for a short explanation."}`]
       : []),
     cards.length
       ? `<blockquote expandable>${cards.join("\n\n")}</blockquote>`
-      : (lang === "fa" ? "خبر تازه و مرتبطی پیدا نشد." : "No fresh relevant headlines were found."),
+      : (lang === "fa" ? "خبر تازه و مرتبطی پیدا نکردم." : "No fresh relevant headlines were found."),
     privateFooter(market, lang),
   ].join("\n\n"), lang));
 }
@@ -1046,14 +1046,14 @@ export function formatPrivateCalendar(args: {
   });
   const empty = args.active === false
     ? (lang === "fa"
-        ? "تقویم رسمی فعلاً فعال نیست؛ رویداد ساختگی نمایش نمی‌دهیم."
+        ? "تقویم رسمی فعلاً فعال نیست؛ رویداد ساختگی نشان نمی‌دهیم."
         : "The official calendar is not active right now; we do not show invented events.")
-    : (lang === "fa" ? "رویداد مهم پیش‌رویی در فهرست فعلی نیست." : "No major upcoming event is in the current list.");
+    : (lang === "fa" ? "رویداد مهمی در راه نیست." : "No major upcoming event is in the current list.");
   return fitTelegramMessage(normalizeTelegramMessage([
     `🟪 🗓 <b><u>${lang === "fa" ? "تقویم اقتصادی رسمی" : "Official economic calendar"}</u></b>`,
     cards.length ? `<blockquote expandable>${cards.join("\n\n")}</blockquote>` : empty,
     `${lang === "fa"
-      ? `ساعت‌ها به وقت ${timezoneLabel(timezone, lang)} هستند · منابع رسمی؛ بدون پیش‌بینی تحلیلگران`
+      ? `ساعت‌ها به وقت ${timezoneLabel(timezone, lang)} هستند · منبع رسمی، بدون پیش‌بینی تحلیلگرها`
       : `Times are ${timezoneLabel(timezone, lang)} time · Official sources; no consensus forecast`}`,
     privateFooter("economy", lang),
   ].join("\n\n"), lang));

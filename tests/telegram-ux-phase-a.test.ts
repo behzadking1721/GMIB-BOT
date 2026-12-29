@@ -77,7 +77,7 @@ describe("market holiday guard", () => {
   });
 
   it("uses the exact Persian and English labels with change-basis notes", () => {
-    expect(marketHolidayBanner("fa", "gold")).toContain("بازار تعطیل است؛ آخرین قیمت پیش از تعطیلی");
+    expect(marketHolidayBanner("fa", "gold")).toContain("بازار بسته است؛ آخرین قیمت قبل از تعطیلی");
     expect(marketHolidayBanner("en", "oil")).toContain("Market closed; latest daily price");
     expect(marketHolidayBanner("fa", "forex")).toContain("نه حرکت امروز");
     expect(marketHolidayBanner("en", "oil")).toContain("not today's movement");
@@ -306,7 +306,7 @@ describe("holiday labels in reports and private prices", () => {
 
   it("labels gold/forex/oil reports and downgrades live to delayed", () => {
     const gold = formatReport("commodities", goldData, "fa");
-    expect(gold).toContain("بازار تعطیل است؛ آخرین قیمت پیش از تعطیلی");
+    expect(gold).toContain("بازار بسته است؛ آخرین قیمت قبل از تعطیلی");
     expect(gold).not.toContain("با تأخیر");
     expect(gold).not.toContain("🟢 زنده");
 
@@ -344,7 +344,7 @@ describe("holiday labels in reports and private prices", () => {
       }],
       dataQuality: "delayed",
     }, "fa");
-    expect(oil).toContain("بازار تعطیل است؛ آخرین قیمت روزانه");
+    expect(oil).toContain("بازار بسته است؛ آخرین قیمت روزانه");
     expect(oil).toContain("نه حرکت امروز");
   });
 

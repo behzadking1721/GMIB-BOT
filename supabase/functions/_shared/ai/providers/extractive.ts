@@ -23,7 +23,7 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
   if (!docs.length) {
     return {
       text: fa
-        ? "در خبرهای تازه‌ی GMIB شواهد کافی برای پاسخ مطمئن پیدا نشد."
+        ? "در خبرهای تازه GMIB، خبر مطمئن کافی برای جواب پیدا نکردم."
         : "GMIB's fresh headlines do not contain enough evidence for a reliable answer.",
       sourceIds: [],
       insufficientEvidence: true,
@@ -36,7 +36,7 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
     return {
       headline: fa && !/[\u0600-\u06FF]/.test(doc.title) ? undefined : clean(doc.title, 220),
       text: summary || (fa
-        ? "خلاصه‌ی فارسی این خبر فعلاً در دسترس نیست؛ عنوان و منبع خبر را ببین."
+        ? "خلاصه فارسی این خبر فعلاً نیست؛ تیتر و منبعش را ببین."
         : "A summary is not available yet; see the headline and source."),
       sourceIds: [doc.id],
       insufficientEvidence: !summary,
@@ -47,7 +47,7 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
     const importance = doc.importance ?? 1;
     return {
       text: fa
-        ? `اهمیت این خبر در رتبه‌بندی GMIB ${faNumber(importance)} از ۵ است${doc.isBreaking ? " و به‌عنوان خبر فوری مشخص شده است" : ""}.`
+        ? `اهمیت این خبر از دید GMIB ${faNumber(importance)} از ۵ است${doc.isBreaking ? " و خبر فوری حساب می‌شود" : ""}.`
         : `GMIB ranks this headline ${importance}/5${doc.isBreaking ? " and flags it as breaking" : ""}.`,
       sourceIds: [doc.id],
     };
@@ -57,7 +57,7 @@ export function extractiveFallback(input: AiTaskInput): AiOutput {
     .join("\n");
   return {
     text: fa
-      ? `مرتبط‌ترین خبرهای تازه:\n${headlines}`
+      ? `نزدیک‌ترین خبرهای تازه:\n${headlines}`
       : `Most relevant fresh headlines:\n${headlines}`,
     sourceIds: docs.slice(0, 4).map((doc) => doc.id),
     insufficientEvidence: true,

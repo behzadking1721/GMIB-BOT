@@ -35,7 +35,7 @@ describe("red calendar pin", () => {
     const text = formatCalendarPin({ lang: "fa", event: red, timeText: "دوشنبه ۱۹:۳۰", now });
     expect(text).toContain("۳۰ دقیقه مانده");
     expect(text).toContain("رقم قبلی");
-    expect(text).toContain("پیش‌بینی تحلیلگران نمایش داده نمی‌شود");
+    expect(text).toContain("پیش‌بینی تحلیلگرها را نشان نمی‌دهیم");
     expect(countdownText(red, "fa", now)).toContain("۳۰");
   });
   it("updates every five minutes, then every minute in final ten", () => {

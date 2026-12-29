@@ -79,8 +79,8 @@ export function formatAiTelegramMessage(args: {
   ].filter(Boolean).join("\n\n");
 
   const originNote = result.origin === "fallback"
-    ? (fa ? "پاسخ جایگزین بدون هوش مصنوعی · از سهمیه‌ات کم نشد" : "No AI · your quota was not used")
-    : (fa ? "هوش مصنوعی · ممکن است خطا داشته باشد" : "AI · may contain errors");
+    ? (fa ? "پاسخ ساده از خبرها · سهمیه‌ات کم نشد" : "No AI · your quota was not used")
+    : (fa ? "هوش مصنوعی · ممکنه خطا داشته باشه" : "AI · may contain errors");
   const footer = [
     originNote,
     result.quota ? `🤖 ${isolateLtr(`${result.quota.used}/${result.quota.total}`)}` : "",

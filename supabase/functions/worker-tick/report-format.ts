@@ -165,7 +165,7 @@ const TITLES: Record<Market, { fa: string; en: string }> = {
 const QUALITY: Record<DataQuality, { fa: string; en: string }> = {
   live: { fa: "🟢 زنده", en: "🟢 Live" },
   delayed: { fa: "🟡 با تأخیر", en: "🟡 Delayed" },
-  unavailable: { fa: "🔴 در دسترس نیست", en: "🔴 Unavailable" },
+  unavailable: { fa: "🔴 فعلاً نیست", en: "🔴 Unavailable" },
 };
 const IMPACT_LABEL: Record<EconomicEventItem["impact"], { fa: string; en: string }> = {
   high: { fa: "🔴 اثر بالا", en: "🔴 High impact" },
@@ -270,7 +270,7 @@ function datumCard(
   const note = datum.note?.[lang] ?? "";
   const isCalculatedDxy = datum.symbol.toUpperCase() === "DXY" && /ICE/.test(note);
   if (isCalculatedDxy) {
-    exceptions.push(lang === "fa" ? "محاسباتی؛ شاخص رسمی ICE نیست" : "calculated; not official ICE");
+    exceptions.push(lang === "fa" ? "محاسبه GMIB؛ شاخص رسمی ICE نیست" : "calculated; not official ICE");
   } else {
     if (datum.source !== context.source) exceptions.push(datum.source);
     if (note && note !== context.note) exceptions.push(note);
@@ -285,7 +285,7 @@ function datumCard(
 
   if (datum.value === null || datum.quality === "unavailable") {
     return `⚪ ${escapeHtml(label)} · ` +
-      `${lang === "fa" ? "قیمت به‌روز در دسترس نیست" : "Fresh data unavailable"}${exceptionLine}`;
+      `${lang === "fa" ? "قیمت تازه نداریم" : "Fresh data unavailable"}${exceptionLine}`;
   }
   const unit = datum.unit ? ` ${datum.unit}` : "";
   const change = changeText(datum.changePct);
@@ -575,7 +575,7 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       `<b>${lang === "fa" ? "✨ قیمت‌های امروز" : "✨ Today’s prices"}</b>\n${cards.join("\n")}`,
     );
   } else if (!shownNews.length) {
-    sections.push(lang === "fa" ? "دادهٔ معتبری در دسترس نیست." : "No reliable market data is available.");
+    sections.push(lang === "fa" ? "داده مطمئنی الان نداریم." : "No reliable market data is available.");
   }
 
   if (type === "forex" || data.economicEvents?.length) {
@@ -588,9 +588,9 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
       const source = shortSourceName(event.sourceName) || event.sourceName;
       const sourceText = url ? `<a href="${escapeHtml(url)}">${isolateLtr(escapeHtml(source))}</a>` : isolateLtr(escapeHtml(source));
       const figures: string[] = [];
-      if (event.actual) figures.push(`${lang === "fa" ? "واقعی" : "Actual"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.actual) : event.actual))}`);
+      if (event.actual) figures.push(`${lang === "fa" ? "منتشرشده" : "Actual"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.actual) : event.actual))}`);
       if (event.provider !== "official" && event.forecast) figures.push(`${lang === "fa" ? "پیش‌بینی" : "Forecast"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.forecast) : event.forecast))}`);
-      if (event.previous) figures.push(`${lang === "fa" ? "قبلی" : "Previous"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.previous) : event.previous))}`);
+      if (event.previous) figures.push(`${lang === "fa" ? "رقم قبلی" : "Previous"}: ${isolateAuto(escapeHtml(lang === "fa" ? faDigits(event.previous) : event.previous))}`);
       const minutes = Math.round((new Date(event.startsAt).getTime() - generatedAt.getTime()) / 60_000);
       const relative = minutes > 0
         ? (lang === "fa"

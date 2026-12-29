@@ -338,7 +338,7 @@ export function telegramSettingsKeyboard(
       ),
       toggle(
         alerts.pinRedCalendarEvents,
-        fa ? "پین خبر قرمز" : "Pin red event",
+        fa ? "پین رویداد قرمز" : "Pin red event",
         "gmib:togglecalpin",
       ),
       toggle(
@@ -589,7 +589,7 @@ export function telegramSettingsText(
     const sources = (row._sources ?? []).slice(0, 20);
     const defaultsNote = row.source_selection_mode === "explicit" && sources.length
       ? (fa
-        ? "انتخاب اختصاصی داشبورد فعال است؛ منبع‌های پیش‌فرض جدا از این فهرست‌اند."
+        ? "انتخاب داشبورد فعال است؛ منبع‌های پیش‌فرض جدا از این فهرست‌اند."
         : "The dashboard's exact selection is active; defaults are separate from this list.")
       : (fa
         ? "منبع‌های پیش‌فرض GMIB هم فعال‌اند."
@@ -675,7 +675,7 @@ export function telegramSettingsText(
     alerts.calendarEnabled ? (fa ? "تقویم" : "calendar") : "",
     alerts.sharpMovesEnabled ? (fa ? "جهش یا افت شدید قیمت" : "sharp moves") : "",
     alerts.pinRedCalendarEvents ? (fa ? "پین رویداد قرمز" : "red-event pin") : "",
-    alerts.pinImportant ? (fa ? "پین" : "pin") : "",
+    alerts.pinImportant ? (fa ? "پین هشدار مهم" : "important-alert pin") : "",
   ].filter(Boolean);
 
   if (fa) {

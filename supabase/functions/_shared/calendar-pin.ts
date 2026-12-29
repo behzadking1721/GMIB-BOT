@@ -102,7 +102,7 @@ export function formatCalendarPin(args: {
     rows.push("", `${fa ? "رقم منتشرشده" : "Actual"}: <b>${isolateLtr(escapeHtml(event.actual))}</b>`);
   } else if (released) {
     rows.push("", fa
-      ? "رقم رسمی هنوز در منبع GMIB ثبت نشده است."
+      ? "عدد رسمی هنوز نیامده."
       : "The official figure is not available in GMIB's source yet.");
   }
   if (event.provider !== "official" && event.forecast) {
@@ -121,7 +121,7 @@ export function formatCalendarPin(args: {
   }
   if (event.provider === "official") {
     rows.push("", fa
-      ? "تقویم رسمی؛ درجه اهمیت از دید GMIB است و پیش‌بینی تحلیلگران نمایش داده نمی‌شود."
+      ? "تقویم رسمیه؛ درجه اهمیت از دید GMIB است و پیش‌بینی تحلیلگرها را نشان نمی‌دهیم."
       : "Official calendar; GMIB impact, no consensus forecast.");
   }
   if (args.others?.length) {
