@@ -418,7 +418,7 @@ describe("Telegram AI UX and formatting", () => {
       .toContain("از GMIB بپرس");
     const callback = { action: "why", newsId: doc.id } as const;
     expect(parsePrivateCallback(buildPrivateCallback(callback))).toEqual(callback);
-    expect(JSON.stringify(privateWhyKeyboard("fa", [doc])))
+    expect(JSON.stringify(privateWhyKeyboard("fa", [{ ...doc, ai_headline: "طلا حرکت کرد", ai_origin: "cache" } as any])))
       .toContain("🤖 چرا مهم است؟ ۱");
   });
 
