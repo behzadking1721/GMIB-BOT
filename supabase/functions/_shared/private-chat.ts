@@ -910,7 +910,15 @@ export function privateResultKeyboard(args: {
       ),
     ]);
   }
-  rows.push(privateBackKeyboard(lang, { action: "report" })[0]);
+  if (view === "market") {
+    // A completed private report returns the user to the main page controls
+    // directly under the report, while keeping refresh/favorite actions.
+    rows.push(...privateMenuKeyboard(lang, null, "", {
+      favoriteMarket: prefs.favoriteMarket,
+    }));
+  } else {
+    rows.push(privateBackKeyboard(lang, { action: "report" })[0]);
+  }
   return rows;
 }
 

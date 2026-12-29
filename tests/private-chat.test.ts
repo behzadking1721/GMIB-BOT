@@ -106,6 +106,20 @@ describe("private menu and preferences", () => {
     expect(report.flat().find((button) => button.callback_data === "pv:report:gold")?.text)
       .toContain("⭐");
 
+    const completedReport = privateResultKeyboard({
+      lang: "fa",
+      prefs: { language: "fa", timezone: "Asia/Tehran", favoriteMarket: "gold" },
+      market: "gold",
+      view: "market",
+    });
+    expect(completedReport.slice(-4).map((row) => row.map((button) => button.text))).toEqual([
+      ["📊 گزارش بازار"],
+      ["🤖 از GMIB بپرس", "📅 رویدادهای مهم"],
+      ["➕ افزودن به گروه/کانال"],
+      ["⚙️ تنظیمات من", "❓ راهنما"],
+    ]);
+    expect(completedReport.flat().map((button) => button.text)).not.toContain("🏠 منوی اصلی");
+
     const events = privateEventsKeyboard("fa", "today");
     expect(events.flat().map((button) => button.text).join(" ")).toContain("امروز");
     expect(events.flat().map((button) => button.text).join(" ")).toContain("پیش‌رو");

@@ -162,6 +162,30 @@ describe("slice 5 report design fixtures", () => {
     expect(buttons[1].url).toBe("https://t.me/GMIBBot?start=support");
     expect(JSON.stringify(buttons)).not.toMatch(/منبع قیمت|settings/i);
   });
+
+  it("returns a private report to the main page without changing channel buttons", () => {
+    const privateButtons = buildReportButtons({
+      lang: "fa", botUsername: "GMIBBot", chatType: "private",
+    });
+    expect(privateButtons.map((row) => row.map((button) => button.text))).toEqual([
+      ["↗️ اشتراک‌گذاری", "⭐ حمایت"],
+      ["📊 گزارش بازار"],
+      ["🤖 از GMIB بپرس", "📅 رویدادهای مهم"],
+      ["➕ افزودن به گروه/کانال"],
+      ["⚙️ تنظیمات من", "❓ راهنما"],
+    ]);
+    expect(privateButtons.flat().map((button) => button.callback_data).filter(Boolean)).toEqual([
+      "pv:report", "pv:ask", "pv:events:today", "pv:add", "pv:settings", "pv:help",
+    ]);
+
+    for (const chatType of ["group", "supergroup", "channel"]) {
+      expect(buildReportButtons({
+        lang: "fa", botUsername: "GMIBBot", chatType,
+      }).flat().map((button) => button.text)).toEqual([
+        "↗️ اشتراک‌گذاری", "⭐ حمایت",
+      ]);
+    }
+  });
 });
 
 describe("slice 5.2 visual polish", () => {
