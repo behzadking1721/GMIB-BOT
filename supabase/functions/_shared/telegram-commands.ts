@@ -39,19 +39,19 @@ const DEFAULT_EN: TelegramBotCommand[] = [
 
 const PRIVATE_FA: TelegramBotCommand[] = [
   { command: "start", description: "منوی اصلی" },
-  { command: "price", description: "قیمت‌ها" },
-  { command: "news", description: "خبرها" },
-  { command: "ask", description: "پرسش از GMIB" },
-  { command: "calendar", description: "تقویم اقتصادی" },
+  { command: "report", description: "گزارش بازار" },
+  { command: "ask", description: "از GMIB بپرس" },
+  { command: "events", description: "رویدادهای مهم" },
+  { command: "settings", description: "تنظیمات من" },
   { command: "support", description: "حمایت داوطلبانه" },
   { command: "help", description: "راهنما" },
 ];
 const PRIVATE_EN: TelegramBotCommand[] = [
   { command: "start", description: "Main menu" },
-  { command: "price", description: "Prices" },
-  { command: "news", description: "Headlines" },
+  { command: "report", description: "Market report" },
   { command: "ask", description: "Ask GMIB" },
-  { command: "calendar", description: "Economic calendar" },
+  { command: "events", description: "Key events" },
+  { command: "settings", description: "My settings" },
   { command: "support", description: "Support GMIB" },
   { command: "help", description: "Help" },
 ];

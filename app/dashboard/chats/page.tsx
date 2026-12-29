@@ -193,7 +193,7 @@ export default function ChatsPage() {
     setLoading(true);
     setLoadError(null);
     const [chatResult, scheduleResult, selectionResult, sourceResult, deliveryResult, calendarResult] = await Promise.all([
-      supabase.from("chats").select("*").order("created_at", { ascending: false }),
+      supabase.from("chats").select("*").neq("type", "private").order("created_at", { ascending: false }),
       supabase.from("schedules").select("*").order("report_type"),
       supabase.from("chat_sources").select("chat_id,source_id,enabled"),
       supabase.from("news_sources").select("id,name,owner_id,owner_chat_id,active,kind"),

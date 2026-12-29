@@ -91,7 +91,7 @@ describe("scoped Telegram commands", () => {
     const byScope = (scope: string, languageCode?: string) =>
       sets.find((set) => set.scope.type === scope && set.languageCode === languageCode)!;
     expect(byScope("all_private_chats").commands.map((c) => c.command))
-      .toEqual(["start", "price", "news", "ask", "calendar", "support", "help"]);
+      .toEqual(["start", "report", "ask", "events", "settings", "support", "help"]);
     expect(byScope("all_group_chats").commands.map((c) => c.command)).toEqual(["ask", "help"]);
     expect(byScope("all_chat_administrators").commands.map((c) => c.command))
       .toEqual(["settings", "report", "ask", "help"]);
@@ -221,12 +221,12 @@ describe("group settings Phase A", () => {
 describe("private submenus and back/home", () => {
   const prefs = { language: "fa" as const, timezone: "Asia/Tehran", favoriteMarket: "gold" as const };
 
-  it("moves add/share/channel guidance and support/dashboard one level down", () => {
+  it("keeps add to group/channel and personal settings one level down", () => {
     const add = privateAddKeyboard("fa", buildBotLinks("gmib_bot", "fa"));
     expect(labels(add)).toContain("افزودن به گروه");
     expect(labels(add)).toContain("افزودن به کانال");
-    expect(labels(add)).toContain("اشتراک‌گذاری GMIB");
-    expect(privateAddText("en")).toContain("/claimchannel CODE @yourchannel");
+    expect(labels(add)).not.toContain("اشتراک‌گذاری");
+    expect(privateAddText("en")).not.toContain("/claimchannel");
     expect(privateAddText("fa")).toContain("/setup @yourchannel");
 
     const settings = privateSettingsKeyboard("fa", "https://example.com", {
@@ -234,8 +234,10 @@ describe("private submenus and back/home", () => {
     });
     expect(labels(settings)).toContain("🌐 زبان");
     expect(labels(settings)).not.toContain("زبان و ساعت");
-    expect(labels(settings)).toContain("حمایت از GMIB");
-    expect(labels(settings)).toContain("داشبورد GMIB");
+    expect(labels(settings)).toContain("⭐ حمایت");
+    expect(labels(settings)).not.toContain("داشبورد");
+    expect(labels(settings)).toContain("ساعت گزارش");
+    expect(labels(settings)).toContain("هشدارها");
     expect(privateSettingsText("fa", prefs)).toContain("زبان: <b>فارسی</b>");
     expect(privateSettingsText("fa", prefs)).not.toContain("تهران");
     expect(privateSettingsText("fa", prefs)).not.toContain("Asia/Tehran");

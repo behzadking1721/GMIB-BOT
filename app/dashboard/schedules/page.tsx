@@ -87,6 +87,7 @@ export default function SchedulesPage() {
       supabase
         .from("chats")
         .select("id,title,type,language,timezone,enabled_markets,is_active,onboarding_status,asset_preferences")
+        .neq("type", "private")
         .order("created_at", { ascending: false }),
       supabase
         .from("schedules")

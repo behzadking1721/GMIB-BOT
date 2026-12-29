@@ -24,10 +24,14 @@ import {
   privateAskPromptText, privateBackKeyboard, privateCacheKey,
   privateGroupRedirectText, privateHelpKeyboard, privateHelpText,
   privateLanguageKeyboard, privateMarketKeyboard, privateMenuKeyboard,
-  privateMenuText as privateUserMenuText, privateSettingsKeyboard,
+  privateMenuText as privateUserMenuText, privateSettingsKeyboard, privateReportKeyboard,
+  privateEventsKeyboard, privateTimeText, privateTimeKeyboard, privateTimeAddText,
+  privateTimeAddKeyboard, privateTimeDeleteText, privateTimeDeleteKeyboard,
+  privateAlertsText, privateAlertsKeyboard,
   privateResultKeyboard, privateSettingsText, PRIVATE_MARKET_LABELS,
   type PrivateCallback, type PrivateGroupRedirectKind, type PrivateMarket,
-  type PrivatePreferences, type PrivateView,
+  type PrivatePreferences, type PrivateView, type PrivateEventScope,
+  type PrivateAlertState, type PrivateScheduleItem,
 } from "../_shared/private-chat.ts";
 import {
   buildDonationInvoice, donationCustomAmountKeyboard, donationCustomAmountText,
@@ -98,10 +102,7 @@ function dashboardButton(lang: "fa" | "en", label?: string) {
   };
 }
 function privateErrorKeyboard(lang: "fa" | "en"): any[][] {
-  return [
-    privateBackKeyboard(lang)[0],
-    [dashboardButton(lang, lang === "fa" ? "⚙️ داشبورد مدیر" : "⚙️ Admin dashboard")],
-  ];
+  return [privateBackKeyboard(lang)[0]];
 }
 const markets = MARKETS;
 const marketNames: Record<string, { fa: string; en: string }> = MARKET_LABELS;
@@ -683,7 +684,7 @@ function pendingAiQuestionActive(value: string | null): boolean {
 const PENDING_SCHEDULE_TIME_TTL_MS = 15 * 60_000;
 
 function pendingScheduleTimeActive(value: PendingScheduleTime | null): boolean {
-  if (!value || !markets.includes(value.market as any)) return false;
+  if (!value || (value.market !== "private" && !markets.includes(value.market as any))) return false;
   const requestedAt = new Date(value.requestedAt).getTime();
   return Number.isFinite(requestedAt) &&
     Date.now() - requestedAt <= PENDING_SCHEDULE_TIME_TTL_MS;
@@ -851,6 +852,260 @@ async function sendPrivateMessage(
   return !!sent?.ok;
 }
 
+interface PrivateDeliveryState {
+  chat: any | null;
+  schedules: PrivateScheduleItem[];
+  alerts: PrivateAlertState;
+}
+
+function privateAlertState(chat: any): PrivateAlertState {
+  if (!chat) return { breaking: false, calendar: false, sharp: false };
+  const settings = normalizeAlertSettings(
+    chat.alert_settings,
+    chat.breaking_news_enabled !== false,
+  );
+  return {
+    breaking: settings.breakingEnabled,
+    calendar: settings.calendarEnabled,
+    sharp: settings.sharpMoveEnabled,
+  };
+}
+
+async function loadPrivateDelivery(
+  telegramUserId: number,
+  create = false,
+): Promise<PrivateDeliveryState> {
+  const { data: existing } = await db.from("chats").select("*")
+    .eq("chat_id", telegramUserId).eq("type", "private").maybeSingle();
+  let chat = existing ?? null;
+  if (!chat && create) {
+    const { data, error } = await db.from("chats").insert({
+      chat_id: telegramUserId,
+      type: "private",
+      title: "چت خصوصی GMIB",
+      language: "fa",
+      timezone: "Asia/Tehran",
+      enabled_markets: [],
+      asset_preferences: { commodities: [] },
+      alert_settings: alertSettingsToJson({
+        breakingEnabled: false,
+        calendarEnabled: false,
+        sharpMoveEnabled: false,
+        pinRedCalendarEvents: false,
+        pinImportantAlerts: false,
+      }),
+      breaking_news_enabled: false,
+      is_active: true,
+      onboarding_status: "completed",
+    }).select("*").single();
+    if (error) {
+      const { data: raced } = await db.from("chats").select("*")
+        .eq("chat_id", telegramUserId).eq("type", "private").maybeSingle();
+      chat = raced ?? null;
+    } else {
+      chat = data;
+    }
+  }
+  if (!chat) {
+    return {
+      chat: null,
+      schedules: [],
+      alerts: { breaking: false, calendar: false, sharp: false },
+    };
+  }
+  const { data: schedules } = await db.from("schedules")
+    .select("time_of_day,enabled")
+    .eq("chat_id", chat.id)
+    .order("time_of_day");
+  return {
+    chat,
+    schedules: (schedules ?? []).map((row: any) => ({
+      time_of_day: String(row.time_of_day).slice(0, 5),
+      enabled: row.enabled === true,
+    })),
+    alerts: privateAlertState(chat),
+  };
+}
+
+function privateReportType(prefs: PrivatePreferences): PrivateMarket {
+  return prefs.favoriteMarket === "economy" ? "forex" : prefs.favoriteMarket;
+}
+
+async function syncPrivateDeliveryPrefs(
+  telegramUserId: number,
+  prefs: PrivatePreferences,
+  options: { moveSchedules?: boolean } = {},
+): Promise<PrivateDeliveryState> {
+  const state = await loadPrivateDelivery(telegramUserId, true);
+  if (!state.chat) return state;
+  const market = privateReportType(prefs);
+  const enabledMarkets = market === "gold" || market === "oil"
+    ? ["commodities"]
+    : [market];
+  const assetPreferences = market === "gold"
+    ? { commodities: ["gold"] }
+    : market === "oil"
+      ? { commodities: ["oil"] }
+      : { commodities: [] };
+  await db.from("chats").update({
+    language: prefs.language,
+    timezone: prefs.timezone,
+    enabled_markets: enabledMarkets,
+    asset_preferences: assetPreferences,
+    is_active: true,
+  }).eq("id", state.chat.id);
+  if (options.moveSchedules) {
+    await db.from("schedules").update({
+      report_type: market === "gold" || market === "oil" ? "commodities" : market,
+    }).eq("chat_id", state.chat.id);
+  }
+  return loadPrivateDelivery(telegramUserId);
+}
+
+function nextPrivateRun(time: string, timezone: string): string {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(now);
+  const value = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  const localNow = Date.UTC(
+    value("year"), value("month") - 1, value("day"),
+    value("hour"), value("minute"),
+  );
+  const offset = localNow - Math.floor(now.getTime() / 60_000) * 60_000;
+  const [hour, minute] = time.split(":").map(Number);
+  let localTarget = Date.UTC(
+    value("year"), value("month") - 1, value("day"), hour, minute,
+  );
+  if (localTarget <= localNow) localTarget += 24 * 60 * 60_000;
+  return new Date(localTarget - offset).toISOString();
+}
+
+async function addPrivateScheduleTime(
+  userId: number,
+  prefs: PrivatePreferences,
+  time: string,
+): Promise<string> {
+  const fa = prefs.language === "fa";
+  const displayTime = fa
+    ? time.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])
+    : time;
+  const state = await syncPrivateDeliveryPrefs(userId, prefs);
+  if (!state.chat) {
+    return fa ? "نشد ذخیره کنم؛ دوباره بزن." : "I could not save it; try again.";
+  }
+  const existing = state.schedules.find((item) => item.time_of_day === time);
+  if (existing?.enabled) {
+    return fa
+      ? `✅ ساعت ${displayTime} از قبل روشن بود.`
+      : `✅ ${displayTime} was already on.`;
+  }
+  if (!existing && state.schedules.length >= MAX_REPORT_TIMES_PER_MARKET) {
+    return fa
+      ? `همین ${String(MAX_REPORT_TIMES_PER_MARKET).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])} ساعت کافی است.`
+      : `You already have ${MAX_REPORT_TIMES_PER_MARKET} times.`;
+  }
+  const { error } = await db.from("schedules").upsert({
+    chat_id: state.chat.id,
+    report_type: privateReportType(prefs) === "gold" ||
+        privateReportType(prefs) === "oil"
+      ? "commodities"
+      : privateReportType(prefs),
+    time_of_day: time,
+    enabled: true,
+    next_run_at: nextPrivateRun(time, prefs.timezone),
+  }, { onConflict: "chat_id,report_type,time_of_day", ignoreDuplicates: false });
+  if (error) return fa ? "نشد ذخیره کنم؛ دوباره بزن." : "I could not save it; try again.";
+  return fa
+    ? `✅ گزارش ساعت ${displayTime} روشن شد.`
+    : `✅ Report at ${displayTime} is on.`;
+}
+
+async function togglePrivateScheduleTime(
+  userId: number,
+  prefs: PrivatePreferences,
+  time: string,
+): Promise<string> {
+  const state = await syncPrivateDeliveryPrefs(userId, prefs);
+  const existing = state.schedules.find((item) => item.time_of_day === time);
+  if (!state.chat || !existing) {
+    return prefs.language === "fa" ? "این ساعت پیدا نشد." : "That time was not found.";
+  }
+  const enabled = !existing.enabled;
+  const { error } = await db.from("schedules").update({
+    enabled,
+    next_run_at: enabled ? nextPrivateRun(time, prefs.timezone) : null,
+  }).eq("chat_id", state.chat.id).eq("time_of_day", time);
+  if (error) {
+    return prefs.language === "fa" ? "نشد ذخیره کنم؛ دوباره بزن." : "I could not save it; try again.";
+  }
+  const displayTime = prefs.language === "fa"
+    ? time.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])
+    : time;
+  return prefs.language === "fa"
+    ? `✅ ساعت ${displayTime} ${enabled ? "روشن" : "خاموش"} شد.`
+    : `✅ ${displayTime} is ${enabled ? "on" : "off"}.`;
+}
+
+async function deletePrivateScheduleTime(
+  userId: number,
+  prefs: PrivatePreferences,
+  time: string,
+): Promise<string> {
+  const state = await loadPrivateDelivery(userId);
+  if (!state.chat) {
+    return prefs.language === "fa" ? "این ساعت پیدا نشد." : "That time was not found.";
+  }
+  const { error } = await db.from("schedules").delete()
+    .eq("chat_id", state.chat.id).eq("time_of_day", time);
+  return error
+    ? (prefs.language === "fa" ? "نشد حذف کنم؛ دوباره بزن." : "I could not delete it; try again.")
+    : (prefs.language === "fa" ? "✅ ساعت حذف شد." : "✅ Time deleted.");
+}
+
+async function togglePrivateAlert(
+  userId: number,
+  prefs: PrivatePreferences,
+  kind: "breaking" | "calendar" | "sharp",
+): Promise<string> {
+  const state = await syncPrivateDeliveryPrefs(userId, prefs);
+  if (!state.chat) {
+    return prefs.language === "fa" ? "نشد ذخیره کنم؛ دوباره بزن." : "I could not save it; try again.";
+  }
+  const current = normalizeAlertSettings(
+    state.chat.alert_settings,
+    state.chat.breaking_news_enabled !== false,
+  );
+  const next = {
+    ...current,
+    pinRedCalendarEvents: false,
+    pinImportantAlerts: false,
+    breakingEnabled: kind === "breaking" ? !current.breakingEnabled : current.breakingEnabled,
+    calendarEnabled: kind === "calendar" ? !current.calendarEnabled : current.calendarEnabled,
+    sharpMoveEnabled: kind === "sharp" ? !current.sharpMoveEnabled : current.sharpMoveEnabled,
+  };
+  const { error } = await db.from("chats").update({
+    alert_settings: alertSettingsToJson(next),
+    breaking_news_enabled: next.breakingEnabled,
+  }).eq("id", state.chat.id);
+  if (error) {
+    return prefs.language === "fa" ? "نشد ذخیره کنم؛ دوباره بزن." : "I could not save it; try again.";
+  }
+  const labels = {
+    breaking: { fa: "خبر فوری", en: "Breaking news" },
+    calendar: { fa: "رویداد مهم", en: "Key events" },
+    sharp: { fa: "جهش یا افت شدید", en: "Sharp price moves" },
+  } as const;
+  const enabled = kind === "breaking" ? next.breakingEnabled
+    : kind === "calendar" ? next.calendarEnabled : next.sharpMoveEnabled;
+  return prefs.language === "fa"
+    ? `✅ ${labels[kind].fa} ${enabled ? "روشن" : "خاموش"} شد.`
+    : `✅ ${labels[kind].en} ${enabled ? "on" : "off"}.`;
+}
+
 async function renderPrivateMenu(
   chatId: number,
   prefs: PrivatePreferences,
@@ -889,12 +1144,84 @@ async function renderPrivateSettings(
   notice?: string,
 ): Promise<void> {
   const config = await loadDonationConfig();
+  const delivery = await loadPrivateDelivery(chatId);
   await sendPrivateMessage(
     chatId,
-    `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${privateSettingsText(prefs.language, prefs)}`,
+    `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${privateSettingsText(prefs.language, prefs, {
+      times: delivery.schedules.filter((item) => item.enabled).map((item) => item.time_of_day),
+      alertsOn: Object.values(delivery.alerts).filter(Boolean).length,
+    })}`,
     privateSettingsKeyboard(prefs.language, DASHBOARD_URL, {
       supportAvailable: donationSupportAvailable(config),
     }),
+    messageId,
+  );
+}
+
+async function renderPrivateReportChoice(
+  chatId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+  notice?: string,
+): Promise<void> {
+  const fa = prefs.language === "fa";
+  await sendPrivateMessage(
+    chatId,
+    `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${fa
+      ? "<b>📊 گزارش بازار</b>\n\nکدام بازار؟ قیمت، خبر و رویداد مهمش با هم می‌آید."
+      : "<b>📊 Market report</b>\n\nWhich market? Prices, headlines, and key events arrive together."}`,
+    privateReportKeyboard(prefs.language, prefs.favoriteMarket),
+    messageId,
+  );
+}
+
+async function renderPrivateTime(
+  chatId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+  notice?: string,
+): Promise<void> {
+  const state = await loadPrivateDelivery(chatId);
+  await sendPrivateMessage(
+    chatId,
+    `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${privateTimeText(
+      prefs.language, privateReportType(prefs), state.schedules,
+    )}`,
+    privateTimeKeyboard(prefs.language, state.schedules),
+    messageId,
+  );
+}
+
+async function renderPrivateTimeAdd(
+  chatId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+  notice?: string,
+): Promise<void> {
+  const state = await loadPrivateDelivery(chatId);
+  await sendPrivateMessage(
+    chatId,
+    `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${privateTimeAddText(
+      prefs.language, privateReportType(prefs),
+    )}`,
+    privateTimeAddKeyboard(prefs.language, state.schedules),
+    messageId,
+  );
+}
+
+async function renderPrivateAlerts(
+  chatId: number,
+  prefs: PrivatePreferences,
+  messageId?: number,
+  notice?: string,
+): Promise<void> {
+  const state = await loadPrivateDelivery(chatId);
+  await sendPrivateMessage(
+    chatId,
+    `${notice ? `${escapeTelegramHtml(notice)}\n\n` : ""}${privateAlertsText(
+      prefs.language, privateReportType(prefs),
+    )}`,
+    privateAlertsKeyboard(prefs.language, state.alerts),
     messageId,
   );
 }
@@ -1001,11 +1328,7 @@ async function renderPrivateData(args: {
   messageId?: number;
   forceRefresh?: boolean;
 }): Promise<void> {
-  const parent: PrivateCallback = args.view === "price"
-    ? { action: "prices" }
-    : args.view === "news"
-      ? { action: "news" }
-      : { action: "markets" };
+  const parent: PrivateCallback = { action: "report" };
   const retry: PrivateCallback = {
     action: "refresh", view: args.view, market: args.market, asset: args.asset,
   };
@@ -1113,10 +1436,12 @@ async function renderPrivateCalendar(args: {
   prefs: PrivatePreferences;
   messageId?: number;
   forceRefresh?: boolean;
+  scope?: PrivateEventScope;
 }): Promise<void> {
+  const scope = args.scope ?? "today";
   if (!(await claimPrivateDataRequest(
     args.chatId, args.userId, "calendar", args.prefs, args.messageId,
-    undefined, { action: "refresh", view: "calendar" },
+    undefined, { action: "events", scope },
   ))) return;
   const key = privateCacheKey({
     lang: args.prefs.language,
@@ -1142,12 +1467,14 @@ async function renderPrivateCalendar(args: {
       lang: args.prefs.language,
       timezone: args.prefs.timezone,
       active: status.active !== false,
+      scope,
     }),
     privateResultKeyboard({
       lang: args.prefs.language,
       prefs: args.prefs,
       market: "economy",
       view: "calendar",
+      eventScope: scope,
     }),
     args.messageId,
   );
@@ -1584,11 +1911,29 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         return;
       }
       if (market) {
-        await renderPrivateData({ chatId, userId, prefs, view: "news", market });
+        await renderPrivateData({ chatId, userId, prefs, view: "market", market });
         return;
       }
-    } else if (payload === "calendar") {
-      await renderPrivateCalendar({ chatId, userId, prefs });
+    } else if (payload === "calendar" || payload === "events") {
+      await renderPrivateCalendar({ chatId, userId, prefs, scope: "today" });
+      return;
+    } else if (payload === "report") {
+      await renderPrivateReportChoice(chatId, prefs);
+      return;
+    } else if (payload.startsWith("report_")) {
+      const market = parsePrivateMarket(payload.slice("report_".length));
+      if (market && market !== "economy") {
+        await renderPrivateData({ chatId, userId, prefs, view: "market", market });
+        return;
+      }
+    } else if (payload === "settings") {
+      await renderPrivateSettings(chatId, prefs);
+      return;
+    } else if (payload === "add") {
+      await renderPrivateAdd(chatId, prefs);
+      return;
+    } else if (payload === "help") {
+      await sendPrivateMessage(chatId, privateHelpText(prefs.language), privateHelpKeyboard(prefs.language));
       return;
     } else if (payload.startsWith("markets_")) {
       const market = parsePrivateMarket(payload.slice("markets_".length));
@@ -1653,34 +1998,41 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         );
       }
       return;
-    case "news":
+    case "report":
       if (command.invalid) {
-        await renderPrivateMarketChoice(chatId, prefs, "news", undefined,
-          prefs.language === "en" ? "Choose crypto, forex, gold, or oil news." : "خبر کریپتو، فارکس، طلا یا نفت را انتخاب کن.");
-      } else if (command.market === "economy" ||
-          (!command.market && prefs.favoriteMarket === "economy")) {
-        await renderPrivateMarketChoice(chatId, prefs, "news");
+        await renderPrivateReportChoice(chatId, prefs, undefined,
+          prefs.language === "en" ? "Choose crypto, forex, gold, or oil." : "کریپتو، فارکس، طلا یا نفت را انتخاب کن.");
+      } else if (command.market) {
+        await renderPrivateData({ chatId, userId, prefs, view: "market", market: command.market });
       } else {
-        await renderPrivateData({
-          chatId, userId, prefs, view: "news",
-          market: command.market ?? prefs.favoriteMarket,
-        });
+        await renderPrivateReportChoice(chatId, prefs);
+      }
+      return;
+    case "news":
+      if (command.invalid || command.market === "economy") {
+        await renderPrivateReportChoice(chatId, prefs, undefined,
+          prefs.language === "en" ? "Choose crypto, forex, gold, or oil." : "کریپتو، فارکس، طلا یا نفت را انتخاب کن.");
+      } else if (command.market) {
+        await renderPrivateData({ chatId, userId, prefs, view: "market", market: command.market });
+      } else {
+        await renderPrivateReportChoice(chatId, prefs);
       }
       return;
     case "calendar":
-      await renderPrivateCalendar({ chatId, userId, prefs });
+      await renderPrivateCalendar({ chatId, userId, prefs, scope: command.scope ?? "today" });
       return;
     case "markets":
-      if (command.market) {
+      if (command.market && command.market !== "economy") {
         await renderPrivateData({ chatId, userId, prefs, view: "market", market: command.market });
       } else {
-        await renderPrivateMarketChoice(chatId, prefs, "market");
+        await renderPrivateReportChoice(chatId, prefs);
       }
       return;
     case "language":
       if (command.language) {
         prefs = { ...prefs, language: command.language };
         await savePrivatePreferences(userId, prefs);
+        if ((await loadPrivateDelivery(userId)).chat) await syncPrivateDeliveryPrefs(userId, prefs);
         await renderPrivateLanguage(chatId, prefs, undefined,
           prefs.language === "en" ? "Language updated." : "زبان تنظیم شد.");
       } else {
@@ -1691,6 +2043,7 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
       if (command.timezone && isValidTimeZone(command.timezone)) {
         prefs = { ...prefs, timezone: command.timezone };
         await savePrivatePreferences(userId, prefs);
+        if ((await loadPrivateDelivery(userId)).chat) await syncPrivateDeliveryPrefs(userId, prefs);
         await renderPrivateLanguage(chatId, prefs, undefined,
           prefs.language === "en"
             ? `Time zone set to ${timezoneLabel(command.timezone, "en")}.`
@@ -1800,6 +2153,10 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
   if (parsed.action !== "ask" && state.pendingAiQuestionRequestedAt) {
     await setPendingAiQuestion(userId, prefs, false);
   }
+  if (parsed.action !== "mytimeadd" &&
+      state.pendingScheduleTime?.market === "private") {
+    await setPendingScheduleTime(userId, prefs, null);
+  }
 
   switch (parsed.action) {
     case "menu":
@@ -1829,6 +2186,61 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
         messageId,
       );
       return true;
+    case "report":
+      if (parsed.market) {
+        await renderPrivateData({
+          chatId: callbackChat.id, userId, prefs, view: "market",
+          market: parsed.market, messageId,
+        });
+      } else {
+        await renderPrivateReportChoice(callbackChat.id, prefs, messageId);
+      }
+      return true;
+    case "events":
+      await renderPrivateCalendar({
+        chatId: callbackChat.id, userId, prefs, messageId, scope: parsed.scope,
+      });
+      return true;
+    case "mytime":
+      await renderPrivateTime(callbackChat.id, prefs, messageId);
+      return true;
+    case "mytimeadd":
+      await setPendingScheduleTime(userId, prefs, {
+        targetChatId: String(userId), market: "private",
+      });
+      await renderPrivateTimeAdd(callbackChat.id, prefs, messageId);
+      return true;
+    case "mytimepreset": {
+      const notice = await addPrivateScheduleTime(userId, prefs, parsed.time);
+      await renderPrivateTime(callbackChat.id, prefs, messageId, notice);
+      return true;
+    }
+    case "mytimetoggle": {
+      const notice = await togglePrivateScheduleTime(userId, prefs, parsed.time);
+      await renderPrivateTime(callbackChat.id, prefs, messageId, notice);
+      return true;
+    }
+    case "mytimedelete":
+      await sendPrivateMessage(
+        callbackChat.id,
+        privateTimeDeleteText(prefs.language, parsed.time),
+        privateTimeDeleteKeyboard(prefs.language, parsed.time),
+        messageId,
+      );
+      return true;
+    case "mytimedeleteconfirm": {
+      const notice = await deletePrivateScheduleTime(userId, prefs, parsed.time);
+      await renderPrivateTime(callbackChat.id, prefs, messageId, notice);
+      return true;
+    }
+    case "myalerts":
+      await renderPrivateAlerts(callbackChat.id, prefs, messageId);
+      return true;
+    case "myalerttoggle": {
+      const notice = await togglePrivateAlert(userId, prefs, parsed.kind);
+      await renderPrivateAlerts(callbackChat.id, prefs, messageId, notice);
+      return true;
+    }
     case "refresh":
       if (parsed.view === "calendar") {
         await renderPrivateCalendar({
@@ -1847,11 +2259,13 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
       await renderPrivateAi({
         chatId: callbackChat.id, userId, prefs,
         task: "why_important", newsId: parsed.newsId, messageId,
-        parent: { action: "news" },
+        parent: { action: "report" },
       });
       return true;
     case "calendar":
-      await renderPrivateCalendar({ chatId: callbackChat.id, userId, prefs, messageId });
+      await renderPrivateCalendar({
+        chatId: callbackChat.id, userId, prefs, messageId, scope: "today",
+      });
       return true;
     case "language":
       await renderPrivateLanguage(callbackChat.id, prefs, messageId);
@@ -1892,6 +2306,9 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
     case "favorite":
       prefs = { ...prefs, favoriteMarket: parsed.market };
       await savePrivatePreferences(userId, prefs);
+      if ((await loadPrivateDelivery(userId)).chat) {
+        await syncPrivateDeliveryPrefs(userId, prefs, { moveSchedules: true });
+      }
       if (parsed.view) {
         await renderPrivateData({
           chatId: callbackChat.id, userId, prefs,
@@ -1904,12 +2321,14 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
     case "setlang":
       prefs = { ...prefs, language: parsed.language };
       await savePrivatePreferences(userId, prefs);
+      if ((await loadPrivateDelivery(userId)).chat) await syncPrivateDeliveryPrefs(userId, prefs);
       await renderPrivateLanguage(callbackChat.id, prefs, messageId,
         prefs.language === "en" ? "Language updated." : "زبان تنظیم شد.");
       return true;
     case "settz":
       prefs = { ...prefs, timezone: parsed.timezone };
       await savePrivatePreferences(userId, prefs);
+      if ((await loadPrivateDelivery(userId)).chat) await syncPrivateDeliveryPrefs(userId, prefs);
       await renderPrivateLanguage(callbackChat.id, prefs, messageId,
         prefs.language === "en"
           ? `Time zone set to ${timezoneLabel(parsed.timezone, "en")}.`
@@ -2052,6 +2471,12 @@ async function handlePendingScheduleTime(msg: any): Promise<boolean> {
   if (!pendingScheduleTimeActive(pending) || !pending) return false;
 
   const isPrivate = msg.chat.type === "private";
+  if (isPrivate && pending.market === "private") {
+    const notice = await addPrivateScheduleTime(msg.from.id, state.prefs, timeOfDay);
+    await clearPendingScheduleTime(msg.from);
+    await renderPrivateTime(msg.chat.id, state.prefs, undefined, notice);
+    return true;
+  }
   // In a group, only the same group the admin was setting up may consume
   // the bare time. In private chat it belongs to the chosen group/channel.
   if (!isPrivate && String(msg.chat.id) !== pending.targetChatId) return false;

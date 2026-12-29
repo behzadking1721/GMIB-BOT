@@ -15,6 +15,12 @@ import {
   privateMenuText,
   privateResultKeyboard,
   privateRateLimitDecision,
+  privateReportKeyboard,
+  privateEventsKeyboard,
+  privateSettingsKeyboard,
+  privateSettingsText,
+  privateTimeKeyboard,
+  privateAlertsKeyboard,
 } from "../supabase/functions/_shared/private-chat";
 import { buildBotLinks } from "../supabase/functions/_shared/onboarding";
 
@@ -30,7 +36,10 @@ describe("private commands and aliases", () => {
       kind: "price", asset: { symbol: "XAUUSD", market: "gold" },
     });
     expect(parsePrivateCommand("/news forex")).toEqual({ kind: "news", market: "forex" });
-    expect(parsePrivateCommand("/calendar")).toEqual({ kind: "calendar" });
+    expect(parsePrivateCommand("/calendar")).toEqual({ kind: "calendar", scope: "upcoming" });
+    expect(parsePrivateCommand("/events")).toEqual({ kind: "calendar", scope: "upcoming" });
+    expect(parsePrivateCommand("/events today")).toEqual({ kind: "calendar", scope: "today" });
+    expect(parsePrivateCommand("/report gold")).toEqual({ kind: "report", market: "gold" });
     expect(parsePrivateCommand("/markets oil")).toEqual({ kind: "markets", market: "oil" });
     expect(parsePrivateCommand("/language en")).toEqual({ kind: "language", language: "en" });
     expect(parsePrivateCommand("/timezone Asia/Tehran")).toEqual({
@@ -54,6 +63,10 @@ describe("private commands and aliases", () => {
       { action: "favorite", market: "oil" },
       { action: "setlang", language: "en" },
       { action: "settz", timezone: "America/New_York" },
+      { action: "report", market: "oil" },
+      { action: "events", scope: "today" },
+      { action: "mytimepreset", time: "09:45" },
+      { action: "myalerttoggle", kind: "calendar" },
     ] as const;
     for (const callback of callbacks) {
       const data = buildPrivateCallback(callback);
@@ -67,24 +80,50 @@ describe("private commands and aliases", () => {
 });
 
 describe("private menu and preferences", () => {
-  it("shows the decluttered Phase A main menu", () => {
+  it("shows the agreed private structure", () => {
     const links = buildBotLinks("gmib_bot", "fa");
     const keyboard = privateMenuKeyboard("fa", links, "https://example.com/dashboard", {
       favoriteMarket: "gold",
     });
-    expect(keyboard).toHaveLength(5);
+    expect(keyboard.map((row) => row.map((button) => button.text))).toEqual([
+      ["📊 گزارش بازار"],
+      ["🤖 از GMIB بپرس", "📅 رویدادهای مهم"],
+      ["➕ افزودن به گروه/کانال"],
+      ["⚙️ تنظیمات من", "❓ راهنما"],
+    ]);
     const labels = keyboard.flat().map((button) => button.text).join(" ");
-    for (const label of ["قیمت‌ها", "خبرها", "از GMIB بپرس", "تقویم اقتصادی", "بازار محبوب", "افزودن GMIB", "راهنما", "تنظیمات من"]) {
-      expect(labels).toContain(label);
-    }
-    for (const hidden of ["افزودن به گروه", "افزودن به کانال", "اشتراک‌گذاری", "زبان و منطقهٔ زمانی", "حمایت", "داشبورد"]) {
+    for (const hidden of ["قیمت‌ها", "خبرها", "تقویم اقتصادی", "بازار محبوب", "اشتراک‌گذاری", "داشبورد"]) {
       expect(labels).not.toContain(hidden);
     }
-    expect(keyboard.flat().find((button) => button.text.includes("بازار محبوب"))?.callback_data)
-      .toBe("pv:market:gold");
-    expect(privateMenuText("fa", "gold")).toContain("قیمت، خبر مهم و تقویم اقتصادی");
-    expect(privateMenuText("en", "gold")).not.toContain("not buy/sell advice");
+    expect(privateMenuText("fa", "gold")).toContain("قیمت، خبر و رویداد مهم بازار");
     expect(parsePrivateCommand("/settings")).toEqual({ kind: "settings" });
+
+    const report = privateReportKeyboard("fa", "gold");
+    expect(report.flat().map((button) => button.callback_data)).toEqual([
+      "pv:report:crypto", "pv:report:forex", "pv:report:gold", "pv:report:oil",
+      "pv:menu",
+    ]);
+    expect(report.flat().find((button) => button.callback_data === "pv:report:gold")?.text)
+      .toContain("⭐");
+
+    const events = privateEventsKeyboard("fa", "today");
+    expect(events.flat().map((button) => button.text).join(" ")).toContain("امروز");
+    expect(events.flat().map((button) => button.text).join(" ")).toContain("پیش‌رو");
+
+    const settings = privateSettingsKeyboard("fa", "https://example.com/dashboard");
+    expect(settings.flat().map((button) => button.text)).toEqual([
+      "📌 بازار محبوب", "🕒 ساعت گزارش", "🔔 هشدارها", "🌐 زبان", "⭐ حمایت",
+      "🏠 منوی اصلی",
+    ]);
+    expect(settings.flat().some((button) => button.url)).toBe(false);
+    expect(privateSettingsText("fa", {
+      language: "fa", timezone: "Asia/Tehran", favoriteMarket: "gold",
+    }, { times: ["08:00"], alertsOn: 2 })).toContain("ساعت گزارش: <b>۰۸:۰۰</b>");
+
+    expect(privateTimeKeyboard("fa", [{ time_of_day: "08:00", enabled: true }])
+      .flat().map((button) => button.callback_data)).toContain("pv:mytimetoggle:0800");
+    expect(privateAlertsKeyboard("fa", { breaking: true, calendar: false, sharp: false })
+      .flat().map((button) => button.callback_data)).toContain("pv:myalerttoggle:breaking");
   });
 
   it("normalizes stored preferences and Telegram language safely", () => {
@@ -178,7 +217,7 @@ describe("private formatting", () => {
       news: [],
     });
     const callbacks = keyboard.flat().map((button) => button.callback_data);
-    expect(callbacks).toContain("pv:calendar");
+    expect(callbacks).toContain("pv:report");
     expect(callbacks).not.toContain("pv:prices:economy");
   });
 
@@ -200,12 +239,22 @@ describe("private formatting", () => {
         actual: null,
       }],
     });
-    expect(text).toContain("تقویم اقتصادی رسمی");
+    expect(text).toContain("رویدادهای مهم پیش‌رو");
     expect(text).toContain("تصمیم نرخ بهره FOMC");
     expect(text).toContain("قبلی: \u20663.50%–3.75%\u2069");
     expect(text).toContain(">\u2066Federal Reserve\u2069</a>");
     expect(text).toContain("بدون پیش‌بینی تحلیلگرها");
     expect(text).not.toContain("پیش‌بینی 3");
+    const today = formatPrivateCalendar({
+      lang: "fa", timezone: "Asia/Tehran",
+      now: new Date("2026-12-24T12:00:00Z"), scope: "today",
+      events: [{
+        title_fa: "رویداد فردا", currency: "USD", impact: "high",
+        starts_at: "2026-12-25T12:00:00Z", source: "Official",
+      }],
+    });
+    expect(today).toContain("امروز رویداد مهمی نداریم");
+    expect(today).not.toContain("رویداد فردا");
   });
 });
 
