@@ -1929,11 +1929,16 @@ async function privatePreview(body: any): Promise<Response> {
   const reportMarket = reportMarketForPrivate(market);
 
   if (view === "news") {
-    let news = await getNews(reportMarket, 30, true, defaultSourceIds, 12);
+    let news = await getNews(
+      reportMarket, 60, true, defaultSourceIds,
+      market === "gold" || market === "oil" ? 30 : 12,
+    );
     if (market === "gold") {
-      news = news.filter((item: any) => /gold|bullion|xau/i.test(`${item.title} ${item.summary ?? ""}`));
+      news = news.filter((item: any) =>
+        /gold|bullion|xau|طلا|طلای|زر/i.test(`${item.title} ${item.summary ?? ""}`));
     } else if (market === "oil") {
-      news = news.filter((item: any) => /oil|brent|wti|crude|opec/i.test(`${item.title} ${item.summary ?? ""}`));
+      news = news.filter((item: any) =>
+        /oil|brent|wti|crude|opec|نفت|اوپک|برنت/i.test(`${item.title} ${item.summary ?? ""}`));
     }
     const previewData: ReportData = {
       metrics: [], news, summary: "", dataQuality: "delayed",

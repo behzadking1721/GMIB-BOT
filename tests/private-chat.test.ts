@@ -10,8 +10,10 @@ import {
   parsePrivateCallback,
   parsePrivateCommand,
   privateCacheKey,
+  privateMarketKeyboard,
   privateMenuKeyboard,
   privateMenuText,
+  privateResultKeyboard,
   privateRateLimitDecision,
 } from "../supabase/functions/_shared/private-chat";
 import { buildBotLinks } from "../supabase/functions/_shared/onboarding";
@@ -123,7 +125,7 @@ describe("private formatting", () => {
     expect(text).not.toContain("RSS");
   });
 
-  it("keeps headlines plain, links only the cleaned source name, and spaces news", () => {
+  it("shows only Persian headlines, emoji numbers, and linked short sources", () => {
     const text = formatPrivateNews({
       market: "forex",
       lang: "fa",
@@ -132,6 +134,8 @@ describe("private formatting", () => {
       news: [
         {
           title: "Dollar steadies before inflation data",
+          ai_headline: "دلار پیش از داده تورم ثابت ماند",
+          ai_origin: "cache",
           url: "https://example.com/a",
           source_name: "ForexLive RSS",
           published_at: "2026-12-24T11:00:00Z",
@@ -148,12 +152,34 @@ describe("private formatting", () => {
         },
       ],
     });
-    expect(text).toContain("<blockquote expandable>");
+    expect(text).toContain("📰 <b>خبرهای فارکس</b>");
+    expect(text).toContain("1️⃣ <u>دلار پیش از داده تورم ثابت ماند</u>");
+    expect(text).not.toContain("Dollar steadies");
+    expect(text).not.toContain("Euro traders");
     expect(text).toContain('<a href="https://example.com/a">\u2066ForexLive\u2069</a>');
-    expect(text).toContain('<a href="https://example.com/b">\u2066Investing.com\u2069</a>');
     expect(text).not.toContain("RSS");
-    expect(text).toContain("\n\n\u200f2.");
-    expect(displayPrivateSourceName("Example - Atom Feed")).toBe("Example");
+    expect(text).not.toContain("چرا مهم است");
+  });
+
+  it("offers only crypto, forex, gold, and oil in private news", () => {
+    const keyboard = privateMarketKeyboard("fa", "news", "crypto");
+    const labels = keyboard.flat().map((button) => button.text).join(" ");
+    for (const label of ["کریپتو", "فارکس", "طلا", "نفت"]) expect(labels).toContain(label);
+    expect(labels).not.toContain("اقتصاد");
+    expect(keyboard.flat().map((button) => button.callback_data)).not.toContain("pv:news:economy");
+  });
+
+  it("does not create an invalid prices button for legacy economy news", () => {
+    const keyboard = privateResultKeyboard({
+      lang: "fa",
+      prefs: { language: "fa", timezone: "Asia/Tehran", favoriteMarket: "economy" },
+      market: "economy",
+      view: "news",
+      news: [],
+    });
+    const callbacks = keyboard.flat().map((button) => button.callback_data);
+    expect(callbacks).toContain("pv:calendar");
+    expect(callbacks).not.toContain("pv:prices:economy");
   });
 
   it("formats official calendar events without inventing a forecast", () => {

@@ -21,6 +21,7 @@ export type PrivateReportMarket = "crypto" | "forex" | "commodities" | "economy"
 export type PrivateView = "price" | "news" | "market";
 
 export const PRIVATE_MARKETS: PrivateMarket[] = ["crypto", "forex", "gold", "oil", "economy"];
+export const PRIVATE_NEWS_MARKETS: PrivateMarket[] = ["crypto", "forex", "gold", "oil"];
 export const PRIVATE_TIMEZONES = COMMON_TIMEZONES;
 
 export const PRIVATE_MARKET_LABELS: Record<PrivateMarket, {
@@ -509,7 +510,9 @@ export function privateMarketKeyboard(
   favorite: PrivateMarket,
   parent?: PrivateCallback,
 ): PrivateButton[][] {
-  const markets = PRIVATE_MARKETS.filter((market) => action !== "prices" || market !== "economy");
+  const markets = action === "news"
+    ? PRIVATE_NEWS_MARKETS
+    : PRIVATE_MARKETS.filter((market) => action !== "prices" || market !== "economy");
   const rows: PrivateButton[][] = [];
   for (let i = 0; i < markets.length; i += 2) {
     rows.push(markets.slice(i, i + 2).map((market) => {
@@ -696,6 +699,7 @@ export function privateResultKeyboard(args: {
   view: PrivateView | "calendar";
   asset?: string;
   news?: PrivateNewsItem[];
+  now?: Date;
 }): PrivateButton[][] {
   const { lang, prefs, market, view } = args;
   const fa = lang === "fa";
@@ -706,8 +710,10 @@ export function privateResultKeyboard(args: {
     ];
   }
   const rows: PrivateButton[][] = [];
-  if (view === "news") rows.push(...privateWhyKeyboard(lang, args.news ?? []));
-  const crossAction = view === "news"
+  if (view === "news") rows.push(...privateWhyKeyboard(lang, args.news ?? [], args.now));
+  const crossAction = view === "news" && market === "economy"
+    ? button(fa ? "🗓 تقویم اقتصادی" : "🗓 Economic calendar", { action: "calendar" })
+    : view === "news"
     ? button(fa ? "💹 قیمت‌های همین بازار" : "💹 Prices for this market", { action: "prices", market })
     : button(fa ? "📰 خبرهای همین بازار" : "📰 Headlines for this market", { action: "news", market });
   rows.push([
@@ -935,6 +941,54 @@ export interface PrivateNewsItem extends RankableNews {
   ai_origin?: "ai" | "cache" | "fallback";
 }
 
+const PRIVATE_NEWS_EMOJI_NUMBERS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"];
+
+function privateNewsHeadline(item: PrivateNewsItem, lang: PrivateLang): string {
+  const translated = lang === "fa" && item.ai_origin !== "fallback"
+    ? cleanHeadline(item.ai_headline ?? "", lang)
+    : "";
+  if (/[\u0600-\u06ff]/.test(translated)) return translated;
+  const original = cleanHeadline(item.title, lang);
+  return lang === "en" || /[\u0600-\u06ff]/.test(original) ? original : "";
+}
+
+function privateNewsTokens(item: PrivateNewsItem, lang: PrivateLang): Set<string> {
+  const stop = new Set(["ترامپ", "گفت", "اعلام", "کرد", "ممکن", "است", "دوباره", "دیگر", "انجام", "شود", "خواهد", "بود", "برای", "این", "که", "با", "به", "از", "در", "را", "the", "and", "for", "with", "from", "says", "said"]);
+  const text = `${privateNewsHeadline(item, lang)} ${item.title}`
+    .toLowerCase().replace(/[^a-z0-9\u0600-\u06ff ]+/g, " ");
+  return new Set(text.split(/\s+/).filter((token) => token.length > 2 && !stop.has(token)));
+}
+
+/**
+ * One shared selection for the visible headlines and the numbered
+ * "why it matters" buttons. Persian private news follows the approved
+ * report rule: never show an untranslated English headline.
+ */
+export function selectPrivateNews(
+  news: PrivateNewsItem[],
+  lang: PrivateLang,
+  now = new Date(),
+): PrivateNewsItem[] {
+  const ranked = rankAndDedupeNews(news, now, 12)
+    .filter((item) => Boolean(privateNewsHeadline(item, lang)));
+  const selected: PrivateNewsItem[] = [];
+  for (const item of ranked) {
+    const tokens = privateNewsTokens(item, lang);
+    const duplicate = selected.some((chosen) => {
+      const other = privateNewsTokens(chosen, lang);
+      const shared = Array.from(tokens).filter((token) => other.has(token));
+      const samePlaceAction =
+        (shared.includes("کوبا") && shared.includes("حمله")) ||
+        (shared.includes("cuba") && shared.some((token) => token.startsWith("attack")));
+      return samePlaceAction ||
+        (shared.length >= 3 && shared.length / Math.max(1, Math.min(tokens.size, other.size)) >= 0.55);
+    });
+    if (!duplicate) selected.push(item);
+    if (selected.length >= 5) break;
+  }
+  return selected;
+}
+
 export function formatPrivateNews(args: {
   market: PrivateMarket;
   news: PrivateNewsItem[];
@@ -944,15 +998,9 @@ export function formatPrivateNews(args: {
 }): string {
   const { market, lang, timezone } = args;
   const label = PRIVATE_MARKET_LABELS[market];
-  const ranked = rankAndDedupeNews(args.news, args.now ?? new Date(), 5);
+  const ranked = selectPrivateNews(args.news, lang, args.now ?? new Date());
   const cards = ranked.map((item, index) => {
-    const translatedHeadline = lang === "fa" && item.ai_headline && item.ai_origin !== "fallback"
-      ? cleanHeadline(item.ai_headline, lang)
-      : "";
-    const headline = translatedHeadline || cleanHeadline(item.title, lang);
-    const topic = lang === "fa" && !/[\u0600-\u06ff]/.test(headline)
-      ? `[${headlineTopicFa(item.title)}] `
-      : "";
+    const headline = privateNewsHeadline(item, lang);
     const source = displayPrivateSourceName(item.source_name);
     const url = safeHttpsUrl(item.url);
     const sourceText = source
@@ -961,23 +1009,22 @@ export function formatPrivateNews(args: {
     const time = formatPrivateTime(item.published_at, lang, timezone);
     const meta = [sourceText, time ? isolateAuto(escapeTelegramHtml(time)) : ""].filter(Boolean).join(" · ");
     const urgent = (item.importance ?? 0) >= 5 || item.is_breaking ? "🔴 " : "";
-    const privateItem = item as PrivateNewsItem;
-    const aiSummary = privateItem.ai_summary && privateItem.ai_origin !== "fallback"
-      ? `\n🤖 ${escapeTelegramHtml(privateItem.ai_summary)}`
-      : "";
-    return `${urgent}${index + 1}. ${escapeTelegramHtml(topic + headline)}${aiSummary}${meta ? `\n${meta}` : ""}`;
+    return `${urgent}${PRIVATE_NEWS_EMOJI_NUMBERS[index]} <u>${escapeTelegramHtml(headline)}</u>${meta ? `\n${meta}` : ""}`;
   });
-  const title = lang === "fa" ? `مهم‌ترین خبرهای ${label.fa}` : `Top ${label.en} headlines`;
+  const title = lang === "fa" ? `خبرهای ${label.fa}` : `${label.en} headlines`;
+  const whyAvailable = ranked.slice(0, 3).some((item) => Boolean(item.id));
   return fitTelegramMessage(normalizeTelegramMessage([
-    `${label.square} 📰 <b><u>${escapeTelegramHtml(title)}</u></b>`,
-    ...(cards.length
+    `${label.square} 📰 <b>${escapeTelegramHtml(title)}</b>`,
+    ...(cards.length && whyAvailable
       ? [`${lang === "fa"
-          ? "برای توضیح کوتاه، شماره خبر را در دکمه‌های «چرا مهم است؟» بزن."
-          : "Tap a numbered Why? button for a short explanation."}`]
+          ? "برای توضیح کوتاه هر خبر، دکمه شماره‌اش را بزن."
+          : "Tap a headline's number for a short explanation."}`]
       : []),
     cards.length
       ? `<blockquote expandable>${cards.join("\n\n")}</blockquote>`
-      : (lang === "fa" ? "خبر تازه و مرتبطی پیدا نکردم." : "No fresh relevant headlines were found."),
+      : (lang === "fa"
+          ? "خبر فارسی تازه و مطمئنی برای این بازار پیدا نکردم؛ بازار دیگری را انتخاب کن یا کمی بعد دوباره بزن."
+          : "No fresh reliable headlines for this market yet; choose another market or try again shortly."),
     privateFooter(market, lang),
   ].join("\n\n"), lang));
 }
@@ -1062,8 +1109,9 @@ export function formatPrivateCalendar(args: {
 export function privateWhyKeyboard(
   lang: PrivateLang,
   news: PrivateNewsItem[],
+  now = new Date(),
 ): PrivateButton[][] {
-  const buttons = rankAndDedupeNews(news, new Date(), 5)
+  const buttons = selectPrivateNews(news, lang, now)
     .slice(0, 3)
     .map((item, index) => {
       const id = (item as PrivateNewsItem).id;

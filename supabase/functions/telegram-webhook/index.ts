@@ -1164,7 +1164,7 @@ async function renderPrivateMarketChoice(
   const text = action === "prices"
     ? (fa ? "💹 قیمت کدام بازار را می‌خواهی؟" : "💹 Which market prices?")
     : action === "news"
-      ? (fa ? "📰 خبرهای کدام بازار؟" : "📰 Headlines for which market?")
+      ? (fa ? "📰 خبر کدام بازار را می‌خواهی؟\nبازار را انتخاب کن." : "📰 Which market headlines?\nChoose a market.")
       : (fa
           ? `⭐ بازار محبوب فعلی: <b>${PRIVATE_MARKET_LABELS[prefs.favoriteMarket].fa}</b>\nبرای تغییر، بازار دیگری را انتخاب کن.`
           : `⭐ Current favorite: <b>${PRIVATE_MARKET_LABELS[prefs.favoriteMarket].en}</b>\nChoose another market to change it.`);
@@ -1579,6 +1579,10 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
       }
     } else if (payload.startsWith("news_")) {
       const market = parsePrivateMarket(payload.slice("news_".length));
+      if (market === "economy") {
+        await renderPrivateMarketChoice(chatId, prefs, "news");
+        return;
+      }
       if (market) {
         await renderPrivateData({ chatId, userId, prefs, view: "news", market });
         return;
@@ -1652,7 +1656,10 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
     case "news":
       if (command.invalid) {
         await renderPrivateMarketChoice(chatId, prefs, "news", undefined,
-          prefs.language === "en" ? "Choose crypto, forex, gold, oil, or economy news." : "خبر کریپتو، فارکس، طلا، نفت یا اقتصاد را انتخاب کن.");
+          prefs.language === "en" ? "Choose crypto, forex, gold, or oil news." : "خبر کریپتو، فارکس، طلا یا نفت را انتخاب کن.");
+      } else if (command.market === "economy" ||
+          (!command.market && prefs.favoriteMarket === "economy")) {
+        await renderPrivateMarketChoice(chatId, prefs, "news");
       } else {
         await renderPrivateData({
           chatId, userId, prefs, view: "news",

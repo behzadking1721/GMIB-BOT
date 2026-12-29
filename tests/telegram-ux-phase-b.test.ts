@@ -91,15 +91,20 @@ describe("Phase B favorite and result actions", () => {
       source_name: "Example RSS",
       importance: 3,
     }));
-    const why = privateWhyKeyboard("fa", news as any);
+    const persianNews = news.map((item, index) => ({
+      ...item,
+      ai_headline: ["ورود پول به صندوق بیت‌کوین بیشتر شد", "زمان ارتقای اتریوم روشن شد", "فعالیت شبکه سولانا بالا رفت"][index],
+      ai_origin: "cache",
+    }));
+    const why = privateWhyKeyboard("fa", persianNews as any);
     expect(why).toHaveLength(1);
     expect(why[0].map((button) => button.text)).toEqual([
       "🤖 چرا مهم است؟ ۱", "🤖 چرا مهم است؟ ۲", "🤖 چرا مهم است؟ ۳",
     ]);
     expect(formatPrivateNews({
-      market: "crypto", news: news as any, lang: "fa",
+      market: "crypto", news: persianNews as any, lang: "fa",
       timezone: "Asia/Tehran",
-    })).toContain("شماره خبر را در دکمه‌های «چرا مهم است؟» بزن");
+    })).toContain("دکمه شماره‌اش را بزن");
   });
 
   it("offers retry plus back/home on actionable errors", () => {
