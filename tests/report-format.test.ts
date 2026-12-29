@@ -145,7 +145,7 @@ describe("slice 5 report design fixtures", () => {
       lastUpdated: "2026-12-24T10:00:00Z",
       timeZone: "Asia/Tehran",
     }, "fa");
-    expect(out).toContain("قیمت به‌روز در دسترس نیست");
+    expect(out).toContain("قیمت تازه نداریم");
     expect(out).not.toContain("🟢 زنده");
   });
 
@@ -267,8 +267,8 @@ describe("slice 5.2 visual polish", () => {
       lastUpdated: "2026-12-24T10:00:00Z", timeZone: "Asia/Tehran",
     }, "fa");
     expect(out).toContain("<blockquote>\u200f⚪ \u2068طلای جهانی\u2069 \u20662,648.30 USD/oz\u2069");
-    expect(out).toContain("</blockquote>\n\u200f<blockquote>\u200f⚪ نفت برنت · قیمت به‌روز در دسترس نیست");
-    expect(out).toContain("U.S. EIA · 🔴 در دسترس نیست");
+    expect(out).toContain("</blockquote>\n\u200f<blockquote>\u200f⚪ نفت برنت · قیمت تازه نداریم");
+    expect(out).toContain("U.S. EIA · 🔴 فعلاً نیست");
     expect(out.length).toBeLessThanOrEqual(REPORT_TARGET_CHARS);
   });
 });

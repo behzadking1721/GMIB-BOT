@@ -242,7 +242,7 @@ async function cryptoReport(
     asOf: coins[0]?.last_updated ?? null,
   }] : [];
   const mood = eligible.length ? {
-    fa: `بازار امروز بیشتر ${advancing > eligible.length / 2 ? "سبزه" : advancing < eligible.length / 2 ? "قرمزه" : "متعادله"}؛ از ${String(eligible.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز برترِ بدون استیبل‌کوین، ${String(advancing).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز در ۲۴ ساعت گذشته مثبت بودن.`,
+    fa: `بازار امروز بیشتر ${advancing > eligible.length / 2 ? "سبزه" : advancing < eligible.length / 2 ? "قرمزه" : "متعادله"}؛ از ${String(eligible.length).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز برتر بدون استیبل‌کوین، ${String(advancing).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)])} ارز در ۲۴ ساعت گذشته مثبت بودند.`,
     en: `${advancing} of the top ${eligible.length} non-stablecoins rose over 24h, so market breadth is ${advancing > eligible.length / 2 ? "mostly green" : advancing < eligible.length / 2 ? "mostly red" : "roughly balanced"}.`,
   } : undefined;
 
@@ -384,7 +384,7 @@ async function oilDatum(asset: "brent" | "wti"): Promise<MarketDatum> {
     asOf,
     quality: quality === "live" ? "delayed" : quality,
     dateOnly: true,
-    note: { fa: "قیمت روزانهٔ بازار نقدی است، نه قیمت لحظه‌ای قرارداد آتی", en: "daily spot price, not live futures" },
+    note: { fa: "قیمت روزانه بازار نقدی است، نه قیمت لحظه‌ای قرارداد آتی", en: "daily spot price, not live futures" },
   };
 }
 
@@ -430,7 +430,7 @@ async function iranianReport(lang: "fa" | "en", includeBreakingNews = true, allo
     source: "open.er-api.com",
     asOf,
     quality: quality === "live" ? "delayed" : quality,
-    note: { fa: "نرخ مرجع؛ قیمت بازار آزاد ایران نیست", en: "reference rate; not Iran free-market price" },
+    note: { fa: "نرخ مرجع است؛ قیمت بازار آزاد ایران نیست", en: "reference rate; not Iran free-market price" },
   }];
   return {
     metrics: [],
@@ -1567,7 +1567,7 @@ async function processAlerts(now = new Date()): Promise<void> {
           impact: event.impact === "high" ? (lang === "fa" ? "🔴 اثر بالا" : "🔴 High impact")
             : event.impact === "medium" ? (lang === "fa" ? "🟠 اثر متوسط" : "🟠 Medium impact") : event.impact,
           resultNote: event.resultStatus === "delayed-official-api"
-            ? (lang === "fa" ? "رقم رسمی ادارهٔ آمار کار آمریکا (BLS) در API معمولاً با حدود یک روز تأخیر می‌آید." : "Official BLS API result is delayed.")
+            ? (lang === "fa" ? "عدد رسمی BLS معمولاً حدود یک روز دیرتر می‌آید." : "Official BLS API result is delayed.")
             : undefined,
         }),
       });
@@ -1834,7 +1834,7 @@ async function sweepPendingOnboarding(now = new Date()): Promise<void> {
       const zone = escapeTelegramHtml(timezoneLabel(chat.timezone ?? "Asia/Tehran", lang));
       const text = lang === "en"
         ? `<b>🧭 GMIB setup</b>\n\nNo market was chosen for <b>${isolateAuto(escapeTelegramHtml(chat.title))}</b>, so based on its name I enabled <b>${names}</b> with reports at <b>08:00 and 20:00</b> (${zone}). Keep these markets, change them, or set up later.`
-        : `<b>🧭 راه‌اندازی GMIB</b>\n\nبرای <b>${isolateAuto(escapeTelegramHtml(chat.title))}</b> بازاری انتخاب نشده بود؛ بر اساس نام گروه، <b>${names}</b> را با گزارش ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> (${zone}) فعال کردم. با همین بازارها ادامه بده، تغییرشان بده یا بعداً تنظیم کن.`;
+        : `<b>🧭 راه‌اندازی GMIB</b>\n\nبرای <b>${isolateAuto(escapeTelegramHtml(chat.title))}</b> بازاری انتخاب نشده بود؛ از اسم گروه، <b>${names}</b> را با گزارش <b>۰۸:۰۰ و ۲۰:۰۰</b> (${zone}) روشن کردم. همین‌ها بمانند، عوضشان کن یا بعداً تنظیم کن.`;
       const messageId = await sendTelegramWithKeyboard(chat.chat_id, text, [
         [
           { text: lang === "en" ? "🚀 Start with these" : "🚀 شروع با همین بازارها", callback_data: buildOnboardingCallback("confirm", chat.chat_id) },

@@ -179,9 +179,9 @@ describe("fa/en support presentation and policy", () => {
   it("shows suggested/custom/external/terms/paysupport without perks", () => {
     const fa = donationSupportText(config, "fa");
     expect(fa).toContain("حمایت از GMIB");
-    expect(fa).toContain("همه قابلیت‌ها برای همه رایگان‌اند");
-    expect(fa).toContain("هیچ قابلیت، اولویت یا نشان ویژه‌ای را فعال نمی‌کند");
-    expect(fa).toContain("دکمه حمایت فقط تو را به همین صفحه خصوصی می‌آورد");
+    expect(fa).toContain("همه‌چیز برای همه رایگان است");
+    expect(fa).toContain("حمایت قابلیت یا نشان ویژه‌ای فعال نمی‌کند");
+    expect(fa).toContain("پرداخت فقط همین‌جا و در چت خصوصی است");
     const keyboard = donationSupportKeyboard(config, "fa").flat();
     const labels = keyboard.map((button) => button.text).join(" ");
     expect(labels).toContain("۲۵ استارز");
@@ -212,7 +212,7 @@ describe("fa/en support presentation and policy", () => {
   it("terms and thanks state no perks and refund route", () => {
     expect(donationTermsText("fa")).toContain("/paysupport");
     expect(donationTermsText("en")).toContain("no feature, priority, badge");
-    expect(donationThanksText(100, "fa")).toContain("هیچ مزیت اضافه‌ای");
+    expect(donationThanksText(100, "fa")).toContain("مزیت اضافه‌ای نمی‌دهد");
     expect(donationThanksText(100, "en")).toContain("no extra advantage");
   });
 

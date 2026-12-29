@@ -99,7 +99,7 @@ describe("Phase B favorite and result actions", () => {
     expect(formatPrivateNews({
       market: "crypto", news: news as any, lang: "fa",
       timezone: "Asia/Tehran",
-    })).toContain("شمارهٔ خبر را در دکمه‌های «چرا مهم است؟» انتخاب کن");
+    })).toContain("شماره خبر را در دکمه‌های «چرا مهم است؟» بزن");
   });
 
   it("offers retry plus back/home on actionable errors", () => {

@@ -37,7 +37,7 @@ export interface MarketHolidayStatus {
   labelEn: string;
 }
 
-const CLOSED_LABEL_FA = "بازار تعطیل است؛ آخرین قیمت پیش از تعطیلی";
+const CLOSED_LABEL_FA = "بازار بسته است؛ آخرین قیمت قبل از تعطیلی";
 const CLOSED_LABEL_EN = "Market closed; last closing price";
 const AFFECTED = new Set(["forex", "gold", "oil", "commodities"]);
 
@@ -125,20 +125,20 @@ export function marketHolidayBanner(
 ): string {
   const fa = lang === "fa";
   const label = market === "forex"
-    ? (fa ? "بازار تعطیل است؛ آخرین نرخ مرجع" : "Market closed; latest reference rate")
+    ? (fa ? "بازار بسته است؛ آخرین نرخ مرجع" : "Market closed; latest reference rate")
     : market === "oil"
-      ? (fa ? "بازار تعطیل است؛ آخرین قیمت روزانه" : "Market closed; latest daily price")
+      ? (fa ? "بازار بسته است؛ آخرین قیمت روزانه" : "Market closed; latest daily price")
       : (fa ? CLOSED_LABEL_FA : CLOSED_LABEL_EN);
   const note = market === "forex"
     ? (fa
-        ? "تغییرها مربوط به آخرین نرخ مرجع نسبت به نرخ قبلی‌اند، نه حرکت امروز."
+        ? "تغییرها برای آخرین نرخ مرجع‌اند، نه حرکت امروز."
         : "Changes compare the last reference fixing with the previous fixing, not today's movement.")
     : market === "oil"
       ? (fa
-          ? "تغییرها مربوط به آخرین مشاهده روزانه نسبت به مشاهده قبلی‌اند، نه حرکت امروز."
+          ? "تغییرها برای آخرین قیمت روزانه‌اند، نه حرکت امروز."
           : "Changes compare the last daily observation with the previous one, not today's movement.")
       : (fa
-          ? "تغییرها مربوط به آخرین قیمت نسبت به قیمت قبلی‌اند، نه حرکت امروز."
+          ? "تغییرها برای آخرین قیمت‌اند، نه حرکت امروز."
           : "Changes compare the last price with the previous one, not today's movement.");
   return `⏸️ <b>${label}</b>\n${note}`;
 }

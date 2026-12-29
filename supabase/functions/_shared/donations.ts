@@ -41,7 +41,7 @@ export interface DonationEnv {
 }
 
 export const DEFAULT_DONATION_TEXT_FA =
-  "اگر GMIB برایت مفید است، می‌توانی داوطلبانه از ادامه‌اش حمایت کنی. همه قابلیت‌ها برای همه رایگان می‌مانند و حمایت هیچ مزیت یا دسترسی اضافه‌ای نمی‌دهد.";
+  "اگر GMIB به کارت می‌آید، می‌توانی داوطلبانه حمایتش کنی. همه‌چیز برای همه رایگان می‌ماند و حمایت مزیت اضافه‌ای نمی‌دهد.";
 export const DEFAULT_DONATION_TEXT_EN =
   "If GMIB is useful to you, you can voluntarily support its continued development. Every feature stays free for everyone, and support gives no extra access or advantage.";
 
@@ -344,27 +344,27 @@ export function donationSupportText(
     fa ? "<b>⭐ حمایت از GMIB</b>" : "<b>⭐ Support GMIB</b>",
     escapeTelegramHtml(customText),
     fa
-      ? "<blockquote>✅ همه قابلیت‌ها برای همه رایگان‌اند.\n🎁 حمایت هیچ قابلیت، اولویت یا نشان ویژه‌ای را فعال نمی‌کند.\n⭐ دکمه حمایت فقط تو را به همین صفحه خصوصی می‌آورد؛ پرداخت داخل گروه یا کانال انجام نمی‌شود.</blockquote>"
+      ? "<blockquote>✅ همه‌چیز برای همه رایگان است.\n🎁 حمایت قابلیت یا نشان ویژه‌ای فعال نمی‌کند.\n⭐ پرداخت فقط همین‌جا و در چت خصوصی است، نه در گروه یا کانال.</blockquote>"
       : "<blockquote>✅ Every feature is free for everyone.\n🎁 Support unlocks no feature, priority, or badge.\n⭐ The Support button only opens this private page; payment never happens in a group or channel.</blockquote>",
   ];
   if (config.starsEnabled) {
     sections.push(fa
-      ? "یک مبلغ پیشنهادی انتخاب کن یا مبلغ دلخواهت را با استارز تلگرام (Telegram Stars) بفرست:"
+      ? "یک مبلغ انتخاب کن یا مبلغ دلخواهت را با استارز تلگرام بفرست:"
       : "Choose a suggested amount or enter your own amount in Telegram Stars:");
   }
   if (config.externalUrl) {
     sections.push(fa
-      ? "اگر نمی‌خواهی با استارز پرداخت کنی، پرداخت از طریق لینک خارجی هم ممکن است؛ قوانین پرداخت و بازپرداخت همان سرویس اعمال می‌شود."
+      ? "با لینک خارجی هم می‌شود حمایت کرد؛ قوانین پرداخت و بازپرداخت همان سرویس است."
       : "If you would rather not pay with Stars, an external support link is also available; its payment and refund rules apply there.");
   }
   if (!donationSupportAvailable(config)) {
     sections.push(fa
-      ? "حمایت فعلاً فعال نیست؛ GMIB همچنان کاملاً رایگان است."
+      ? "حمایت فعلاً فعال نیست؛ GMIB همچنان رایگان است."
       : "Donations are not enabled right now; GMIB remains completely free.");
   }
   if (notice) sections.unshift(escapeTelegramHtml(notice));
   sections.push(fa
-    ? "پیش از پرداخت، شرایط و سیاست بازپرداخت را ببین: /terms · /paysupport"
+    ? "قبل از پرداخت، شرایط و بازپرداخت را ببین: /terms · /paysupport"
     : "Before paying, review the terms and refund policy: /terms · /paysupport");
   return sections.join("\n\n");
 }
@@ -389,7 +389,7 @@ export function donationSupportKeyboard(
   }
   if (config.externalUrl) {
     rows.push([{
-      text: fa ? "🌐 پرداخت از طریق لینک خارجی" : "🌐 Pay via external link",
+      text: fa ? "🌐 حمایت با لینک خارجی" : "🌐 Pay via external link",
       url: config.externalUrl,
     }]);
   }
@@ -418,7 +418,7 @@ export function donationCustomAmountText(lang: DonationLang): string {
         "<b>✏️ مبلغ دلخواه</b>",
         `فقط تعداد استارز را بفرست؛ مثلاً <code>75</code> یا <code>۷۵</code>.`,
         `مبلغ مجاز: ${formatDonationAmount(DONATION_MIN_STARS, lang)} تا ${formatDonationAmount(DONATION_MAX_STARS, lang)} استارز.`,
-        "حمایت داوطلبانه است و هیچ قابلیتی را فعال نمی‌کند.",
+        "حمایت داوطلبانه است و قابلیت اضافه‌ای فعال نمی‌کند.",
       ].join("\n\n")
     : [
         "<b>✏️ Custom amount</b>",
@@ -441,10 +441,10 @@ export function donationTermsText(lang: DonationLang): string {
   return lang === "fa"
     ? [
         "<b>📜 شرایط حمایت از GMIB</b>",
-        "<blockquote>• GMIB یک سرویس اطلاع‌رسانی بازار است و همه قابلیت‌هایش رایگان‌اند.\n• حمایت با Telegram Stars یا لینک خارجی کاملاً داوطلبانه است.\n• حمایت هیچ قابلیت، اولویت، نشان، سیگنال یا توصیه خرید/فروش ایجاد نمی‌کند.\n• پرداخت Stars داخل تلگرام انجام می‌شود؛ GMIB اطلاعات کارت یا حساب بانکی تو را دریافت نمی‌کند.\n• لینک خارجی، اگر فعال باشد، سرویس جداگانه‌ای است و شرایط و بازپرداختش تابع همان سرویس است.</blockquote>",
+        "<blockquote>• GMIB خبر و قیمت بازار می‌فرستد و همه‌چیز رایگان است.\n• حمایت با Telegram Stars یا لینک خارجی کاملاً داوطلبانه است.\n• حمایت قابلیت، اولویت، نشان، سیگنال یا توصیه خرید/فروش نمی‌دهد.\n• پرداخت Stars داخل تلگرام است؛ GMIB اطلاعات کارت یا حسابت را نمی‌گیرد.\n• لینک خارجی سرویس جداگانه‌ای است و شرایط و بازپرداخت خودش را دارد.</blockquote>",
         "<b>بازپرداخت Stars</b>",
-        `اگر پرداخت اشتباهی، تکراری یا بدون اجازه بوده، حداکثر تا ${formatDonationAmount(DONATION_REFUND_WINDOW_DAYS, lang)} روز بعد از پرداخت از /paysupport درخواست بررسی بده. درخواست‌ها بررسی می‌شوند و در صورت تأیید، بازپرداخت از مسیر رسمی Telegram Stars انجام می‌شود. صرف پشیمانی از یک حمایت داوطلبانه، به‌تنهایی تضمین بازپرداخت نیست؛ اما هر درخواست با حسن نیت بررسی می‌شود.`,
-        "با ادامه و پرداخت، این شرایط را می‌پذیری. پشتیبانی پرداخت: /paysupport",
+        `اگر پرداخت اشتباهی، تکراری یا بدون اجازه بود، تا ${formatDonationAmount(DONATION_REFUND_WINDOW_DAYS, lang)} روز بعد از /paysupport درخواست بررسی بده. اگر تأیید شود، بازپرداخت از مسیر رسمی Telegram Stars انجام می‌شود. پشیمانی از حمایت داوطلبانه به‌تنهایی بازپرداخت را تضمین نمی‌کند، ولی هر درخواست بررسی می‌شود.`,
+        "با پرداخت، این شرایط را می‌پذیری. پشتیبانی پرداخت: /paysupport",
       ].join("\n\n")
     : [
         "<b>📜 GMIB support terms</b>",
@@ -516,7 +516,7 @@ export function donationPaySupportText(args: {
   const sections = [
     fa ? "<b>🧾 پشتیبانی پرداخت GMIB</b>" : "<b>🧾 GMIB payment support</b>",
     fa
-      ? `برای پرداخت اشتباهی، تکراری یا بدون اجازه، تا ${formatDonationAmount(DONATION_REFUND_WINDOW_DAYS, lang)} روز بعد از پرداخت درخواست بررسی بده. بازپرداخت تأییدشده با روش رسمی Telegram Stars انجام می‌شود.`
+      ? `اگر پرداخت اشتباهی، تکراری یا بدون اجازه بود، تا ${formatDonationAmount(DONATION_REFUND_WINDOW_DAYS, lang)} روز بعد درخواست بررسی بده. بازپرداخت تأییدشده از مسیر رسمی Telegram Stars است.`
       : `For an accidental, duplicate, or unauthorized payment, request a review within ${DONATION_REFUND_WINDOW_DAYS} days. Approved refunds use Telegram's official Stars refund method.`,
   ];
   if (args.notice) sections.unshift(escapeTelegramHtml(args.notice));
@@ -530,11 +530,11 @@ export function donationPaySupportText(args: {
     sections.push(`<blockquote>${cards.join("\n\n")}</blockquote>`);
   } else {
     sections.push(fa
-      ? "پرداخت Stars ثبت‌شده‌ای برای این حساب پیدا نشد. اگر از لینک خارجی پرداخت کرده‌ای، بازپرداخت را از همان سرویس پیگیری کن."
+      ? "پرداخت Stars ثبت‌شده‌ای برای حسابت پیدا نکردم. اگر با لینک خارجی پرداخت کرده‌ای، بازپرداخت را از همان سرویس پیگیری کن."
       : "No recorded Stars payment was found for this account. If you paid through the external link, follow that provider's refund process.");
   }
   sections.push(fa
-    ? "پشتیبانی تلگرام نمی‌تواند پرداخت داخل این ربات را بازپرداخت کند؛ درخواست را همین‌جا ثبت کن. شرایط: /terms"
+    ? "پشتیبانی تلگرام این پرداخت را بازپرداخت نمی‌کند؛ درخواست را همین‌جا ثبت کن. شرایط: /terms"
     : "Telegram support cannot refund a payment made in this bot; submit the request here. Terms: /terms");
   return sections.join("\n\n");
 }
@@ -570,8 +570,8 @@ export function donationThanksText(amount: number, lang: DonationLang): string {
   return lang === "fa"
     ? [
         "<b>💛 ممنون از حمایتت</b>",
-        `حمایت داوطلبانه‌ات به مبلغ <b>⭐ ${formatDonationAmount(amount, lang)} استارز</b> ثبت شد.`,
-        "GMIB برای همه رایگان می‌ماند و این حمایت هیچ مزیت اضافه‌ای ایجاد نمی‌کند؛ فقط کمک می‌کند سرویس بهتر و پایدارتر ادامه پیدا کند.",
+        `حمایتت به مبلغ <b>⭐ ${formatDonationAmount(amount, lang)} استارز</b> ثبت شد.`,
+        "GMIB برای همه رایگان می‌ماند و حمایت مزیت اضافه‌ای نمی‌دهد؛ فقط کمک می‌کند بهتر ادامه پیدا کند.",
         "برای مشکل پرداخت: /paysupport · شرایط: /terms",
       ].join("\n\n")
     : [
@@ -591,16 +591,16 @@ export function donationRefundDoneText(amount: number, lang: DonationLang): stri
 export function donationPreCheckoutError(lang: DonationLang, reason?: string): string {
   const fa = lang === "fa";
   if (reason === "disabled") {
-    return fa ? "حمایت با Stars فعلاً غیرفعال است." : "Stars support is currently disabled.";
+    return fa ? "حمایت با Stars فعلاً فعال نیست." : "Stars support is currently disabled.";
   }
   if (reason === "expired") {
-    return fa ? "این درخواست پرداخت منقضی شده است؛ از منوی حمایت یک مبلغ تازه انتخاب کن." : "This invoice has expired; choose a fresh amount from the support menu.";
+    return fa ? "این درخواست پرداخت تمام شده؛ از منوی حمایت دوباره انتخاب کن." : "This invoice has expired; choose a fresh amount from the support menu.";
   }
   if (reason === "already_paid" || reason === "already_processing") {
-    return fa ? "این درخواست پرداخت قبلاً پرداخت شده یا در حال پردازش است." : "This invoice was already paid or is being processed.";
+    return fa ? "این درخواست قبلاً پرداخت شده یا در حال انجام است." : "This invoice was already paid or is being processed.";
   }
   return fa
-    ? "این پرداخت قابل تأیید نیست؛ از منوی حمایت دوباره تلاش کن یا /paysupport را بفرست."
+    ? "این پرداخت تأیید نشد؛ از منوی حمایت دوباره بزن یا /paysupport را بفرست."
     : "This payment cannot be confirmed; try again from the support menu or send /paysupport.";
 }
 

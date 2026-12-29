@@ -474,9 +474,9 @@ export function onboardingWelcomeText(input: {
     `<b>👋 GMIB | اخبار بازار</b>`,
     `برای <b>${title}</b> کدام بازارها را بفرستم؟`,
     input.inference.confident
-      ? `از نام ${input.isChannel ? "کانال" : "گروه"} حدس می‌زنم <b>${inferred}</b> مناسب است. می‌توانی همین را شروع کنی یا بازارها را تغییر بدهی.`
+      ? `از اسم ${input.isChannel ? "کانال" : "گروه"}، به نظرم <b>${inferred}</b> مناسب است. همین را شروع کن یا بازارها را عوض کن.`
       : "یک یا چند بازار را پایین انتخاب کن.",
-    `گزارش‌های پیش‌فرض ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone} ارسال می‌شوند. فقط مدیران می‌توانند تنظیمات را تغییر دهند.`,
+    `گزارش‌ها ساعت <b>۰۸:۰۰ و ۲۰:۰۰</b> به وقت ${zone} می‌آیند. فقط مدیرها تنظیمات را عوض می‌کنند.`,
   ].join("\n\n");
 }
 
@@ -531,7 +531,7 @@ export function onboardingKeyboard(
     const first: OnboardingButton[] = [];
     if (selected.length) {
       first.push({
-        text: fa ? "🧪 ارسال گزارش آزمایشی" : "🧪 Send a test report",
+        text: fa ? "🧪 تست گزارش" : "🧪 Send a test report",
         callback_data: buildOnboardingCallback("test", target),
       });
     }
@@ -618,14 +618,14 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
   const zone = escapeTelegramHtml(timezoneLabel(row.timezone, lang));
   const breaking = row.breaking_news_enabled !== false;
   const breakingText = fa
-    ? `خبر فوری مهم: <b>${breaking ? "روشن" : "خاموش"}</b>`
+    ? `خبر فوری: <b>${breaking ? "روشن" : "خاموش"}</b>`
     : `Important breaking news: <b>${breaking ? "on" : "off"}</b>`;
 
   if (status === "completed") {
     return fa
       ? [
           `✅ گزارش‌های <b>${names || "بازارهای انتخاب‌شده"}</b> روشن شدند.`,
-          `ساعت‌های گزارش طبق تنظیمات فعلی چت‌اند و به وقت ${zone} محاسبه می‌شوند؛ ${breakingText}.`,
+          `ساعت‌ها طبق تنظیمات فعلی و به وقت ${zone} هستند؛ ${breakingText}.`,
         ].join("\n\n")
       : [
           `✅ <b>${names || "Selected market"}</b> reports are on.`,
@@ -635,8 +635,8 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
   if (status === "inferred") {
     return fa
       ? [
-          `✅ گزارش‌های <b>${names || "بازار پیشنهادی"}</b> بر اساس نام ${row.type === "channel" ? "کانال" : "گروه"} فعال شده‌اند.`,
-          `ساعت‌های گزارش طبق تنظیمات فعلی چت‌اند و به وقت ${zone} محاسبه می‌شوند؛ ${breakingText}.`,
+          `✅ گزارش‌های <b>${names || "بازار پیشنهادی"}</b> بر اساس اسم ${row.type === "channel" ? "کانال" : "گروه"} روشن شدند.`,
+          `ساعت‌ها طبق تنظیمات فعلی و به وقت ${zone} هستند؛ ${breakingText}.`,
           "اگر درست نیست، بازارها را پایین تغییر بده و دوباره شروع کن.",
         ].join("\n\n")
       : [
@@ -649,7 +649,7 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
     return fa
       ? [
           "⏸️ گزارش‌های GMIB فعلاً خاموش‌اند.",
-          names ? `بازارهای انتخاب‌شده: <b>${names}</b>` : "هنوز بازاری انتخاب نشده است.",
+          names ? `بازارهای انتخاب‌شده: <b>${names}</b>` : "هنوز بازاری انتخاب نشده.",
           "هر وقت خواستی بازارها را انتخاب و شروع کن.",
         ].join("\n\n")
       : [
@@ -663,7 +663,7 @@ export function onboardingStatusText(row: OnboardingChatRow, lang: "fa" | "en"):
       ? [
           `<b>⚙️ تنظیمات «${isolateAuto(escapeTelegramHtml(row.title ?? "GMIB"))}»</b>`,
           `بازارها: <b>${names || "هیچ‌کدام"}</b>`,
-          `منطقهٔ زمانی: <b>${zone}</b> · ${breakingText}`,
+          `${breakingText}`,
         ].join("\n\n")
       : [
           `<b>⚙️ Settings for “${isolateAuto(escapeTelegramHtml(row.title ?? "GMIB"))}”</b>`,

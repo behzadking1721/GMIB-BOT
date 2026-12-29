@@ -120,17 +120,17 @@ const messages = {
     marketsSaveError: "نشد ذخیره کنم؛ دوباره بزن.",
     marketsInvalid: "این بازار را نمی‌شناسم؛ چیزی عوض نشد.",
     notAdmin: "این کار فقط دست مدیر گروه است.",
-    claimUsage: "برای اتصال این گروه به داشبورد، کد یک‌بارمصرف را از داشبورد بگیر و اینجا بفرست:\n/claim CODE",
-    claimSuccess: "✅ این گروه به حساب داشبوردت وصل شد. حالا می‌توانی آن را از داشبورد مدیریت کنی.",
-    claimInvalid: "این کد معتبر نیست یا منقضی شده است. از داشبورد یک کد جدید بگیر و دوباره تلاش کن.",
-    claimRateLimited: "تلاش‌های ناموفق زیاد شده است. ۱۰ دقیقه صبر کن و بعد با یک کد جدید از داشبورد تلاش کن.",
+    claimUsage: "کد اتصال را از داشبورد بگیر و اینجا بفرست:\n/claim CODE",
+    claimSuccess: "✅ گروه به داشبوردت وصل شد.",
+    claimInvalid: "این کد کار نمی‌کند یا تمام شده. از داشبورد کد تازه بگیر.",
+    claimRateLimited: "تلاش ناموفق زیاد شد. ۱۰ دقیقه صبر کن و کد تازه بگیر.",
     claimPrivate: "برای اتصال گروه، کد را داخل همان گروه بفرست: /claim CODE",
     reportNone: "اول یک بازار انتخاب کن: /settings",
     reportRateLimited: "الان نمی‌شود؛ کمی بعد دوباره بزن.",
     reportFailed: "گزارش نرفت؛ دوباره بزن.",
-    timezoneCurrent: (tz: string) => `منطقهٔ زمانی گزارش‌ها ${tz} است.\nبرای تغییر، نام منطقهٔ زمانی را بفرست؛ مثلاً:\n/timezone Asia/Tehran`,
+    timezoneCurrent: (tz: string) => `ساعت گزارش‌ها به وقت ${tz} است.\nبرای تغییر، این‌طور بفرست:\n/timezone Asia/Tehran`,
     timezoneUpdated: (tz: string) => `✅ ساعت شد ${tz}.`,
-    timezoneInvalid: "این منطقه را پیدا نکردم.",
+    timezoneInvalid: "این منطقه زمانی را پیدا نکردم.",
   },
   en: {
     start: "Hello! I am GMIB — short, sourced market news and prices.\n\nConfigure this group with /settings.",
@@ -463,7 +463,7 @@ async function handleChannelClaim(msg: any, code: string, target: string): Promi
   const channel = await resolveTelegramChat(target);
   if (!channel || channel.type !== "channel") {
     await fail(
-      "کانال پیدا نشد. نام کاربری عمومی کانال یا شناسه عددی آن را بررسی کن؛ ربات هم باید مدیر کانال باشد.",
+      "کانال را پیدا نکردم. آیدی یا شناسه عددی را چک کن؛ ربات هم باید مدیر کانال باشد.",
       "Channel not found. Check its public username or numeric ID; GMIB must also be a channel admin.",
     );
     return;
@@ -475,7 +475,7 @@ async function handleChannelClaim(msg: any, code: string, target: string): Promi
     : null;
   if (!isTelegramAdminStatus(member?.result?.status)) {
     await fail(
-      "فقط سازنده یا مدیر همان کانال می‌تواند آن را به داشبورد وصل کند.",
+      "فقط مدیر همان کانال می‌تواند وصلش کند.",
       "Only that channel's creator or an admin can connect it to the dashboard.",
     );
     return;
@@ -509,7 +509,7 @@ async function handleChannelClaim(msg: any, code: string, target: string): Promi
     codeValid: true,
   })) {
     await fail(
-      "این کد اتصال کانال معتبر نیست یا منقضی شده است. از داشبورد کد جدید بگیر.",
+      "این کد کار نمی‌کند یا تمام شده. از داشبورد کد تازه بگیر.",
       "This channel connection code is invalid or expired. Get a new code from the dashboard.",
     );
     return;
@@ -520,7 +520,7 @@ async function handleChannelClaim(msg: any, code: string, target: string): Promi
   );
   if (linkError) {
     await fail(
-      "اتصال کانال کامل نشد. چند لحظه بعد با کد جدید تلاش کن.",
+      "کانال وصل نشد. کمی بعد با کد تازه بزن.",
       "The channel connection did not complete. Try again shortly with a new code.",
     );
     return;
@@ -532,7 +532,7 @@ async function handleChannelClaim(msg: any, code: string, target: string): Promi
   });
   const notice = lang === "en"
     ? `✅ “${channel.title ?? target}” is connected to your dashboard account. Now choose its markets:`
-    : `✅ کانال «${channel.title ?? target}» به حساب داشبوردت وصل شد. حالا بازارها را انتخاب کن:`;
+    : `✅ کانال «${channel.title ?? target}» به داشبوردت وصل شد. بازارها را انتخاب کن:`;
   await renderOnboarding(msg.chat.id, row, undefined, notice, lang);
 }
 
@@ -935,7 +935,7 @@ async function claimPrivateDataRequest(
   const text = error
     ? (prefs.language === "en"
         ? "Market data is temporarily unavailable. Please try again shortly."
-        : "داده بازار موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کن.")
+        : "داده بازار فعلاً نیامده؛ کمی بعد دوباره بزن.")
     : prefs.language === "en"
       ? `Too many requests. Please wait about ${Math.max(1, Math.ceil(retrySeconds / 60))} ${Math.ceil(retrySeconds / 60) <= 1 ? "minute" : "minutes"}.`
       : `درخواست‌ها زیاد شده؛ حدود ${String(Math.max(1, Math.ceil(retrySeconds / 60))).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])} دقیقه صبر کن.`;
@@ -1018,7 +1018,7 @@ async function renderPrivateData(args: {
       args.chatId,
       args.prefs.language === "en"
         ? "Market data is temporarily unavailable. No stale or invented value is shown."
-        : "داده بازار موقتاً در دسترس نیست؛ عدد قدیمی یا ساختگی نمایش نمی‌دهیم.",
+        : "داده بازار فعلاً نیامده؛ عدد قدیمی یا ساختگی نشان نمی‌دهیم.",
       privateActionErrorKeyboard(args.prefs.language, retry, parent),
       args.messageId,
     );
@@ -1101,7 +1101,7 @@ async function renderPrivateAi(args: {
     args.chatId,
     result?.text ?? (args.prefs.language === "en"
       ? "🤖 AI is temporarily unavailable; your quota was not used. Try Prices or News, or ask again shortly."
-      : "🤖 هوش مصنوعی موقتاً در دسترس نیست؛ از سهمیه‌ات کم نشد. قیمت‌ها یا خبرها را ببین، یا کمی بعد دوباره بپرس."),
+      : "🤖 هوش مصنوعی فعلاً جواب نمی‌دهد؛ سهمیه‌ات کم نشد. کمی بعد دوباره بپرس."),
     privateAiResultKeyboard(args.prefs.language, relatedMarket, args.parent),
     args.messageId,
   );
@@ -1265,10 +1265,10 @@ async function createDonationInvoice(args: {
     await renderDonationSupport(chatId, prefs, messageId,
       intent?.reason === "rate_limited"
         ? (fa
-            ? "درخواست پرداخت زیاد شده؛ کمی بعد دوباره تلاش کن."
+            ? "درخواست پرداخت زیاد شد؛ کمی بعد دوباره بزن."
             : "Too many invoice requests; please try again shortly.")
         : (fa
-            ? "ساخت درخواست پرداخت موقتاً ممکن نیست؛ کمی بعد دوباره تلاش کن."
+            ? "درخواست پرداخت فعلاً ساخته نمی‌شود؛ کمی بعد دوباره بزن."
             : "Invoices are temporarily unavailable; please try again shortly."));
     return;
   }
@@ -1287,7 +1287,7 @@ async function createDonationInvoice(args: {
     }).eq("id", intent.id);
     await renderDonationSupport(chatId, prefs, messageId,
       fa
-        ? "ارسال درخواست پرداخت ناموفق بود؛ مبلغی پرداخت نشده است. دوباره تلاش کن."
+        ? "درخواست پرداخت نرفت و مبلغی کم نشد. دوباره بزن."
         : "The invoice could not be sent; nothing was paid. Please try again.");
     return;
   }
@@ -1393,15 +1393,15 @@ async function handleDonationCallback(q: any): Promise<boolean> {
         p_telegram_user_id: userId,
       });
       const notice = error
-        ? (fa ? "ثبت درخواست بازپرداخت موقتاً ممکن نیست." : "The refund request could not be recorded right now.")
+        ? (fa ? "درخواست بازپرداخت فعلاً ثبت نمی‌شود." : "The refund request could not be recorded right now.")
         : data?.outcome === "requested" || data?.outcome === "already_requested"
           ? (fa
-              ? "درخواست بررسی بازپرداخت ثبت شد. نتیجه همین‌جا در /paysupport دیده می‌شود."
+              ? "درخواست بازپرداخت ثبت شد. نتیجه را در /paysupport ببین."
               : "Your refund review request was recorded. Check /paysupport for its status.")
           : data?.outcome === "already_refunded"
             ? (fa ? "این پرداخت قبلاً بازپرداخت شده است." : "This payment was already refunded.")
             : data?.outcome === "too_old"
-              ? (fa ? "مهلت ۳۰ روزه درخواست بازپرداخت این پرداخت گذشته است." : "The 30-day refund-request window for this payment has passed.")
+              ? (fa ? "مهلت ۳۰ روزه بازپرداخت این پرداخت گذشته." : "The 30-day refund-request window for this payment has passed.")
               : (fa ? "این پرداخت قابل بازپرداخت نیست." : "This payment is not refundable.");
       await renderDonationPaySupport(callbackChat.id, userId, prefs, messageId, notice);
       return true;
@@ -1500,7 +1500,7 @@ async function handleSuccessfulDonationPayment(msg: any): Promise<boolean> {
   });
   await renderDonationPaySupport(chatId, userId, prefs, undefined,
     prefs.language === "fa"
-      ? "پرداختت از تلگرام رسیده ولی ثبتش نیاز به بررسی دارد؛ همین‌جا درخواست پشتیبانی را پیگیری کن."
+      ? "پرداختت رسیده، ولی ثبتش باید بررسی شود؛ همین‌جا پیگیری کن."
       : "Telegram delivered your payment but recording it needs review; follow up here in payment support.");
   return true;
 }
@@ -1526,7 +1526,7 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         await sendPrivateMessage(
           chatId,
           `${prefs.language === "fa"
-            ? "مبلغ معتبر نیست. فقط یک عدد صحیح بین ۱ تا ۱۰٬۰۰۰ استارز بفرست."
+            ? "این مبلغ درست نیست. فقط عددی بین ۱ تا ۱۰٬۰۰۰ استارز بفرست."
             : "That amount is not valid. Send one whole number from 1 to 10,000 Stars."}\n\n${donationCustomAmountText(prefs.language)}`,
           donationCustomAmountKeyboard(prefs.language),
         );
@@ -1687,12 +1687,12 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         await renderPrivateLanguage(chatId, prefs, undefined,
           prefs.language === "en"
             ? `Time zone set to ${timezoneLabel(command.timezone, "en")}.`
-            : `منطقهٔ زمانی روی ${timezoneLabel(command.timezone, "fa")} تنظیم شد.`);
+            : `ساعت‌ها به وقت ${timezoneLabel(command.timezone, "fa")} شدند.`);
       } else {
         await renderPrivateLanguage(chatId, prefs, undefined,
           prefs.language === "en"
             ? "Send a timezone name, for example /timezone Asia/Tehran, or choose below."
-            : "نام منطقه زمانی را بفرست، مثل /timezone Asia/Tehran، یا پایین انتخاب کن.");
+            : "منطقه زمانی را بفرست، مثل /timezone Asia/Tehran، یا پایین انتخاب کن.");
       }
       return;
     case "ask":
@@ -1746,7 +1746,7 @@ async function handlePrivateUserCommand(msg: any): Promise<void> {
         await renderPrivateMenu(chatId, prefs, undefined,
           prefs.language === "en"
             ? "Use the buttons, send BTC/gold/EUR/USD, or tap Ask GMIB and write your question."
-            : "از دکمه‌ها استفاده کن، BTC/طلا/EUR/USD بفرست، یا روی «از GMIB بپرس» بزن و سؤالت را بنویس.");
+            : "از دکمه‌ها استفاده کن، BTC یا طلا بفرست، یا روی «از GMIB بپرس» بزن.");
       }
   }
 }
@@ -1906,7 +1906,7 @@ async function handlePrivateCallback(q: any): Promise<boolean> {
       await renderPrivateLanguage(callbackChat.id, prefs, messageId,
         prefs.language === "en"
           ? `Time zone set to ${timezoneLabel(parsed.timezone, "en")}.`
-          : `منطقهٔ زمانی روی ${timezoneLabel(parsed.timezone, "fa")} تنظیم شد.`);
+          : `ساعت‌ها به وقت ${timezoneLabel(parsed.timezone, "fa")} شدند.`);
       return true;
   }
 }
@@ -1921,7 +1921,7 @@ async function handlePrivateSetup(msg: any, target: string): Promise<void> {
   const channel = await resolveTelegramChat(target);
   if (!channel || !["channel", "group", "supergroup"].includes(channel.type)) {
     await fail(
-      "گروه یا کانال پیدا نشد. نام کاربری عمومی یا شناسه عددی را بررسی کن.",
+      "گروه یا کانال را پیدا نکردم. آیدی یا شناسه عددی را چک کن.",
       "Group or channel not found. Check its public username or numeric ID.",
     );
     return;
@@ -1929,7 +1929,7 @@ async function handlePrivateSetup(msg: any, target: string): Promise<void> {
   const member = await tg("getChatMember", { chat_id: channel.id, user_id: from.id });
   if (!isTelegramAdminStatus(member?.result?.status)) {
     await fail(
-      "فقط سازنده یا مدیر همان گروه/کانال می‌تواند تنظیماتش را تغییر دهد.",
+      "فقط مدیر همان گروه/کانال می‌تواند تنظیمات را عوض کند.",
       "Only that group/channel's creator or an admin can change its settings.",
     );
     return;
@@ -2014,7 +2014,7 @@ async function renderGroupAi(args: {
   const result = response?.ok ? await response.json().catch(() => null) : null;
   await reply(result?.text ?? (args.lang === "en"
     ? "🤖 AI is temporarily unavailable; your quota was not used."
-    : "🤖 هوش مصنوعی موقتاً در دسترس نیست؛ از سهمیه‌ات کم نشد."));
+    : "🤖 هوش مصنوعی فعلاً جواب نمی‌دهد؛ سهمیه‌ات کم نشد."));
 }
 
 async function sendGroupPrivateRedirect(
@@ -2241,7 +2241,7 @@ async function handleCommand(msg: any): Promise<void> {
       reply_markup: { inline_keyboard: [
         [
           { text: lang === "en" ? "⚙️ Settings" : "⚙️ تنظیمات", callback_data: "gmib:menu" },
-          { text: lang === "en" ? "🧪 Test report" : "🧪 گزارش آزمایشی", callback_data: buildOnboardingCallback("test", row.chat_id) },
+          { text: lang === "en" ? "🧪 Test report" : "🧪 تست گزارش", callback_data: buildOnboardingCallback("test", row.chat_id) },
         ],
         [dashboardButton(lang)],
       ] },
@@ -2278,7 +2278,7 @@ async function handleCommand(msg: any): Promise<void> {
         chat_id: chat.id,
         text: t.reportFailed,
         reply_markup: { inline_keyboard: [[
-          { text: lang === "en" ? "🧪 Send a test report" : "🧪 ارسال گزارش آزمایشی", callback_data: buildOnboardingCallback("test", row.chat_id) },
+          { text: lang === "en" ? "🧪 Send a test report" : "🧪 تست گزارش", callback_data: buildOnboardingCallback("test", row.chat_id) },
           dashboardButton(lang),
         ]] },
       });
@@ -2938,10 +2938,10 @@ async function reportManualTestFailure(
   result: "rate_limited" | "no_data" | "failed",
 ): Promise<void> {
   const text = result === "rate_limited"
-    ? (lang === "en" ? "A test report cannot be sent right now. Try again shortly." : "گزارش آزمایشی فعلاً قابل ارسال نیست؛ کمی بعد دوباره تلاش کن.")
+    ? (lang === "en" ? "A test report cannot be sent right now. Try again shortly." : "تست گزارش فعلاً نمی‌رود؛ کمی بعد دوباره بزن.")
     : result === "no_data"
-      ? (lang === "en" ? "This market has no usable data right now, so I did not send an empty report." : "این بازار الان داده قابل استفاده ندارد؛ گزارش خالی نفرستادم.")
-      : (lang === "en" ? "Test report failed. Try again later." : "ارسال گزارش آزمایشی ناموفق بود؛ بعداً تلاش کن.");
+      ? (lang === "en" ? "This market has no usable data right now, so I did not send an empty report." : "این بازار الان داده مطمئن ندارد؛ گزارش خالی نفرستادم.")
+      : (lang === "en" ? "Test report failed. Try again later." : "تست گزارش نرفت؛ کمی بعد دوباره بزن.");
   await tg("sendMessage", {
     chat_id: callbackChatId,
     text,
@@ -2979,10 +2979,10 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       callback_query_id: q.id,
       text: username
         ? (fa
-            ? `فقط مدیر این گروه/کانال می‌تواند تنظیمات را تغییر دهد. برای افزودن GMIB به گروه خودت: t.me/${username}`
+            ? `فقط مدیر این چت می‌تواند تنظیمات را عوض کند. برای گروه خودت: t.me/${username}`
             : `Only this group/channel's admin can change settings. Add GMIB to yours: t.me/${username}`)
         : (fa
-            ? "فقط مدیر این گروه/کانال می‌تواند تنظیمات را تغییر دهد."
+            ? "فقط مدیر این چت می‌تواند تنظیمات را عوض کند."
             : "Only this group/channel's admin can change settings."),
       show_alert: true,
     });
@@ -2997,7 +2997,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       callback_query_id: q.id,
       text: alertLang === "en"
         ? "This group/channel is not registered yet."
-        : "این گروه/کانال هنوز ثبت نشده است.",
+        : "این چت هنوز ثبت نشده.",
       show_alert: true,
     });
     return true;
@@ -3065,7 +3065,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
           message_id: messageId,
           text: lang === "en"
             ? `🕒 Choose the report time zone.\nCurrent: ${timezoneLabel(row.timezone ?? "Asia/Tehran", lang)}`
-            : `🕒 منطقهٔ زمانی گزارش‌ها را انتخاب کن\nفعلی: ${timezoneLabel(row.timezone ?? "Asia/Tehran", lang)}`,
+            : `🕒 ساعت گزارش‌ها به وقت کجا باشد؟\nفعلی: ${timezoneLabel(row.timezone ?? "Asia/Tehran", lang)}`,
           parse_mode: "HTML",
           disable_web_page_preview: true,
           reply_markup: {
@@ -3082,7 +3082,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
         return true;
       }
       if (!parsed.value || !isValidTimeZone(parsed.value)) {
-        await answer(lang === "en" ? "Invalid timezone." : "منطقه زمانی معتبر نیست.");
+        await answer(lang === "en" ? "Invalid timezone." : "این منطقه زمانی درست نیست.");
         return true;
       }
       const { data: updated, error } = await db.from("chats")
@@ -3170,7 +3170,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       await disableSchedulesForMarkets(row.id, [...markets]);
       await answer(lang === "en"
         ? "Okay — set it up anytime from /settings."
-        : "باشه؛ هر وقت خواستی از /settings راه‌اندازی کن.");
+        : "باشه؛ هر وقت خواستی از /settings شروع کن.");
     } else if (parsed.action === "change" || parsed.action === "menu") {
       if (row.onboarding_status === "inferred" || row.onboarding_status === "disabled") {
         const { data: updated } = await db.from("chats").update({
@@ -3189,7 +3189,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
         return true;
       }
       if (!enabled.includes(parsed.value as any) || row.is_active === false) {
-        await answer(lang === "en" ? "Choose an enabled market and start reports first." : "یک بازار روشن را انتخاب کن و گزارش‌ها را شروع کن.");
+        await answer(lang === "en" ? "Choose an enabled market and start reports first." : "یک بازار روشن انتخاب کن و گزارش‌ها را شروع کن.");
         await renderSettings(callbackChat.id, messageId, "test", undefined, row.chat_id);
         return true;
       }
@@ -3345,7 +3345,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       await answer();
       return true;
     } else if (parsed.action === "help") {
-      await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیران می‌توانند تنظیمات را تغییر دهند.");
+      await answer(lang === "en" ? "Only admins can change setup." : "فقط مدیرها تنظیمات را عوض می‌کنند.");
       return true;
     }
 
@@ -3358,7 +3358,7 @@ async function handleOnboardingCallback(q: any): Promise<boolean> {
       message: `Onboarding callback failed for chat ${parsed.targetChatId}: ${String((error as any)?.message ?? error)}`,
       meta: { chat_id: parsed.targetChatId, telegram_user_id: userId },
     });
-    await answer(lang === "en" ? "Could not save. Try again." : "ذخیره نشد؛ دوباره تلاش کن.");
+    await answer(lang === "en" ? "Could not save. Try again." : "ذخیره نشد؛ دوباره بزن.");
     return true;
   }
 }
@@ -3379,9 +3379,9 @@ async function handleSettingsCallback(q: any): Promise<void> {
       callback_query_id: q.id,
       text: username
         ? (fa
-            ? `فقط مدیران گروه مجازند. برای گروه خودت: t.me/${username}`
+            ? `فقط مدیرهای گروه می‌توانند. برای گروه خودت: t.me/${username}`
             : `Only group admins can do this. For your own group: t.me/${username}`)
-        : (fa ? "فقط مدیران گروه مجازند." : "Only group admins can do this."),
+        : (fa ? "فقط مدیرهای گروه می‌توانند." : "Only group admins can do this."),
       show_alert: true,
     });
     return;
@@ -3389,7 +3389,7 @@ async function handleSettingsCallback(q: any): Promise<void> {
   if (!row) {
     await tg("answerCallbackQuery", {
       callback_query_id: q.id,
-      text: fa ? "گروه ثبت نشده است." : "This group is not registered.",
+      text: fa ? "گروه ثبت نشده." : "This group is not registered.",
       show_alert: true,
     });
     return;

@@ -457,7 +457,7 @@ describe("Telegram AI UX and formatting", () => {
     expect(text.match(/Example News/g)).toHaveLength(1);
     expect(text).not.toContain("RSS");
     expect(text).toContain(
-      "هوش مصنوعی · ممکن است خطا داشته باشد · 🤖 \u20661/5\u2069",
+      "هوش مصنوعی · ممکنه خطا داشته باشه · 🤖 \u20661/5\u2069",
     );
     expect(text).not.toContain("توصیه خرید یا فروش");
   });
@@ -496,8 +496,8 @@ describe("Telegram AI UX and formatting", () => {
         quota: { used: 1, total: 5 },
       },
     });
-    expect(text).toContain("مرتبط‌ترین خبرهای تازه:");
-    expect(text).toContain("پاسخ جایگزین بدون هوش مصنوعی · از سهمیه‌ات کم نشد · 🤖 \u20661/5\u2069");
+    expect(text).toContain("نزدیک‌ترین خبرهای تازه:");
+    expect(text).toContain("پاسخ ساده از خبرها · سهمیه‌ات کم نشد · 🤖 \u20661/5\u2069");
     expect(text).not.toContain("<i>");
     expect(text).not.toContain("پاسخ هوش مصنوعی فعلاً در دسترس نیست");
     expect(text).not.toContain("توصیه خرید یا فروش");

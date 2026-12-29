@@ -108,10 +108,10 @@ describe("channel message polish", () => {
     expect(persianEventTitle("ADP Non-Farm Employment Change"))
       .toBe("اشتغال بخش خصوصی آمریکا (ADP)");
     expect(persianEventTitle("Non-Farm Payrolls and Unemployment Rate"))
-      .toBe("اشتغال بخش غیرکشاورزی و نرخ بیکاری آمریکا (NFP)");
+      .toBe("اشتغال و نرخ بیکاری آمریکا (NFP)");
     expect(persianEventTitle("Core CPI"))
-      .toBe("تورم پایهٔ آمریکا، بدون غذا و انرژی (Core CPI)");
-    expect(persianEventTitle("FOMC Statement")).toBe("بیانیهٔ فدرال رزرو (FOMC)");
+      .toBe("تورم پایه آمریکا، بدون غذا و انرژی (Core CPI)");
+    expect(persianEventTitle("FOMC Statement")).toBe("بیانیه فدرال رزرو (FOMC)");
     expect(persianEventTitle("Consumer Sentiment")).toBe("شاخص احساسات مصرف‌کننده");
     expect(persianEventTitle("Building Permits")).toBe("مجوزهای ساخت‌وساز");
   });

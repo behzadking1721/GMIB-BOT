@@ -178,7 +178,7 @@ describe("private formatting", () => {
     expect(text).toContain("تصمیم نرخ بهره FOMC");
     expect(text).toContain("قبلی: \u20663.50%–3.75%\u2069");
     expect(text).toContain(">\u2066Federal Reserve\u2069</a>");
-    expect(text).toContain("بدون پیش‌بینی تحلیلگران");
+    expect(text).toContain("بدون پیش‌بینی تحلیلگرها");
     expect(text).not.toContain("پیش‌بینی 3");
   });
 });

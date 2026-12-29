@@ -513,7 +513,7 @@ export function formatBreakingAlert(args: {
     `<blockquote>${body}</blockquote>`,
     "",
     "",
-    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "این پیام صرفاً اطلاع‌رسانی است و توصیهٔ خرید یا فروش نیست" : "Information only, not buy/sell advice"}`,
+    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "فقط برای اطلاعه؛ توصیه خرید یا فروش نیست" : "Information only, not buy/sell advice"}`,
     "",
     alertHashtags(args.market, args.lang, "breaking"),
   ].join("\n"), args.lang);
@@ -530,10 +530,10 @@ export function formatCalendarAlert(args: {
   const market = args.market ?? "forex";
   const square = MARKET_SQUARE[market] ?? "🟦";
   const heading = args.kind === "result"
-    ? (fa ? "نتیجه رویداد اقتصادی" : "Economic data release")
+    ? (fa ? "نتیجه رویداد" : "Economic data release")
     : args.kind === "warning15"
-      ? (fa ? "هشدار ۱۵ دقیقه‌ای رویداد بسیار مهم" : "15-minute warning: very important event")
-      : (fa ? "هشدار ۳۰ دقیقه‌ای رویداد اقتصادی" : "30-minute economic event warning");
+      ? (fa ? "۱۵ دقیقه تا رویداد خیلی مهم" : "15-minute warning: very important event")
+      : (fa ? "۳۰ دقیقه تا رویداد اقتصادی" : "30-minute economic event warning");
   const title = fa && args.titleFa ? args.titleFa : args.title;
   const rows: string[] = [
     `${isolateAuto(escapeAlertHtml(title))} · ${isolateLtr(escapeAlertHtml(args.currency))}`,
@@ -549,7 +549,7 @@ export function formatCalendarAlert(args: {
     if (args.official) rows.push(fa ? "منبع رسمی · بدون پیش‌بینی تحلیلگران" : "Official source · no consensus forecast");
     if (args.actual && args.forecast && !args.official) {
       rows.push("", fa
-        ? "رقم منتشرشده را با پیش‌بینی تحلیلگران مقایسه کنید؛ اثر آن به جزئیات گزارش و واکنش بازار بستگی دارد."
+        ? "عدد تازه را با پیش‌بینی مقایسه کن؛ اثرش به جزئیات گزارش و واکنش بازار بستگی دارد."
         : "Compare actual with forecast above; market impact depends on the full release.");
     }
   } else {
@@ -558,7 +558,7 @@ export function formatCalendarAlert(args: {
     if (args.official) rows.push(fa ? "منبع رسمی · بدون پیش‌بینی تحلیلگران" : "Official source · no consensus forecast");
     if (args.resultNote) rows.push(escapeAlertHtml(args.resultNote));
     rows.push("", fa
-      ? "ممکن است بازار در کوتاه‌مدت نوسان کند؛ این هشدار توصیهٔ معاملاتی نیست."
+      ? "بازار ممکنه کوتاه‌مدت نوسان کنه؛ این پیام توصیه معامله نیست."
       : "Expect possible short-term volatility; this is not trading advice.");
   }
   rows.push("", sourceLine(args.lang, args.sourceName, args.url, ""));
@@ -596,7 +596,7 @@ export function formatSharpMoveAlert(args: {
   const body = [
     `${up ? "🟢 ▲" : "🔴 ▼"} ${isolateAuto(escapeAlertHtml(meta[args.lang]))} · ${isolateLtr(`${up ? "+" : ""}${move.changePct.toFixed(2)}%`)} ${fa ? "طی حدود یک ساعت" : "in about one hour"}`,
     "",
-    `${fa ? "قیمت کنونی" : "Current"}: ${isolateLtr(`${fmt(move.current.price)} USD`)} · ${isolateAuto(escapeAlertHtml(args.timeText))}`,
+    `${fa ? "قیمت الان" : "Current"}: ${isolateLtr(`${fmt(move.current.price)} USD`)} · ${isolateAuto(escapeAlertHtml(args.timeText))}`,
     "",
     `${fa ? "قیمت حدود یک ساعت قبل" : "About one hour ago"}: ${isolateLtr(`${fmt(move.baseline.price)} USD`)} · ${isolateAuto(escapeAlertHtml(args.baselineTimeText))}`,
     "",
@@ -609,7 +609,7 @@ export function formatSharpMoveAlert(args: {
     `<blockquote>${body}</blockquote>`,
     "",
     "",
-    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "این پیام صرفاً اطلاع‌رسانی است و توصیهٔ خرید یا فروش نیست" : "Information only, not buy/sell advice"}`,
+    `${square} GMIB | ${fa ? "اخبار بازار" : "Market News"} · ${fa ? "فقط برای اطلاعه؛ توصیه خرید یا فروش نیست" : "Information only, not buy/sell advice"}`,
     "",
     alertHashtags(meta.market, args.lang, "sharp"),
   ].join("\n"), args.lang);

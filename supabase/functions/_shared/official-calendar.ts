@@ -234,7 +234,7 @@ export function parseBeaSchedule(html: string, year: number): EconomicEvent[] {
       id: `${isGdp ? "bea-gdp" : "bea-pce"}:${starts.toISOString()}`,
       provider: "official", sourceId: "bea",
       title: isGdp ? `Gross Domestic Product (GDP)${advance ? " — Advance Estimate" : ""}` : "PCE Price Index (Personal Income and Outlays)",
-      titleFa: isGdp ? (advance ? "برآورد اولیهٔ تولید ناخالص داخلی آمریکا (GDP)" : "تولید ناخالص داخلی آمریکا (GDP)") : "شاخص قیمت مخارج مصرف شخصی آمریکا (PCE)",
+      titleFa: isGdp ? (advance ? "برآورد اولیه رشد اقتصادی آمریکا (GDP)" : "رشد اقتصادی آمریکا (GDP)") : "تورم PCE آمریکا",
       currency: "USD", impact: "high", startsAt: starts.toISOString(),
       url: URLS.beaSchedule, sourceName: "BEA",
       referencePeriod: referenceFromText(titleRaw),
