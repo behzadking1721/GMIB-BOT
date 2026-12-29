@@ -6,6 +6,7 @@ import {
   marketHolidayBanner, marketHolidayStatus, type MarketHolidayStatus,
 } from "../_shared/market-holiday.ts";
 import { timezoneLabel } from "../_shared/onboarding.ts";
+import { privateMenuKeyboard } from "../_shared/private-chat.ts";
 import {
   buildShareSupportButtons, isolateAuto, isolateLtr,
   normalizeTelegramMessage,
@@ -706,7 +707,11 @@ function buildReport(type: Market, data: ReportData, lang: "fa" | "en", newsLimi
 
 export interface ReportButton { text: string; url?: string; callback_data?: string; }
 
-/** Share/support only. Source attribution remains a linked name in the text. */
+/**
+ * Group/channel reports keep share/support only. A private report also
+ * returns the user to the main-page controls directly under the report.
+ * Source attribution remains a linked name in the text.
+ */
 export function buildReportButtons(input: {
   lang: "fa" | "en";
   dashboardUrl?: string;
@@ -716,9 +721,13 @@ export function buildReportButtons(input: {
   chatType?: string;
   supportAvailable?: boolean;
 }): ReportButton[][] {
-  return buildShareSupportButtons({
+  const rows: ReportButton[][] = buildShareSupportButtons({
     lang: input.lang,
     botUsername: input.botUsername,
     supportAvailable: input.supportAvailable,
   });
+  if (input.chatType === "private") {
+    rows.push(...privateMenuKeyboard(input.lang, null, ""));
+  }
+  return rows;
 }
