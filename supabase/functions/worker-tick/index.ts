@@ -1011,9 +1011,22 @@ async function loadCalendarEvents(): Promise<EconomicEvent[]> {
 
 async function loadEconomicEvents(market?: string): Promise<EconomicEvent[]> {
   const events = await loadCalendarEvents();
-  return market === "forex"
-    ? selectUpcomingEvents(events, new Date(), 6, ["high", "medium"])
-    : selectUpcomingEvents(events, new Date());
+  return selectUpcomingEvents(
+    events,
+    new Date(),
+    market === "forex" ? 6 : 3,
+    ["high", "medium"],
+  );
+}
+
+function filterCommodityNews(data: ReportData, assetPreferences: unknown): void {
+  const assets = normalizeCommodityAssets(assetPreferences);
+  if (assets.length !== 1) return;
+  const pattern = assets[0] === "gold"
+    ? /gold|bullion|xau|طلا|طلای|زر/i
+    : /oil|brent|wti|crude|opec|نفت|اوپک|برنت/i;
+  data.news = data.news.filter((item: any) =>
+    pattern.test(`${item.title} ${item.summary ?? ""} ${item.ai_headline ?? ""}`));
 }
 
 // ---- Slice 6 alerts: breaking news, calendar, sharp moves ----
@@ -1155,7 +1168,7 @@ async function deliverAlert(args: {
   };
   // Pinning is opt-in (default off) and only for critical alerts. A pin
   // permission failure never turns a delivered alert into a failure.
-  if (args.pinImportant && args.critical) {
+  if (args.pinImportant && args.critical && args.chat.type !== "private") {
     const pinned = await telegramApi("pinChatMessage", {
       chat_id: args.chat.chat_id, message_id: messageId, disable_notification: true,
     });
@@ -1305,6 +1318,7 @@ async function processCalendarPins(
   };
 
   for (const chat of chats) {
+    if (chat.type === "private") continue;
     const lang = chat.language === "en" ? "en" : "fa";
     const timeZone = chat.timezone || "Asia/Tehran";
     const settings = normalizeAlertSettings(chat.alert_settings, chat.breaking_news_enabled !== false);
@@ -1597,7 +1611,7 @@ async function processAlerts(now = new Date()): Promise<void> {
         keyboard: buildAlertButtons({
           kind: "sharp", lang,
           privateUrl: await privateDeepLink(`price_${priceSymbol}`),
-          relatedNewsUrl: await privateDeepLink(`news_${newsMarket}`),
+          relatedNewsUrl: await privateDeepLink(`report_${newsMarket}`),
           chatType: chat.type, botUsername, supportAvailable,
         }),
         market: move.asset === "BTC" ? "crypto" : "commodities",
@@ -1719,14 +1733,15 @@ async function processChat(
     if (reportIndex > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
     try {
       const data = await REPORTERS[type](lang, includeBreakingNews, allowedSourceIds, chatPrefs?.asset_preferences);
+      if (type === "commodities") filterCommodityNews(data, chatPrefs?.asset_preferences);
       data.timeZone = chatPrefs?.timezone || "Asia/Tehran";
       applyMarketHoliday(data, type, data.timeZone);
       await enrichReportNewsWithAi({
         data, market: type, lang,
         scope: { kind: "chat", chatDbId: chatId },
       }).catch((error) => logWorker("warn", "AI report enrichment skipped: " + String(error?.message ?? error)));
-      if (type === "forex" || type === "economy") {
-        const events = await loadEconomicEvents(type === "forex" ? "forex" : undefined);
+      if (["crypto", "forex", "commodities", "economy"].includes(type)) {
+        const events = await loadEconomicEvents(type);
         if (events.length) data.economicEvents = events;
       }
       if (!hasUsableReportData(data)) {
@@ -1967,6 +1982,7 @@ async function privatePreview(body: any): Promise<Response> {
     view === "price" ? [] : defaultSourceIds,
     assetPreferences,
   );
+  if (reportMarket === "commodities") filterCommodityNews(data, assetPreferences);
   data.timeZone = timezone;
   applyMarketHoliday(data, market, timezone);
 
@@ -1987,8 +2003,8 @@ async function privatePreview(body: any): Promise<Response> {
     });
   }
 
-  if (reportMarket === "forex" || reportMarket === "economy") {
-    const events = await loadEconomicEvents(reportMarket === "forex" ? "forex" : undefined);
+  if (["crypto", "forex", "commodities", "economy"].includes(reportMarket)) {
+    const events = await loadEconomicEvents(reportMarket);
     if (events.length) data.economicEvents = events;
   }
   return jsonResponse({

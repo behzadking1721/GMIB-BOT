@@ -20,7 +20,7 @@ describe("Telegram Persian text audit", () => {
 
     expect(botCopy).toContain("پین رویداد قرمز");
     expect(botCopy).toContain("🧪 تست گزارش");
-    expect(botCopy).toContain("منبع خبر را از <b>تنظیمات ← منبع خبر</b> اضافه کن");
+    expect(botCopy).toContain("<b>📰 منبع خبر</b>");
     for (const stale of [
       "پین خبر قرمز",
       "🧪 گزارش آزمایشی",

@@ -150,7 +150,8 @@ export type PrivateCommand =
   | { kind: "help" }
   | { kind: "price"; asset?: PrivateAsset; market?: PrivateMarket; invalid?: string }
   | { kind: "news"; market?: PrivateMarket; invalid?: string }
-  | { kind: "calendar" }
+  | { kind: "calendar"; scope?: PrivateEventScope }
+  | { kind: "report"; market?: PrivateMarket; invalid?: string }
   | { kind: "markets"; market?: PrivateMarket; invalid?: string }
   | { kind: "language"; language?: PrivateLang }
   | { kind: "timezone"; timezone?: string }
@@ -200,7 +201,14 @@ export function parsePrivateCommand(text: string): PrivateCommand {
     }
     case "calendar":
     case "events":
-      return { kind: "calendar" };
+      return { kind: "calendar", scope: arg === "today" ? "today" : "upcoming" };
+    case "report": {
+      if (!arg) return { kind: "report" };
+      const market = parsePrivateMarket(arg);
+      return market && market !== "economy"
+        ? { kind: "report", market }
+        : { kind: "report", invalid: arg };
+    }
     case "markets":
     case "market": {
       if (!arg) return { kind: "markets" };
@@ -236,10 +244,16 @@ export function parsePrivateCommand(text: string): PrivateCommand {
   }
 }
 
-export type PrivateHelpTopic = "daily" | "add" | "admin" | "support";
+export type PrivateHelpTopic = "quick" | "add" | "faq" | "daily" | "admin" | "support";
+export type PrivateEventScope = "today" | "upcoming";
+export type PrivateAlertKind = "breaking" | "calendar" | "sharp";
 
 export type PrivateCallback =
-  | { action: "menu" | "calendar" | "add" | "share" | "settings" | "language" | "markets" | "ask" }
+  | { action: "menu" | "calendar" | "add" | "share" | "settings" | "language" | "markets" | "ask" | "mytime" | "mytimeadd" | "myalerts" }
+  | { action: "report"; market?: PrivateMarket }
+  | { action: "events"; scope: PrivateEventScope }
+  | { action: "mytimepreset" | "mytimetoggle" | "mytimedelete" | "mytimedeleteconfirm"; time: string }
+  | { action: "myalerttoggle"; kind: PrivateAlertKind }
   | { action: "help"; topic?: PrivateHelpTopic }
   | { action: "why"; newsId: string }
   | { action: "prices" | "news"; market?: PrivateMarket }
@@ -281,6 +295,17 @@ export function buildPrivateCallback(callback: PrivateCallback): string {
       return `pv:setlang:${callback.language}`;
     case "settz":
       return `pv:settz:${callback.timezone}`;
+    case "report":
+      return callback.market ? `pv:report:${callback.market}` : "pv:report";
+    case "events":
+      return `pv:events:${callback.scope}`;
+    case "mytimepreset":
+    case "mytimetoggle":
+    case "mytimedelete":
+    case "mytimedeleteconfirm":
+      return `pv:${callback.action}:${callback.time.replace(":", "")}`;
+    case "myalerttoggle":
+      return `pv:myalerttoggle:${callback.kind}`;
     default:
       return `pv:${callback.action}`;
   }
@@ -292,12 +317,12 @@ export function parsePrivateCallback(data: unknown): PrivateCallback | null {
   if (parts[0] !== "pv" || parts.length < 2 || parts.length > 5) return null;
   const action = parts[1];
   const value = parts.slice(2).join(":");
-  if (["menu", "calendar", "add", "share", "settings", "language", "markets", "ask"].includes(action)) {
+  if (["menu", "calendar", "add", "share", "settings", "language", "markets", "ask", "mytime", "mytimeadd", "myalerts"].includes(action)) {
     return value ? null : { action } as PrivateCallback;
   }
   if (action === "help") {
     if (!value) return { action };
-    return ["daily", "add", "admin", "support"].includes(value)
+    return ["quick", "add", "faq", "daily", "admin", "support"].includes(value)
       ? { action, topic: value as PrivateHelpTopic }
       : null;
   }
@@ -318,6 +343,29 @@ export function parsePrivateCallback(data: unknown): PrivateCallback | null {
       return { action, view, market, asset: asset.symbol };
     }
     return parts.length === 4 ? { action, view: view as PrivateView, market } : null;
+  }
+  if (action === "report") {
+    if (!value) return { action };
+    return isPrivateMarket(value) && value !== "economy"
+      ? { action, market: value }
+      : null;
+  }
+  if (action === "events") {
+    return value === "today" || value === "upcoming"
+      ? { action, scope: value }
+      : null;
+  }
+  if (["mytimepreset", "mytimetoggle", "mytimedelete", "mytimedeleteconfirm"].includes(action)) {
+    if (!/^(?:[01]\d|2[0-3])[0-5]\d$/.test(value)) return null;
+    return {
+      action,
+      time: `${value.slice(0, 2)}:${value.slice(2)}`,
+    } as PrivateCallback;
+  }
+  if (action === "myalerttoggle") {
+    return ["breaking", "calendar", "sharp"].includes(value)
+      ? { action, kind: value as PrivateAlertKind }
+      : null;
   }
   if (action === "prices" || action === "news") {
     if (!value) return { action };
@@ -374,44 +422,67 @@ export function privateMenuText(
   return lang === "en"
     ? [
         "<b>👋 GMIB | Market News</b>",
-        "Prices, key headlines, and the economic calendar — short, sourced, and free.",
+        "Market prices, headlines, and key events — short, sourced, and free.",
         "Choose a button, or tap <b>Ask GMIB</b> and write your question.",
       ].join("\n\n")
     : [
         "<b>👋 GMIB | اخبار بازار</b>",
-        "قیمت، خبر مهم و تقویم اقتصادی؛ کوتاه، با منبع و رایگان.",
+        "قیمت، خبر و رویداد مهم بازار؛ کوتاه، با منبع و رایگان.",
         "یک دکمه را انتخاب کن، یا روی <b>از GMIB بپرس</b> بزن و سؤالت را بنویس.",
       ].join("\n\n");
 }
 
-/**
- * Phase A main menu: five rows. Add/share, support, dashboard, language,
- * and technical channel commands live one level down so daily actions win.
- * Links/dashboard/support arguments remain for call-site compatibility.
- */
 export function privateMenuKeyboard(
   lang: PrivateLang,
   _links: BotLinks | null,
   _dashboardUrl: string,
-  options: { supportAvailable?: boolean; favoriteMarket?: PrivateMarket } = {},
+  _options: { supportAvailable?: boolean; favoriteMarket?: PrivateMarket } = {},
 ): PrivateButton[][] {
   const fa = lang === "fa";
-  const favorite = options.favoriteMarket ?? "crypto";
   return [
+    [button(fa ? "📊 گزارش بازار" : "📊 Market report", { action: "report" })],
     [
-      button(fa ? "💹 قیمت‌ها" : "💹 Prices", { action: "prices" }),
-      button(fa ? "📰 خبرها" : "📰 News", { action: "news" }),
+      button(fa ? "🤖 از GMIB بپرس" : "🤖 Ask GMIB", { action: "ask" }),
+      button(fa ? "📅 رویدادهای مهم" : "📅 Key events", { action: "events", scope: "today" }),
     ],
-    [button(fa ? "🤖 از GMIB بپرس" : "🤖 Ask GMIB", { action: "ask" })],
+    [button(fa ? "➕ افزودن به گروه/کانال" : "➕ Add to group/channel", { action: "add" })],
     [
-      button(fa ? "🗓 تقویم اقتصادی" : "🗓 Economic calendar", { action: "calendar" }),
-      button(fa ? "📊 بازار محبوب" : "📊 Favorite market", { action: "market", market: favorite }),
-    ],
-    [
-      button(fa ? "➕ افزودن GMIB" : "➕ Add GMIB", { action: "add" }),
+      button(fa ? "⚙️ تنظیمات من" : "⚙️ My settings", { action: "settings" }),
       button(fa ? "❓ راهنما" : "❓ Help", { action: "help" }),
     ],
-    [button(fa ? "⚙️ تنظیمات من" : "⚙️ My settings", { action: "settings" })],
+  ];
+}
+
+export function privateReportKeyboard(
+  lang: PrivateLang,
+  favorite: PrivateMarket,
+): PrivateButton[][] {
+  const rows: PrivateButton[][] = [];
+  for (let i = 0; i < PRIVATE_NEWS_MARKETS.length; i += 2) {
+    rows.push(PRIVATE_NEWS_MARKETS.slice(i, i + 2).map((market) => {
+      const label = PRIVATE_MARKET_LABELS[market];
+      return button(
+        `${market === favorite ? "⭐ " : ""}${label.square} ${label[lang]}`,
+        { action: "report", market },
+      );
+    }));
+  }
+  rows.push(privateBackKeyboard(lang)[0]);
+  return rows;
+}
+
+export function privateEventsKeyboard(
+  lang: PrivateLang,
+  scope: PrivateEventScope,
+): PrivateButton[][] {
+  const fa = lang === "fa";
+  return [
+    [
+      button(`${scope === "today" ? "✅ " : ""}${fa ? "📅 امروز" : "📅 Today"}`, { action: "events", scope: "today" }),
+      button(`${scope === "upcoming" ? "✅ " : ""}${fa ? "⏭️ پیش‌رو" : "⏭️ Upcoming"}`, { action: "events", scope: "upcoming" }),
+    ],
+    [button(fa ? "🔄 به‌روزرسانی" : "🔄 Refresh", { action: "events", scope })],
+    privateBackKeyboard(lang)[0],
   ];
 }
 
@@ -433,12 +504,12 @@ export function privateAddText(lang: PrivateLang): string {
     ? [
         "<b>➕ Add GMIB</b>",
         "Add GMIB to a group or channel, choose crypto, forex, gold, or oil, and get short market updates automatically. Everything is free.",
-        "Channel admins: after adding GMIB as a channel admin, set it up privately with <code>/setup @yourchannel</code>. To connect a channel to the dashboard, use <code>/claimchannel CODE @yourchannel</code> here.",
+        "Channel admins: after adding GMIB as a channel admin, set it up privately with <code>/setup @yourchannel</code>.",
       ].join("\n\n")
     : [
         "<b>➕ افزودن GMIB</b>",
         "GMIB را به گروه یا کانالت اضافه کن، بازار را انتخاب کن و خبر و قیمت را خودکار بگیر. همه‌چیز رایگان است.",
-        "مدیر کانال: اول GMIB را مدیر کانال کن، بعد اینجا بفرست: <code>/setup @yourchannel</code>\nبرای اتصال به داشبورد: <code>/claimchannel CODE @yourchannel</code>",
+        "مدیر کانال: اول GMIB را مدیر کانال کن، بعد اینجا بفرست: <code>/setup @yourchannel</code>",
       ].join("\n\n");
 }
 
@@ -453,7 +524,6 @@ export function privateAddKeyboard(
       { text: fa ? "➕ افزودن به گروه" : "➕ Add to group", url: links.addToGroup },
       { text: fa ? "📣 افزودن به کانال" : "📣 Add to channel", url: links.addToChannel },
     ]);
-    rows.push([{ text: fa ? "↗️ اشتراک‌گذاری GMIB" : "↗️ Share GMIB", url: links.share }]);
   }
   rows.push(privateBackKeyboard(lang)[0]);
   return rows;
@@ -462,46 +532,173 @@ export function privateAddKeyboard(
 export function privateSettingsText(
   lang: PrivateLang,
   prefs: PrivatePreferences,
+  summary: { times?: string[]; alertsOn?: number } = {},
 ): string {
   const favorite = PRIVATE_MARKET_LABELS[prefs.favoriteMarket];
   return lang === "en"
     ? [
         "<b>⚙️ My settings</b>",
         `Favorite market: ${favorite.square} <b>${favorite.en}</b>`,
+        `Report times: <b>${summary.times?.length ? summary.times.join(", ") : "off"}</b>`,
+        `Alerts: <b>${summary.alertsOn ? `${summary.alertsOn} on` : "off"}</b>`,
         `Language: <b>English</b>`,
       ].join("\n\n")
     : [
         "<b>⚙️ تنظیمات من</b>",
         `بازار محبوب: ${favorite.square} <b>${favorite.fa}</b>`,
+        `ساعت گزارش: <b>${summary.times?.length ? summary.times.map((time) => time.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])).join(" و ") : "خاموش"}</b>`,
+        `هشدارها: <b>${summary.alertsOn ? `${String(summary.alertsOn).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])} روشن` : "خاموش"}</b>`,
         `زبان: <b>فارسی</b>`,
       ].join("\n\n");
 }
 
 export function privateSettingsKeyboard(
   lang: PrivateLang,
-  dashboardUrl: string,
+  _dashboardUrl: string,
   options: { supportAvailable?: boolean } = {},
 ): PrivateButton[][] {
   const fa = lang === "fa";
   const rows: PrivateButton[][] = [
     [
-      button(fa ? "🌐 زبان" : "🌐 Language", { action: "language" }),
       button(fa ? "📌 بازار محبوب" : "📌 Favorite market", { action: "markets" }),
+      button(fa ? "🕒 ساعت گزارش" : "🕒 Report times", { action: "mytime" }),
+    ],
+    [
+      button(fa ? "🔔 هشدارها" : "🔔 Alerts", { action: "myalerts" }),
+      button(fa ? "🌐 زبان" : "🌐 Language", { action: "language" }),
     ],
   ];
   if (options.supportAvailable !== false) {
-    rows.push([{
-      text: fa ? "⭐ حمایت از GMIB" : "⭐ Support GMIB",
-      callback_data: "dn:menu",
-    }]);
+    rows.push([{ text: fa ? "⭐ حمایت" : "⭐ Support", callback_data: "dn:menu" }]);
   }
-  rows.push([
-    { text: fa ? "📜 شرایط و بازپرداخت" : "📜 Terms & refunds", callback_data: "dn:terms" },
-    { text: fa ? "🧾 پشتیبانی پرداخت" : "🧾 Payment support", callback_data: "dn:paysupport" },
-  ]);
-  rows.push([{ text: fa ? "⚙️ داشبورد GMIB" : "⚙️ GMIB dashboard", url: dashboardUrl }]);
   rows.push(privateBackKeyboard(lang)[0]);
   return rows;
+}
+
+export interface PrivateScheduleItem {
+  time_of_day: string;
+  enabled: boolean;
+}
+
+function displayPrivateTime(time: string, lang: PrivateLang): string {
+  return lang === "fa"
+    ? time.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)])
+    : time;
+}
+
+export function privateTimeText(
+  lang: PrivateLang,
+  favorite: PrivateMarket,
+  schedules: PrivateScheduleItem[],
+): string {
+  const label = PRIVATE_MARKET_LABELS[favorite][lang];
+  if (lang === "en") {
+    return [
+      "<b>🕒 Report times</b>",
+      `Your <b>${label}</b> report can arrive here automatically.`,
+      schedules.length
+        ? "Tap a time to turn it on or off."
+        : "No time yet. Add one below.",
+    ].join("\n\n");
+  }
+  return [
+    "<b>🕒 ساعت گزارش</b>",
+    `گزارش <b>${label}</b> می‌تواند خودکار همین‌جا بیاید.`,
+    schedules.length
+      ? "روی هر ساعت بزن تا روشن یا خاموش شود."
+      : "هنوز ساعتی نداری؛ یکی اضافه کن.",
+  ].join("\n\n");
+}
+
+export function privateTimeKeyboard(
+  lang: PrivateLang,
+  schedules: PrivateScheduleItem[],
+): PrivateButton[][] {
+  const fa = lang === "fa";
+  const rows: PrivateButton[][] = [...schedules]
+    .sort((a, b) => a.time_of_day.localeCompare(b.time_of_day))
+    .map((schedule) => [
+      button(
+        `${schedule.enabled ? "🟢" : "⚪"} ${displayPrivateTime(schedule.time_of_day, lang)}`,
+        { action: "mytimetoggle", time: schedule.time_of_day },
+      ),
+      button(fa ? "🗑 حذف" : "🗑 Delete", {
+        action: "mytimedelete", time: schedule.time_of_day,
+      }),
+    ]);
+  rows.push([button(fa ? "➕ ساعت تازه" : "➕ New time", { action: "mytimeadd" })]);
+  rows.push(privateBackKeyboard(lang, { action: "settings" })[0]);
+  return rows;
+}
+
+export function privateTimeAddText(lang: PrivateLang, favorite: PrivateMarket): string {
+  const label = PRIVATE_MARKET_LABELS[favorite][lang];
+  return lang === "en"
+    ? `<b>➕ New ${label} time</b>\n\nPick a preset, or just send your time here, like <code>09:45</code>`
+    : `<b>➕ ساعت تازه ${label}</b>\n\nیک ساعت آماده انتخاب کن، یا ساعتت را همین‌جا بفرست؛ مثلاً <code>09:45</code>`;
+}
+
+export function privateTimeAddKeyboard(
+  lang: PrivateLang,
+  schedules: PrivateScheduleItem[],
+): PrivateButton[][] {
+  const existing = new Map(schedules.map((item) => [item.time_of_day, item.enabled]));
+  const presets = ["07:30", "08:00", "12:00", "20:00"];
+  const rows: PrivateButton[][] = [];
+  for (let i = 0; i < presets.length; i += 2) {
+    rows.push(presets.slice(i, i + 2).map((time) => button(
+      `${existing.get(time) ? "✅" : existing.has(time) ? "⚪" : "➕"} ${displayPrivateTime(time, lang)}`,
+      { action: "mytimepreset", time },
+    )));
+  }
+  rows.push(privateBackKeyboard(lang, { action: "mytime" })[0]);
+  return rows;
+}
+
+export function privateTimeDeleteText(lang: PrivateLang, time: string): string {
+  return lang === "en"
+    ? `<b>🗑 Delete this time?</b>\n\nRemove <b>${time}</b>?`
+    : `<b>🗑 حذف ساعت؟</b>\n\nساعت <b>${displayPrivateTime(time, lang)}</b> پاک شود؟`;
+}
+
+export function privateTimeDeleteKeyboard(
+  lang: PrivateLang,
+  time: string,
+): PrivateButton[][] {
+  return [
+    [button(lang === "fa" ? "🗑 آره، حذفش کن" : "🗑 Yes, delete it", {
+      action: "mytimedeleteconfirm", time,
+    })],
+    privateBackKeyboard(lang, { action: "mytime" })[0],
+  ];
+}
+
+export interface PrivateAlertState {
+  breaking: boolean;
+  calendar: boolean;
+  sharp: boolean;
+}
+
+export function privateAlertsText(lang: PrivateLang, favorite: PrivateMarket): string {
+  const label = PRIVATE_MARKET_LABELS[favorite][lang];
+  return lang === "en"
+    ? `<b>🔔 Alerts</b>\n\nOnly important ${label} alerts arrive here. Turn each one on or off.`
+    : `<b>🔔 هشدارها</b>\n\nفقط هشدار مهم ${label} همین‌جا می‌آید. هرکدام را خواستی روشن یا خاموش کن.`;
+}
+
+export function privateAlertsKeyboard(
+  lang: PrivateLang,
+  state: PrivateAlertState,
+): PrivateButton[][] {
+  const fa = lang === "fa";
+  const toggle = (on: boolean, label: string, kind: PrivateAlertKind) =>
+    [button(`${on ? "✅" : "▫️"} ${label}`, { action: "myalerttoggle", kind })];
+  return [
+    toggle(state.breaking, fa ? "خبر فوری" : "Breaking news", "breaking"),
+    toggle(state.calendar, fa ? "رویداد مهم" : "Key events", "calendar"),
+    toggle(state.sharp, fa ? "جهش یا افت شدید قیمت" : "Sharp price moves", "sharp"),
+    privateBackKeyboard(lang, { action: "settings" })[0],
+  ];
 }
 
 export function privateMarketKeyboard(
@@ -510,9 +707,7 @@ export function privateMarketKeyboard(
   favorite: PrivateMarket,
   parent?: PrivateCallback,
 ): PrivateButton[][] {
-  const markets = action === "news"
-    ? PRIVATE_NEWS_MARKETS
-    : PRIVATE_MARKETS.filter((market) => action !== "prices" || market !== "economy");
+  const markets = PRIVATE_NEWS_MARKETS;
   const rows: PrivateButton[][] = [];
   for (let i = 0; i < markets.length; i += 2) {
     rows.push(markets.slice(i, i + 2).map((market) => {
@@ -569,76 +764,72 @@ export function privateHelpText(
     return fa
       ? [
           "<b>❓ راهنمای GMIB</b>",
-          "با دکمه‌ها قیمت و خبر بگیر، یا روی <b>از GMIB بپرس</b> بزن و سؤالت را همین‌جا بنویس.",
-          "مثال: <code>/price BTC</code> · <code>/news forex</code> · <code>/ask چرا طلا حرکت کرده؟</code>",
-          "GMIB داده و خبر را با منبع نشان می‌دهد و سیگنال خرید یا فروش نمی‌دهد.",
+          "از <b>گزارش بازار</b> شروع کن؛ قیمت، خبر و رویداد مهم همان بازار با هم می‌آیند.",
+          "GMIB فقط اطلاع می‌دهد و سیگنال خرید یا فروش نمی‌دهد.",
         ].join("\n\n")
       : [
           "<b>❓ GMIB help</b>",
-          "Use the buttons for prices and headlines, or tap <b>Ask GMIB</b> and write your question here.",
-          "Examples: <code>/price BTC</code> · <code>/news forex</code> · <code>/ask why is gold moving?</code>",
-          "GMIB shows sourced data and headlines; it does not give buy/sell signals.",
+          "Start with <b>Market report</b>; prices, headlines, and key events arrive together.",
+          "GMIB is information only, not buy/sell advice.",
         ].join("\n\n");
   }
-  if (topic === "daily") {
+  if (topic === "quick" || topic === "daily") {
     return fa
       ? [
-          "<b>💹 قیمت، خبر و پرسش</b>",
-          "• <b>قیمت‌ها</b> و <b>خبرها</b>: بازار را انتخاب کن؛ بعد می‌توانی تازه‌اش کنی یا بازار را عوض کنی.",
-          "• <b>از GMIB بپرس</b>: سؤالت را ساده بنویس. جواب فقط از خبرها و منبع‌های GMIB می‌آید.",
-          "• اسم دارایی هم کار می‌کند؛ مثل <b>BTC</b>، <b>طلا</b> یا <b>EUR/USD</b>.",
-          "• زیر خبرها، دکمه‌های <b>چرا مهم است؟ ۱/۲/۳</b> توضیح کوتاه همان خبر را می‌دهند.",
+          "<b>🚀 شروع سریع</b>",
+          "۱. <b>گزارش بازار</b> را بزن و کریپتو، فارکس، طلا یا نفت را انتخاب کن.",
+          "۲. برای سؤال، <b>از GMIB بپرس</b> را بزن و ساده بنویس.",
+          "۳. در <b>تنظیمات من</b> بازار محبوب، ساعت گزارش و هشدارها را انتخاب کن.",
         ].join("\n\n")
       : [
-          "<b>💹 Prices, headlines, and questions</b>",
-          "• <b>Prices</b> and <b>News</b>: choose a market; refresh or change market from the result page.",
-          "• <b>Ask GMIB</b>: write your question without a command. Answers use GMIB headlines and sources only.",
-          "• Asset names work too, such as <b>BTC</b>, <b>gold</b>, or <b>EUR/USD</b>.",
-          "• Under headlines, <b>Why it matters? 1/2/3</b> explains that headline briefly.",
+          "<b>🚀 Quick start</b>",
+          "1. Tap <b>Market report</b> and choose crypto, forex, gold, or oil.",
+          "2. Tap <b>Ask GMIB</b> and write your question simply.",
+          "3. In <b>My settings</b>, choose your favorite market, report times, and alerts.",
         ].join("\n\n");
   }
-  if (topic === "add") {
+  if (topic === "add" || topic === "admin") {
     return fa
       ? [
           "<b>➕ افزودن به گروه/کانال</b>",
-          "از <b>افزودن GMIB</b>، ربات را به گروه یا کانال اضافه کن و بازار را انتخاب کن. گزارش‌ها ساعت ۰۸:۰۰ و ۲۰:۰۰ به وقت همان چت می‌آیند.",
+          "از صفحه اصلی <b>افزودن به گروه/کانال</b> را بزن، GMIB را اضافه کن و بازار را انتخاب کن.",
           "در کانال پیام راه‌اندازی برای اعضا نمی‌رود؛ مدیر در چت خصوصی تنظیم می‌کند.",
           "مدیر کانال بعد از مدیرکردن ربات، اینجا می‌فرستد: <code>/setup @yourchannel</code>",
         ].join("\n\n")
       : [
           "<b>➕ Add to a group/channel</b>",
-          "Use <b>Add GMIB</b>, add the bot to your group or channel, and choose a market. Reports start at 08:00 and 20:00 in the chat's local time.",
+          "From the main menu, tap <b>Add to group/channel</b>, add GMIB, and choose a market.",
           "Channels never receive a setup post for members; the admin configures it privately.",
           "After adding GMIB as a channel admin, send here: <code>/setup @yourchannel</code>",
         ].join("\n\n");
   }
-  if (topic === "admin") {
+  if (topic === "support") {
     return fa
       ? [
-          "<b>⚙️ راهنمای مدیران</b>",
-          "<code>/settings</code> — بازارها، ساعت گزارش، هشدارها، منبع خبر و زبان",
-          "<code>/report</code> — گزارش همین حالا",
-          "<code>/ask سؤال</code> — پاسخ هوش مصنوعی در همان گروه",
-          "منبع خبر را از <b>تنظیمات ← منبع خبر</b> اضافه کن. برای تنظیم‌های بیشتر، داشبورد هم هست.",
+          "<b>⭐ حمایت</b>",
+          "GMIB برای همه رایگان است. حمایت با استارز داوطلبانه است و قابلیت اضافه‌ای فعال نمی‌کند.",
+          "از <b>تنظیمات من ← حمایت</b> انجامش بده؛ شرایط و پشتیبانی پرداخت هم همان‌جاست: <code>/support</code>",
         ].join("\n\n")
       : [
-          "<b>⚙️ Admin help</b>",
-          "<code>/settings</code> — markets, each report time, alerts, and language",
-          "<code>/report</code> — send a report now",
-          "<code>/ask question</code> — AI answer in the same group",
-          "Connect the group or channel in the dashboard for personal sources and finer settings. Channel connection is explained under <b>Add GMIB</b>.",
+          "<b>⭐ Support</b>",
+          "GMIB is free for everyone. Stars support is voluntary and unlocks no extra feature.",
+          "Use <b>My settings → Support</b>; terms and refunds are there too: <code>/support</code>",
         ].join("\n\n");
   }
   return fa
     ? [
-        "<b>⭐ حمایت و پرداخت</b>",
-        "GMIB برای همه رایگان است. حمایت با استارز تلگرام داوطلبانه است و قابلیت اضافه‌ای فعال نمی‌کند.",
-        "برای حمایت، شرایط و بازپرداخت یا پشتیبانی پرداخت، از <b>تنظیمات من</b> استفاده کن یا <code>/support</code> را بفرست.",
+        "<b>❓ سؤال‌های پرتکرار</b>",
+        "<b>چرا خبر یک بازار نیست؟</b>\nاگر خبر فارسی تازه و مطمئن نباشد، بخش خبر نمی‌آید.",
+        "<b>ساعت گزارش کجاست؟</b>\nتنظیمات من ← ساعت گزارش.",
+        "<b>هشدارها چطور روشن می‌شوند؟</b>\nتنظیمات من ← هشدارها.",
+        "<b>حمایت اجباری است؟</b>\nنه؛ GMIB رایگان است.",
       ].join("\n\n")
     : [
-        "<b>⭐ Support and payments</b>",
-        "GMIB is free for everyone. Stars support is voluntary and unlocks no extra feature.",
-        "Use <b>My settings</b> for support, terms and refunds, or payment support, or send <code>/support</code>.",
+        "<b>❓ Frequently asked questions</b>",
+        "<b>Why is there no headline section?</b>\nIt is omitted when no fresh reliable headline is available.",
+        "<b>Where are report times?</b>\nMy settings → Report times.",
+        "<b>How do I turn alerts on?</b>\nMy settings → Alerts.",
+        "<b>Is support required?</b>\nNo; GMIB is free.",
       ].join("\n\n");
 }
 
@@ -654,15 +845,9 @@ export function privateHelpKeyboard(
     ]];
   }
   return [
-    [
-      button(fa ? "💹 قیمت و خبر" : "💹 Prices & news", { action: "help", topic: "daily" }),
-      button(fa ? "🤖 پرسش از GMIB" : "🤖 Ask GMIB", { action: "ask" }),
-    ],
+    [button(fa ? "🚀 شروع سریع" : "🚀 Quick start", { action: "help", topic: "quick" })],
     [button(fa ? "➕ افزودن به گروه/کانال" : "➕ Add to group/channel", { action: "help", topic: "add" })],
-    [
-      button(fa ? "⚙️ راهنمای مدیران" : "⚙️ Admin help", { action: "help", topic: "admin" }),
-      button(fa ? "⭐ حمایت و پرداخت" : "⭐ Support & payments", { action: "help", topic: "support" }),
-    ],
+    [button(fa ? "❓ سؤال‌های پرتکرار" : "❓ FAQ", { action: "help", topic: "faq" })],
     privateBackKeyboard(lang)[0],
   ];
 }
@@ -686,7 +871,7 @@ export function privateAiResultKeyboard(
   return [
     [
       button(fa ? "💬 سؤال دیگر" : "💬 Another question", { action: "ask" }),
-      button(fa ? "📰 خبرهای مرتبط" : "📰 Related headlines", { action: "news", market }),
+      button(fa ? "📊 گزارش همین بازار" : "📊 This market report", { action: "report", market }),
     ],
     privateBackKeyboard(lang, parent)[0],
   ];
@@ -700,45 +885,32 @@ export function privateResultKeyboard(args: {
   asset?: string;
   news?: PrivateNewsItem[];
   now?: Date;
+  eventScope?: PrivateEventScope;
 }): PrivateButton[][] {
   const { lang, prefs, market, view } = args;
   const fa = lang === "fa";
   if (view === "calendar") {
-    return [
-      [button(fa ? "🔄 به‌روزرسانی" : "🔄 Refresh", { action: "refresh", view: "calendar" })],
-      privateBackKeyboard(lang)[0],
-    ];
+    return privateEventsKeyboard(lang, args.eventScope ?? "today");
   }
   const rows: PrivateButton[][] = [];
   if (view === "news") rows.push(...privateWhyKeyboard(lang, args.news ?? [], args.now));
-  const crossAction = view === "news" && market === "economy"
-    ? button(fa ? "🗓 تقویم اقتصادی" : "🗓 Economic calendar", { action: "calendar" })
-    : view === "news"
-    ? button(fa ? "💹 قیمت‌های همین بازار" : "💹 Prices for this market", { action: "prices", market })
-    : button(fa ? "📰 خبرهای همین بازار" : "📰 Headlines for this market", { action: "news", market });
   rows.push([
-    crossAction,
     button(fa ? "🔄 به‌روزرسانی" : "🔄 Refresh", {
       action: "refresh", view, market, asset: args.asset,
     }),
+    button(fa ? "📊 تغییر بازار" : "📊 Change market", { action: "report" }),
   ]);
-  rows.push([
-    button(fa ? "📊 تغییر بازار" : "📊 Change market", {
-      action: view === "news" ? "news" : view === "price" ? "prices" : "markets",
-    } as PrivateCallback),
-    button(
-      prefs.favoriteMarket === market
-        ? (fa ? `📌 ${PRIVATE_MARKET_LABELS[market].fa}، بازار محبوب من` : `⭐ ${PRIVATE_MARKET_LABELS[market].en} is my favorite`)
-        : (fa ? `📌 ${PRIVATE_MARKET_LABELS[market].fa} بازار محبوب من شود` : `⭐ Make ${PRIVATE_MARKET_LABELS[market].en} my favorite`),
-      { action: "favorite", market, view },
-    ),
-  ]);
-  const parent: PrivateCallback = view === "price"
-    ? { action: "prices" }
-    : view === "news"
-      ? { action: "news" }
-      : { action: "markets" };
-  rows.push(privateBackKeyboard(lang, parent)[0]);
+  if (market !== "economy") {
+    rows.push([
+      button(
+        prefs.favoriteMarket === market
+          ? (fa ? `📌 ${PRIVATE_MARKET_LABELS[market].fa}، بازار محبوب من` : `⭐ ${PRIVATE_MARKET_LABELS[market].en} is my favorite`)
+          : (fa ? `📌 ${PRIVATE_MARKET_LABELS[market].fa} بازار محبوب من شود` : `⭐ Make ${PRIVATE_MARKET_LABELS[market].en} my favorite`),
+        { action: "favorite", market, view },
+      ),
+    ]);
+  }
+  rows.push(privateBackKeyboard(lang, { action: "report" })[0]);
   return rows;
 }
 
@@ -1061,14 +1233,23 @@ export function formatPrivateCalendar(args: {
   timezone: string;
   now?: Date;
   active?: boolean;
+  scope?: PrivateEventScope;
 }): string {
   const { lang, timezone } = args;
-  const nowMs = (args.now ?? new Date()).getTime();
+  const scope = args.scope ?? "upcoming";
+  const now = args.now ?? new Date();
+  const nowMs = now.getTime();
+  const localDay = (value: Date) => new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(value);
+  const today = localDay(now);
   const upcoming = args.events
     .map((event) => ({ event, startsAt: event.starts_at ?? event.startsAt ?? "" }))
     .filter(({ startsAt }) => {
-      const parsed = new Date(startsAt).getTime();
-      return Number.isFinite(parsed) && parsed >= nowMs - 60 * 60_000;
+      const parsedDate = new Date(startsAt);
+      const parsed = parsedDate.getTime();
+      if (!Number.isFinite(parsed) || parsed < nowMs - 60 * 60_000) return false;
+      return scope === "upcoming" || localDay(parsedDate) === today;
     })
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
     .slice(0, 6);
@@ -1095,9 +1276,13 @@ export function formatPrivateCalendar(args: {
     ? (lang === "fa"
         ? "تقویم رسمی فعلاً فعال نیست؛ رویداد ساختگی نشان نمی‌دهیم."
         : "The official calendar is not active right now; we do not show invented events.")
-    : (lang === "fa" ? "رویداد مهمی در راه نیست." : "No major upcoming event is in the current list.");
+    : scope === "today"
+      ? (lang === "fa" ? "امروز رویداد مهمی نداریم." : "No key event today.")
+      : (lang === "fa" ? "رویداد مهمی در راه نیست." : "No major upcoming event is in the current list.");
   return fitTelegramMessage(normalizeTelegramMessage([
-    `🟪 🗓 <b><u>${lang === "fa" ? "تقویم اقتصادی رسمی" : "Official economic calendar"}</u></b>`,
+    `🟪 📅 <b><u>${scope === "today"
+      ? (lang === "fa" ? "رویدادهای مهم امروز" : "Key events today")
+      : (lang === "fa" ? "رویدادهای مهم پیش‌رو" : "Upcoming key events")}</u></b>`,
     cards.length ? `<blockquote expandable>${cards.join("\n\n")}</blockquote>` : empty,
     `${lang === "fa"
       ? `ساعت‌ها به وقت ${timezoneLabel(timezone, lang)} هستند · منبع رسمی، بدون پیش‌بینی تحلیلگرها`

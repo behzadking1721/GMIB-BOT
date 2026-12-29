@@ -130,6 +130,7 @@ export default function MarketsPage() {
       supabase
         .from("chats")
         .select("id,title,type,timezone,enabled_markets,asset_preferences,is_active")
+        .neq("type", "private")
         .order("created_at", { ascending: false }),
       supabase
         .from("schedules")

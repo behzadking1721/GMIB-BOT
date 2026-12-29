@@ -133,7 +133,7 @@ export default function SourcesPage() {
     const [sourceResult, chatResult, selectionResult, healthResult, successResult] =
       await Promise.all([
         supabase.from("news_sources").select("*").order("category, name"),
-        supabase.from("chats").select("id,title,type,is_active,source_selection_mode").order("created_at", { ascending: false }),
+        supabase.from("chats").select("id,title,type,is_active,source_selection_mode").neq("type", "private").order("created_at", { ascending: false }),
         supabase.from("chat_sources").select("chat_id,source_id,enabled"),
         supabase
           .from("source_health")

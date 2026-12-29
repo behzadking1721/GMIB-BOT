@@ -254,7 +254,7 @@ describe("private menu and commands", () => {
       supportAvailable: true,
     }).flat();
     expect(withSupport.some((button) => button.callback_data === "dn:menu")).toBe(true);
-    expect(withSupport.map((button) => button.text).join(" ")).toContain("حمایت از GMIB");
+    expect(withSupport.map((button) => button.text).join(" ")).toContain("⭐ حمایت");
 
     const withoutSupport = privateSettingsKeyboard("fa", "https://example.com", {
       supportAvailable: false,

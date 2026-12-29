@@ -32,24 +32,25 @@ describe("Phase B private ask and layered help", () => {
     expect(labels(privateAskPromptKeyboard("fa"))).toContain("✖️ لغو");
   });
 
-  it("layers help into daily, add, admin, and support topics", () => {
+  it("layers help into quick start, add, and FAQ", () => {
     const keyboard = privateHelpKeyboard("fa");
-    expect(labels(keyboard)).toContain("قیمت و خبر");
-    expect(labels(keyboard)).toContain("راهنمای مدیران");
-    expect(callbacks(keyboard)).toContain("pv:help:admin");
-    expect(parsePrivateCallback("pv:help:support")).toEqual({
-      action: "help", topic: "support",
-    });
-    expect(privateHelpText("fa", "admin")).toContain("/settings");
-    expect(labels(privateHelpKeyboard("fa", "admin"))).toContain("بازگشت");
+    expect(labels(keyboard)).toContain("شروع سریع");
+    expect(labels(keyboard)).toContain("افزودن به گروه/کانال");
+    expect(labels(keyboard)).toContain("سؤال‌های پرتکرار");
+    expect(callbacks(keyboard)).toEqual([
+      "pv:help:quick", "pv:help:add", "pv:help:faq", "pv:menu",
+    ]);
+    expect(privateHelpText("fa", "quick")).toContain("گزارش بازار");
+    expect(privateHelpText("fa", "faq")).toContain("ساعت گزارش");
+    expect(labels(privateHelpKeyboard("fa", "faq"))).toContain("بازگشت");
   });
 
   it("adds another-question and related-headline actions after AI", () => {
-    const keyboard = privateAiResultKeyboard("fa", "gold", { action: "news" });
+    const keyboard = privateAiResultKeyboard("fa", "gold", { action: "report" });
     expect(labels(keyboard)).toContain("سؤال دیگر");
-    expect(labels(keyboard)).toContain("خبرهای مرتبط");
+    expect(labels(keyboard)).toContain("گزارش همین بازار");
     expect(callbacks(keyboard)).toContain("pv:ask");
-    expect(callbacks(keyboard)).toContain("pv:news:gold");
+    expect(callbacks(keyboard)).toContain("pv:report:gold");
   });
 });
 
